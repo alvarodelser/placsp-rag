@@ -8,11 +8,12 @@ This runbook validates the PLACSP ingestion pipeline against a real running depl
 ## Prerequisites
 
 - The **dedicated PLACSP Weaviate** instance running (see `deploy/weaviate/`), plus the
-  shared Vectorizer (`vectorizer:8089`, BGE-M3) reachable.
+  shared `wiig-embed` (BGE-M3) reachable: by name on `wiig-net`, or at `localhost:9901` from the host
+  (its debug port). Scheduled runs use `scripts/placsp-docker`, which needs neither.
 - Environment variables set (host-run commands below assume the published port):
   - `WEAVIATE_URL` — `http://localhost:8087` (host) or `http://placsp-weaviate:8080` (in Docker)
   - `WEAVIATE_API_KEY` — the key configured in `deploy/weaviate/.env` (sent as `Authorization: Bearer`)
-  - `VECTORIZER_URL` — `http://localhost:8089` (host) or `http://vectorizer:8089` (in Docker)
+  - `VECTORIZER_URL` — `http://localhost:9901` (host) or `http://wiig-embed:8089` (in Docker, on `wiig-net`)
   - `PLACSP_CODELIST_DIR` — Directory for cached codelists (e.g., `./codelists`)
   - Optional: `PLACSP_EMBED_BATCH`, `PLACSP_MAX_IN_FLIGHT` for throughput tuning
 - Use `python3.11` (the target interpreter); from a source checkout, `pip install -e .`.
@@ -32,7 +33,7 @@ Create the Weaviate schema for the first time (or verify existing schema).
 ```bash
 export WEAVIATE_URL=http://localhost:8087
 export WEAVIATE_API_KEY=<same key as deploy/weaviate/.env>
-export VECTORIZER_URL=http://localhost:8089
+export VECTORIZER_URL=http://localhost:9901
 python3.11 -m placsp init-schema
 ```
 

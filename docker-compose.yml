@@ -193,8 +193,6 @@ services:
     volumes:
       - placsp_feedback_data:/data
     networks: [default, wiig-net]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       placsp-init-schema:
         condition: service_completed_successfully

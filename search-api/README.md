@@ -21,7 +21,7 @@ docker compose up -d
 pip install -r requirements.txt
 export WEAVIATE_URL=http://localhost:8087
 export WEAVIATE_API_KEY=<same key as in .env>
-export VECTORIZER_URL=http://localhost:8089
+export VECTORIZER_URL=http://localhost:9901   # wiig-embed debug port
 uvicorn search_api:app --host 0.0.0.0 --port 8092 --reload
 ```
 

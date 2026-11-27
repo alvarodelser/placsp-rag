@@ -21,11 +21,18 @@ docker compose up -d
 
 ## External dependencies
 
-| Service | Default address | Used by |
-|---|---|---|
-| BGE-M3 vectorizer (iarag project) | `host.docker.internal:8089` | `placsp-search-api`, ingester |
+Shared AI services on the server's internal network `wiig-net` (`oeg-metacognition/wiig-*`).
+They publish no host port; `placsp-search-api` and `placsp-ingester` join `wiig-net` and call
+them by name.
 
-To reach the vectorizer by container name instead, uncomment the `networks:` block at the bottom of `docker-compose.yml` and set it to the vectorizer's Docker network.
+| Service | Address | Used by |
+|---|---|---|
+| `wiig-embed` (BGE-M3) | `http://wiig-embed:8089` | `placsp-search-api`, `placsp-ingester`, pilot |
+| `wiig-rerank` (bge-reranker-v2-m3) | `http://wiig-rerank:80` | `placsp-search-api` (Preguntar) |
+| `ollama_high` | `http://ollama_high:11434` | `placsp-search-api` (answers), pilot |
+| `wiig-extract`, `wiig-summarize`, `wiig-nli`, `wiig-ocr` | `http://wiig-<name>:8000` (ocr: `:8084`) | pilot |
+
+`wiig-net` must exist before `docker compose up`.
 
 ## Startup sequence
 
@@ -60,9 +67,14 @@ index any more: tenders the feed marks as annulled or closed are kept, with `rem
 Scheduled via cron (example):
 
 ```cron
-15 3 * * *   cd /opt/placsp && ./scripts/placsp-docker daily     >> /var/log/placsp/daily.log 2>&1
-30 4 1 * *   cd /opt/placsp && ./scripts/placsp-docker reconcile  >> /var/log/placsp/reconcile.log 2>&1
+15 3 * * * cd /home/afontecha/placsp && { echo "=== $(date) daily"; ./scripts/placsp-docker daily; echo "=== exit=$?"; } >> /home/afontecha/placsp/logs/placsp-daily.log 2>&1
+30 4 1 * * cd /home/afontecha/placsp && { echo "=== $(date) reconcile"; ./scripts/placsp-docker reconcile; echo "=== exit=$?"; } >> /home/afontecha/placsp/logs/placsp-reconcile.log 2>&1
 ```
+
+The log must be somewhere the crontab's user can write. With `>> /var/log/...` as a normal user,
+the shell can't open the file and cron drops the whole command: nothing runs and nothing is
+logged. Each run leaves its date and exit code; `tail ~/placsp/logs/placsp-daily.log` shows the
+last one.
 
 `placsp-docker` runs the same commands in a container on `wiig-net`, where the shared embedding
 service (`wiig-embed`) lives; it publishes no host port. `scripts/placsp` (host, venv) still works
@@ -83,7 +95,7 @@ Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
 | `WEAVIATE_API_KEY` | ✓ | — | Shared by Weaviate container and ingester |
 | `NEO4J_PASSWORD` | ✓ | — | Neo4j auth |
 | `WEAVIATE_URL` | | `http://localhost:8087` | Override for Docker-mode ingestion |
-| `VECTORIZER_URL` | | `http://localhost:8089` | BGE-M3 vectorizer |
+| `VECTORIZER_URL` | | `http://wiig-embed:8089` | BGE-M3 (`wiig-embed`); host-side scripts: `http://localhost:9901` (its debug port) |
 | `WEAVIATE_HTTP_PORT` | | `8087` | Published Weaviate HTTP port |
 | `WEAVIATE_GRPC_PORT` | | `50052` | Published Weaviate gRPC port |
 | `WEAVIATE_GOMEMLIMIT` | | `4GiB` | Weaviate Go memory limit |

@@ -251,7 +251,7 @@ export QDRANT_URL=http://localhost:6343 QDRANT_API_KEY=...       # placsp-qdrant
 export NEO4J_URL=bolt://localhost:7689 NEO4J_PASSWORD=...        # placsp-neo4j (NEO4J_BOLT_PORT=7689: 7687 is taken on the server)
 export PILOT_RUN_DIR=/opt/placsp/pilot_runs/$(date +%F)
 
-# 0. nlp_service's Ollama must run on the GPU with thinking off (see "Before running" below).
+# 0. ollama_high must run on the GPU, and the NLP services with thinking off (see "Before running" below).
 # 1. Calibrate on 10 expedientes, read out/report.md.
 .venv/bin/python -m placsp_pilot run --quota placsp_mayores=5,externos_mayores=2,placsp_menores=2,propios=1
 # 2. Top up to the full sample in the same run dir (selection only adds the missing ones).
@@ -264,12 +264,12 @@ contract types, counting what the run already has, then processes them under `no
 exports above from `~/.placsp_pilot.env` and the run dir from `PILOT_RUN_DIR` (default
 `~/pilot_runs/themes`). `./add.sh 0` finishes an interrupted run without adding any.
 
-**Before running.** Check that `nlp_service`'s Ollama has the GPU and that thinking is off.
+**Before running.** Check that `ollama_high` has the GPU and that thinking is off.
 On the server, `ollama_high` once lost its GPU after a host `systemctl daemon-reload`
 (`docker exec ollama_high nvidia-smi` gave `Failed to initialize NVML`), and gemma4:31b ran on
 the CPU: 3.5 min per call against about 1 s on the L40. `docker restart ollama_high` brings the
-GPU back. `docker exec ollama_high ollama ps` must show `100% GPU`, and `nlp-service` must run
-with `OLLAMA_THINK=false`. The `ner` stage stops by itself if two calls in a row take longer
+GPU back. `docker exec ollama_high ollama ps` must show `100% GPU`, and `wiig-extract` and
+`wiig-summarize` must run with `OLLAMA_THINK=false` (their default). The `ner` stage stops by itself if two calls in a row take longer
 than `PILOT_NER_PREFLIGHT_S`.
 
 Every stage is resumable: rerun the same command after an interruption. `--retry-failed` puts
