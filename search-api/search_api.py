@@ -5,7 +5,7 @@ the Placsp_licitaciones Weaviate class. The Weaviate API key stays server-side; 
 app (deployed separately) only calls /api/search. CORS is enabled for cross-origin use.
 
 Env:
-  VECTORIZER_URL    default http://localhost:8089
+  VECTORIZER_URL    default http://wiig-embed:8089
   WEAVIATE_URL      default http://localhost:8087
   WEAVIATE_API_KEY  (sent as Authorization: Bearer)
   PLACSP_CLASS      default Placsp_licitaciones
@@ -34,7 +34,7 @@ import users
 from graph_api import router as graph_router
 from pilot_api import router as pilot_router
 
-VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://localhost:8089").rstrip("/")
+VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://wiig-embed:8089").rstrip("/")
 WEAVIATE_URL = os.getenv("WEAVIATE_URL", "http://localhost:8087").rstrip("/")
 WEAVIATE_API_KEY = os.getenv("WEAVIATE_API_KEY", "")
 CLASS = os.getenv("PLACSP_CLASS", "Placsp_licitaciones")

@@ -11,9 +11,11 @@ on the server.
 
 | Service | Used for | Env var |
 |---|---|---|
-| `nlp_service` | `/nli` document type, `/summarize` gists and descriptions, `/ner`, `/resolve` | `NLP_SERVICE_URL` (required) |
+| `wiig-extract` | `/ner`, `/resolve`, `/coref/links` | `EXTRACT_URL` (required) |
+| `wiig-summarize` | `/summarize` gists and descriptions | `SUMMARIZE_URL` (required) |
+| `wiig-nli` | `/nli` document type | `NLI_URL` (required) |
 | OCR service | scanned PDFs (`/services/ocr`) | `OCR_URL` (optional; without it scanned PDFs are counted as `needs_ocr`) |
-| BGE-M3 vectorizer | embeddings of chunks, tenders and entities (`/embed`) | `VECTORIZER_URL` (required for `index`) |
+| `wiig-embed` (BGE-M3) | embeddings of chunks, tenders and entities (`/embed`) | `VECTORIZER_URL` (required for `index`) |
 | Qdrant (`placsp-qdrant`, docker-compose) | `pilot_tenders`, `pilot_chunks`, `pilot_entities` | `QDRANT_URL`, `QDRANT_API_KEY` |
 | Neo4j (`placsp-neo4j`, docker-compose) | the pilot graph | `NEO4J_URL`, `NEO4J_USER`, `NEO4J_PASSWORD` |
 
@@ -239,9 +241,12 @@ cd placsp/pilot
 python3.11 -m venv .venv && .venv/bin/pip install -e .     # or: uv venv && uv pip install -e .
 apt-get install -y antiword                                 # optional: legacy .doc files
 
-export NLP_SERVICE_URL=http://localhost:4200    # nlp_service (NLP_PORT); http://nlp-service:8000 inside b4c-net
-export OCR_URL=http://localhost:8084            # OCR service
-export VECTORIZER_URL=http://localhost:8089     # BGE-M3
+# The shared services publish no host port. From the host, start their debug ports
+# (docker-compose.debug.yml in each wiig-* repo); from a container on wiig-net, use
+# http://wiig-extract:8000, http://wiig-summarize:8000, ... instead.
+export EXTRACT_URL=http://localhost:9906 SUMMARIZE_URL=http://localhost:9907 NLI_URL=http://localhost:9908
+export OCR_URL=http://localhost:9903            # wiig-ocr
+export VECTORIZER_URL=http://localhost:9901     # wiig-embed (BGE-M3)
 export QDRANT_URL=http://localhost:6343 QDRANT_API_KEY=...       # placsp-qdrant (docker compose up -d placsp-qdrant)
 export NEO4J_URL=bolt://localhost:7689 NEO4J_PASSWORD=...        # placsp-neo4j (NEO4J_BOLT_PORT=7689: 7687 is taken on the server)
 export PILOT_RUN_DIR=/opt/placsp/pilot_runs/$(date +%F)

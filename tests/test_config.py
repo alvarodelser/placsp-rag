@@ -3,7 +3,7 @@ from placsp.config import load_config
 def test_defaults(monkeypatch):
     monkeypatch.delenv("VECTORIZER_URL", raising=False)
     cfg = load_config()
-    assert cfg.vectorizer_url == "http://vectorizer:8089"
+    assert cfg.vectorizer_url == "http://wiig-embed:8089"
     assert cfg.weaviate_class == "Placsp_licitaciones"
     assert cfg.embed_batch_size == 48
     assert cfg.data_dir == "./data"

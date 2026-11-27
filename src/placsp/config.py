@@ -24,7 +24,7 @@ class Config:
 
 def load_config() -> Config:
     return Config(
-        vectorizer_url=_env("VECTORIZER_URL", "http://vectorizer:8089"),
+        vectorizer_url=_env("VECTORIZER_URL", "http://wiig-embed:8089"),
         weaviate_url=_env("WEAVIATE_URL", "http://placsp-weaviate:8080"),
         weaviate_api_key=_env("WEAVIATE_API_KEY", ""),
         weaviate_class=_env("PLACSP_CLASS", "Placsp_licitaciones"),

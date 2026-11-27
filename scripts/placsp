@@ -16,7 +16,8 @@ fi
 
 # Defaults (host-mode: ingester talks to published ports)
 export WEAVIATE_URL="${WEAVIATE_URL:-http://localhost:${WEAVIATE_HTTP_PORT:-8087}}"
-export VECTORIZER_URL="http://localhost:8089"  # always localhost for host-side ingestion
+# Host-side: wiig-embed's debug port (wiig-embed/docker-compose.debug.yml). Overridable.
+export VECTORIZER_URL="${VECTORIZER_URL:-http://localhost:9901}"
 export PLACSP_CODELIST_DIR="${PLACSP_CODELIST_DIR:-$REPO/codelists}"
 export PLACSP_DATA_DIR="${PLACSP_DATA_DIR:-$REPO/data}"     # staging: archives, Parquet tables, load state
 mkdir -p "$PLACSP_DATA_DIR"

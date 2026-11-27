@@ -25,7 +25,11 @@ class PilotConfig:
     codelist_dir: Path
     ontology_path: Path
     # Services that exist on the server; the pilot runs no model of its own.
-    nlp_url: str            # nlp_service: /summarize, /ner, /resolve
+    # The shared NLP services on the server (wiig-extract, wiig-summarize, wiig-nli). Each falls
+    # back to NLP_SERVICE_URL, a single server that answers every path (tests/fake_nlp.py).
+    extract_url: str        # /ner, /resolve, /coref/links
+    summarize_url: str      # /summarize
+    nli_url: str            # /nli
     ocr_url: str            # OCR service: /services/ocr
     vectorizer_url: str     # BGE-M3: /embed
     # Our stack's stores. The pilot keeps to its own namespace in each: pilot_* collections in
@@ -93,7 +97,9 @@ def load_config(run_dir: str | None = None) -> PilotConfig:
         run_dir=Path(run_dir or _env("PILOT_RUN_DIR", "./pilot_runs/default")).resolve(),
         codelist_dir=Path(_env("PILOT_CODELIST_DIR", str(_REPO / "codelists"))),
         ontology_path=Path(_env("PILOT_ONTOLOGY", str(_PILOT / "ontology" / "placsp_procurement.yaml"))),
-        nlp_url=_env("NLP_SERVICE_URL", "").rstrip("/"),
+        extract_url=_env("EXTRACT_URL", _env("NLP_SERVICE_URL", "")).rstrip("/"),
+        summarize_url=_env("SUMMARIZE_URL", _env("NLP_SERVICE_URL", "")).rstrip("/"),
+        nli_url=_env("NLI_URL", _env("NLP_SERVICE_URL", "")).rstrip("/"),
         ocr_url=_env("OCR_URL", "").rstrip("/"),
         vectorizer_url=_env("VECTORIZER_URL", "").rstrip("/"),
         qdrant_url=_env("QDRANT_URL", "http://localhost:6343").rstrip("/"),

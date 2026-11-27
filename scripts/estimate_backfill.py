@@ -4,7 +4,7 @@ Sizes come from PLACSP (the ETag of each archive carries its size; nothing is do
 embedding rate is measured against the vectorizer, and the other rates were measured on the
 sample archives (docs/STAGING_REPORT.md):
 
-  python scripts/estimate_backfill.py [--vectorizer http://localhost:8089] [--mbps 1] [--workers 2]
+  python scripts/estimate_backfill.py [--vectorizer http://localhost:9901] [--mbps 1] [--workers 2]
 """
 import argparse, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -62,7 +62,7 @@ def hours(s: float) -> str:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=os.getenv("PLACSP_DATA_DIR", "./data"))
-    ap.add_argument("--vectorizer", default=os.getenv("VECTORIZER_URL", "http://localhost:8089"))
+    ap.add_argument("--vectorizer", default=os.getenv("VECTORIZER_URL", "http://localhost:9901"))
     ap.add_argument("--embed-rate", type=float, help="texts per second, instead of measuring it")
     ap.add_argument("--embed-workers", type=int, default=int(os.getenv("PLACSP_EMBED_WORKERS", "2")))
     ap.add_argument("--mbps", type=float, default=1.0, help="download speed in MB/s (we saw 0.6-15)")

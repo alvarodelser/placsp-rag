@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Usage: ./scripts/placsp-docker <command> [args]     (same commands as scripts/placsp)
+#   e.g. ./scripts/placsp-docker daily
+#
+# Runs the ingester in a throwaway container (compose service placsp-ingester) on placsp's
+# network and wiig-net. Use this one on the server: embeddings come from the shared wiig-embed,
+# which publishes no host port, so the host-side scripts/placsp can't reach it.
+# Files in the data directory are written as the calling user.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO"
+
+if [ -z "$(ls -A "${PLACSP_CODELIST_DIR:-$REPO/codelists}" 2>/dev/null)" ]; then
+    echo "[placsp] codelists are empty: populate them once with ./scripts/placsp (see DEPLOYMENT.md)" >&2
+    exit 1
+fi
+
+# Rebuild the image if the code changed (a no-op otherwise, from cache).
+docker compose --profile ingest build -q placsp-ingester
+exec docker compose --profile ingest run --rm -T --user "$(id -u):$(id -g)" placsp-ingester "$@"

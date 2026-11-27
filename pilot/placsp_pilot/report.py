@@ -198,7 +198,7 @@ def compute(cfg: PilotConfig, store: Store) -> dict:
     return {
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
         "host": platform.node(), "platform": platform.platform(),
-        "config": {"nlp_url": cfg.nlp_url, "ocr": bool(cfg.ocr_url), "vectorizer": bool(cfg.vectorizer_url),
+        "config": {"extract_url": cfg.extract_url, "summarize_url": cfg.summarize_url, "nli_url": cfg.nli_url, "ocr": bool(cfg.ocr_url), "vectorizer": bool(cfg.vectorizer_url),
                    "chunk_words": cfg.chunk_words, "ner_max_chunks": cfg.ner_max_chunks,
                    "describe_relations": cfg.describe_relations, "fetch_workers": cfg.fetch_workers,
                    "nlp_workers": cfg.nlp_workers},
@@ -239,7 +239,8 @@ def render(m: dict) -> str:
     w = L.append
     w(f"# PLACSP pilot report\n\nGenerated {m['generated']} on `{m['host']}` ({m['platform']}).\n")
     c = m["config"]
-    w(f"nlp_service at {c['nlp_url']}; OCR {'on' if c['ocr'] else 'off'}; embeddings {'on' if c['vectorizer'] else 'off'}; "
+    w(f"extract at {c.get('extract_url', c.get('nlp_url'))}, summarize at {c.get('summarize_url', c.get('nlp_url'))}, "
+      f"nli at {c.get('nli_url', c.get('nlp_url'))}; OCR {'on' if c['ocr'] else 'off'}; embeddings {'on' if c['vectorizer'] else 'off'}; "
       f"NER chunks of {c['chunk_words']} words, at most {c['ner_max_chunks'] or 'all'} per document; relation descriptions "
       f"{'on' if c['describe_relations'] else 'off'}; {c['fetch_workers']} fetch / {c['nlp_workers']} NLP workers.\n")
     e = m["expedientes"]

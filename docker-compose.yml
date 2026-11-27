@@ -7,13 +7,11 @@
 #   # brings up Weaviate + Neo4j (company graph) + search-api; the one-shot
 #   # init-schema / init-graph services create the schema and graph constraints.
 #
-# Vectorizer note:
-#   The BGE-M3 vectorizer is a pre-existing container (iarag project). It publishes its port on
-#   the host's loopback only, so containers reach it by name on its own network: the search-api
-#   joins that network (VECTORIZER_NETWORK, default n8n-net) and calls
-#   SEARCH_VECTORIZER_URL (default http://vectorizer:8089). VECTORIZER_URL in .env is for
-#   processes on the host (ingester, pilot): http://localhost:8089.
-#   Find the network: docker inspect vectorizer --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+# Shared AI services note:
+#   Embeddings (wiig-embed, BGE-M3), the reranker (wiig-rerank) and Ollama (ollama_high) are
+#   shared services on the server's internal Docker network wiig-net (oeg-metacognition/wiig-*).
+#   They publish no host port: the search-api joins wiig-net and calls them by name. Host-side
+#   processes (ingester, pilot) use VECTORIZER_URL, see .env.example.
 
 services:
 
@@ -133,6 +131,31 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # ── Ingester (on demand: scripts/placsp-docker, run by cron) ─────────────
+  # The daily/reconcile/backfill runs, in a container instead of on the host: embeddings come
+  # from wiig-embed, which publishes no host port, so the ingester joins wiig-net. Not started by
+  # `docker compose up` (profile); scripts/placsp-docker runs it with `docker compose run`.
+  placsp-ingester:
+    profiles: ["ingest"]
+    image: placsp-ingester
+    build:
+      context: .
+      dockerfile: deploy/ingester/Dockerfile
+    entrypoint: ["python", "-m", "placsp"]
+    env_file: .env
+    environment:
+      WEAVIATE_URL: "http://placsp-weaviate:8080"
+      VECTORIZER_URL: "http://wiig-embed:8089"
+      NEO4J_URL: "bolt://placsp-neo4j:7687"
+      PLACSP_DATA_DIR: /data
+      PLACSP_CODELIST_DIR: /codelists
+    volumes:
+      # The same host directories the host-side ingester used.
+      - ${PLACSP_DATA_DIR:-./data}:/data
+      - ${PLACSP_CODELIST_DIR:-./codelists}:/codelists:ro
+    networks: [default, wiig-net]
+    restart: "no"
+
   # ── Search API (FastAPI / uvicorn) ────────────────────────────────────────
   placsp-search-api:
     build:
@@ -149,7 +172,7 @@ services:
     environment:
       WEAVIATE_URL: "http://placsp-weaviate:8080"
       WEAVIATE_API_KEY: "${WEAVIATE_API_KEY}"
-      VECTORIZER_URL: "${SEARCH_VECTORIZER_URL:-http://vectorizer:8089}"
+      VECTORIZER_URL: "${SEARCH_VECTORIZER_URL:-http://wiig-embed:8089}"
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       USERS_DB: "/data/users.db"
       SECRET_KEY: "${SECRET_KEY}"
@@ -159,9 +182,9 @@ services:
       # Document pilot viewer (/api/pilot): its Qdrant collections. Originals are shown from PLACSP.
       PILOT_QDRANT_URL: "http://placsp-qdrant:6333"
       PILOT_QDRANT_API_KEY: "${QDRANT_API_KEY}"
-      # Questions over the pilot's documents (search-api/pilot_rag.py): the reranker below, and the
+      # Questions over the pilot's documents (search-api/pilot_rag.py): the shared reranker, and the
       # Ollama that writes the answers. Empty values switch that step off, and the viewer says so.
-      RERANKER_URL: "${RERANKER_URL:-http://placsp-reranker:80}"
+      RERANKER_URL: "${RERANKER_URL:-http://wiig-rerank:80}"
       ANSWER_OLLAMA_URL: "${ANSWER_OLLAMA_URL:-}"
       ANSWER_MODEL: "${ANSWER_MODEL:-gemma4:e4b}"
       ANSWER_KEEP_ALIVE: "${ANSWER_KEEP_ALIVE:-30m}"
@@ -169,7 +192,7 @@ services:
       # set here — a runtime default would override the baked commit with "unknown".
     volumes:
       - placsp_feedback_data:/data
-    networks: [default, vectorizer]
+    networks: [default, wiig-net]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -184,11 +207,11 @@ services:
       start_period: 10s
 
 
-  # Reranker for the pilot's questions: Hugging Face text-embeddings-inference serving the
-  # cross-encoder BAAI/bge-reranker-v2-m3 (POST /rerank). No code of ours. CPU by default; for a
-  # GPU, RERANKER_IMAGE=ghcr.io/huggingface/text-embeddings-inference:89-1.8 (L40) and a device
-  # reservation. The model (~2.3 GB) is downloaded on first start into placsp_reranker_data.
+  # Local reranker, UNUSED since the shared wiig-rerank (same model, BAAI/bge-reranker-v2-m3, on
+  # the GPU). Kept behind a profile so `docker compose up` doesn't start it; to bring it back:
+  #   docker compose --profile local-reranker up -d placsp-reranker   and RERANKER_URL=http://placsp-reranker:80
   placsp-reranker:
+    profiles: ["local-reranker"]
     image: "${RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.8}"
     container_name: placsp-reranker
     restart: unless-stopped
@@ -212,7 +235,6 @@ volumes:
     name: placsp_qdrant_data     # vector store; same persistence semantics
 
 networks:
-  # The vectorizer's own network (see the note at the top); it must exist before `up`.
-  vectorizer:
+  # The shared AI services (see the note at the top). Created once on the server, by hand.
+  wiig-net:
     external: true
-    name: ${VECTORIZER_NETWORK:-n8n-net}

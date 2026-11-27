@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 N=${1:-20}
 [ -f ~/.placsp_pilot.env ] && . ~/.placsp_pilot.env
 export PILOT_RUN_DIR=${PILOT_RUN_DIR:-$HOME/pilot_runs/themes}
-: "${NLP_SERVICE_URL:?set it in ~/.placsp_pilot.env}" "${VECTORIZER_URL:?}" "${QDRANT_URL:?}" "${NEO4J_URL:?}"
+: "${EXTRACT_URL:-${NLP_SERVICE_URL:?set EXTRACT_URL, SUMMARIZE_URL, NLI_URL in ~/.placsp_pilot.env}}" "${VECTORIZER_URL:?}" "${QDRANT_URL:?}" "${NEO4J_URL:?}"
 if pgrep -f "placsp_pilot run" >/dev/null; then echo "a pilot run is already going: $(pgrep -f 'placsp_pilot run')"; exit 1; fi
 docker exec ollama_high ollama ps 2>/dev/null | grep -q "100% GPU" || echo "warning: ollama_high is not on the GPU (docker restart ollama_high)"
 

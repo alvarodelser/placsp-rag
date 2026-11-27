@@ -60,9 +60,13 @@ index any more: tenders the feed marks as annulled or closed are kept, with `rem
 Scheduled via cron (example):
 
 ```cron
-15 3 * * *   cd /opt/placsp && ./scripts/placsp daily     >> /var/log/placsp/daily.log 2>&1
-30 4 1 * *   cd /opt/placsp && ./scripts/placsp reconcile  >> /var/log/placsp/reconcile.log 2>&1
+15 3 * * *   cd /opt/placsp && ./scripts/placsp-docker daily     >> /var/log/placsp/daily.log 2>&1
+30 4 1 * *   cd /opt/placsp && ./scripts/placsp-docker reconcile  >> /var/log/placsp/reconcile.log 2>&1
 ```
+
+`placsp-docker` runs the same commands in a container on `wiig-net`, where the shared embedding
+service (`wiig-embed`) lives; it publishes no host port. `scripts/placsp` (host, venv) still works
+for anything that doesn't embed, or with wiig-embed's debug port up (`VECTORIZER_URL=http://localhost:9901`).
 
 Codelists are pre-populated automatically on first run. To refresh against a new feed file:
 

@@ -90,7 +90,8 @@ def main(argv=None):
     if args.staging:
         cfg.staging_dir = args.staging
     store = Store(cfg.db_path)
-    print(f"run dir {cfg.run_dir}; nlp_service {cfg.nlp_url or '(unset)'}; OCR {cfg.ocr_url or 'off'}; "
+    print(f"run dir {cfg.run_dir}; extract {cfg.extract_url or '(unset)'}; summarize {cfg.summarize_url or '(unset)'}; "
+          f"nli {cfg.nli_url or '(unset)'}; OCR {cfg.ocr_url or 'off'}; "
           f"vectorizer {cfg.vectorizer_url or 'off'}", flush=True)
     if args.retry_failed:
         print("retry: " + ", ".join(f"{k} {v}" for k, v in store.reset_failed().items() if v), flush=True)

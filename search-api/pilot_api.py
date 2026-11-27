@@ -30,7 +30,7 @@ QDRANT_URL = os.getenv("PILOT_QDRANT_URL", os.getenv("QDRANT_URL", "http://local
 QDRANT_API_KEY = os.getenv("PILOT_QDRANT_API_KEY", os.getenv("QDRANT_API_KEY", ""))
 PREFIX = os.getenv("PILOT_COLLECTION_PREFIX", "pilot_")
 LABEL = os.getenv("PILOT_NEO4J_LABEL_PREFIX", "Pilot")
-VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://localhost:8089").rstrip("/")
+VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://wiig-embed:8089").rstrip("/")
 
 # Same namespace as pilot/placsp_pilot/index.py, so point ids can be computed instead of searched.
 NS = uuid.UUID("6f1c3a52-5b0e-4f37-9a1e-7d2b8c4e0a11")
