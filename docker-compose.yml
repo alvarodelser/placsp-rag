@@ -188,6 +188,9 @@ services:
       ANSWER_OLLAMA_URL: "${ANSWER_OLLAMA_URL:-}"
       ANSWER_MODEL: "${ANSWER_MODEL:-gemma4:e4b}"
       ANSWER_KEEP_ALIVE: "${ANSWER_KEEP_ALIVE:-30m}"
+      # Natural-language filters on the network (search-api/nl_filter.py); default: the answer model.
+      NL_OLLAMA_URL: "${NL_OLLAMA_URL:-${ANSWER_OLLAMA_URL:-}}"
+      NL_MODEL: "${NL_MODEL:-${ANSWER_MODEL:-gemma4:e4b}}"
       # Saved-search email digests (search-api/digest.py). Empty SMTP_HOST: no emails are sent
       # (subscriptions are still kept). APP_URL is the UI's public URL, for links in the emails.
       SMTP_HOST: "${SMTP_HOST:-}"

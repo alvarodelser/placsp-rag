@@ -1,38 +1,57 @@
-// search-ui/src/red/GraphCanvas.jsx — a neighbourhood of the contracting graph as a force layout on a canvas.
-// Shapes say the kind (authority ■, contract ◆, company ●, lot ▲); a company's line to a contract or lot
-// says how it went: solid = won, dashed = lost, dotted = excluded, dash-dot = unknown.
-// Mouse: drag a node, drag the background to pan, wheel to zoom, click to select, double-click to explore from it.
-// Keyboard (the canvas takes focus): ←/→ go through the nodes, Enter explores from the selected one,
-// Esc lets go, +/− zoom, 0 fits. The panel beside it lists the same nodes as links for screen readers.
+// search-ui/src/red/GraphCanvas.jsx — the contracting network as a force layout on a canvas, drawn as the
+// pilot draws its graph: authorities (blue) and companies (green) are circles sized by their links, a
+// contract is the graphite diamond between them sized by its amount, a lot a small amber circle. A link
+// is green when it is an award and grey otherwise. Contracts carry no name on the map, only their
+// expediente number when pointed at or selected; organizations' names are a budget for the screen.
+// What grows keeps its place: nodes already drawn stay put and new ones start beside what brought them.
+// Mouse: click a node to select it (the page then loads its neighbours), drag it to move it, drag the
+// background to pan, wheel to zoom. Keyboard (the canvas takes focus): arrows go through the nodes,
+// Enter loads the selected one's neighbours, Esc lets go, +/− zoom, 0 fits. The panel beside the canvas
+// lists the same things as buttons and links, for screen readers.
 import { useEffect, useMemo, useRef } from 'react'
 import { forceSimulation, forceLink, forceManyBody, forceCollide, forceX, forceY } from 'd3-force'
-import { KIND, OUTCOME, LINK } from './model.js'
+import { shortOrg } from '../pilot/labels.js'
+import { KIND, linkStyle } from './model.js'
 
 const ORDER = { authority: 0, contract: 1, lot: 2, company: 3 }
-const NAMES_PER_PX = 1 / 22000
-const BG = '#fbfbfc', INK = '#111827'
+const NAMES_PER_PX = 1 / 26000      // names a screen carries: one per this many square pixels
+const CLOSE = 25                    // nodes in view below which a name gets a line of detail
+const BG = '#fbfbfc', INK = '#0f172a'
+const MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace'
 
-const cut = (s, m) => (s && s.length > m ? `${s.slice(0, m - 1)}…` : s || '')
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const radius = (n) => (n.kind === 'contract' ? 3 + Math.min(6, Math.max(0, (Math.log10(n.amount || 1e4) - 4) * 1.5))
+  : n.kind === 'lot' ? 3.5 : 5 + 2 * Math.log2(1 + n.deg))
 
-export default function GraphCanvas({ graph, selected, onSelect, onOpen, height = 600, label }) {
+export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, height = 600, label }) {
   const canvas = useRef(null)
   const st = useRef({ x: 0, y: 0, k: 1, hover: null, drag: null, pan: null, touched: false, nodes: [], links: [] })
   st.current.selected = selected
+  st.current.busy = busy
 
-  const { nodes, links } = useMemo(() => {
+  const { nodes, links, grown } = useMemo(() => {
     const prev = Object.fromEntries(st.current.nodes.map((n) => [n.id, n]))
     const nodes = graph.nodes.map((n) => Object.assign(prev[n.id] || {}, n, { deg: 0 }))
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
     const links = graph.edges.filter((e) => byId[e.src] && byId[e.dst]).map((e) => ({ ...e, source: e.src, target: e.dst }))
     for (const l of links) { byId[l.src].deg++; byId[l.dst].deg++ }
+    // New nodes start beside a neighbour already placed (what was clicked), not in the middle of everything.
+    let placed = 0
     for (const n of nodes) {
-      n.r = n.id === graph.center ? 13
-        : n.kind === 'contract' ? 5 + Math.min(6, Math.max(0, (Math.log10(n.amount || 1e4) - 4) * 1.4))
-        : n.kind === 'lot' ? 5 : 5 + 2 * Math.log2(1 + n.deg)
-      if (n.x == null && n.id === graph.center) { n.x = 0; n.y = 0 }
+      n.r = radius(n)
+      n.tenders = 0; n.won = 0
+      if (n.x != null) { placed++; continue }
+      const l = links.find((x) => (x.src === n.id && byId[x.dst].x != null) || (x.dst === n.id && byId[x.src].x != null))
+      const m = l && byId[l.src === n.id ? l.dst : l.src]
+      if (m) { const a = Math.random() * 2 * Math.PI; n.x = m.x + Math.cos(a) * 30; n.y = m.y + Math.sin(a) * 30 }
     }
-    return { nodes, links }
+    for (const l of links) {
+      const a = byId[l.src], b = byId[l.dst]
+      if (b.kind === 'contract') a.tenders++
+      if (a.kind === 'contract') b.tenders++
+      if (l.outcome === 'won') a.won++
+    }
+    return { nodes, links, grown: placed > 0 }
   }, [graph])
 
   useEffect(() => {
@@ -41,23 +60,24 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
     s.byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
     s.adj = {}
     for (const l of links) { (s.adj[l.src] ||= new Set()).add(l.dst); (s.adj[l.dst] ||= new Set()).add(l.src) }
-    s.order = [...nodes].sort((a, b) => (a.id === graph.center ? -1 : b.id === graph.center ? 1 : 0)
-      || ORDER[a.kind] - ORDER[b.kind] || (a.name || '').localeCompare(b.name || ''))
+    s.order = [...nodes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (a.name || '').localeCompare(b.name || ''))
     const sim = forceSimulation(nodes)
       .force('link', forceLink(links).id((d) => d.id)
-        .distance((l) => (l.rel === 'HAS_LOT' ? 22 : l.rel === 'TENDERED' ? 55 : 80) + l.source.r + l.target.r)
-        .strength((l) => (l.rel === 'PARTICIPATED' ? 0.25 : 0.6)))
-      .force('charge', forceManyBody().strength((n) => -60 - 8 * n.r).distanceMax(600))
-      .force('collide', forceCollide((n) => n.r * 1.3 + 3))
-      .force('x', forceX(0).strength(0.04)).force('y', forceY(0).strength(0.04))
-      .alphaDecay(0.035)
-    if (reduced()) { sim.stop(); for (let i = 0; i < 240; i++) sim.tick(); if (!s.touched) fit(); draw() }
-    else sim.on('tick', () => { if (!s.touched && sim.alpha() > 0.08) fit(); draw() }).on('end', draw)
+        .distance((l) => (l.rel === 'HAS_LOT' ? 18 : l.rel === 'TENDERED' ? 40 : 70) + l.source.r + l.target.r)
+        .strength((l) => (l.rel === 'PARTICIPATED' ? 0.2 : 0.6)))
+      .force('charge', forceManyBody().strength((n) => -40 - 6 * n.r).distanceMax(500))
+      .force('collide', forceCollide((n) => n.r * 1.25 + 3))
+      .force('x', forceX(0).strength(0.03)).force('y', forceY(0).strength(0.03))
+      .alphaDecay(0.03)
+    if (grown) sim.alpha(0.5)                 // what was there only makes room for what came
+    if (reduced()) { sim.stop(); for (let i = 0; i < 260; i++) sim.tick(); if (!s.touched) fit(); draw() }
+    else sim.on('tick', () => { if (!s.touched && !grown && sim.alpha() > 0.1) fit(); draw() })
+      .on('end', () => { if (!s.touched) fit(); draw() })
     s.sim = sim
     return () => sim.stop()
   }, [nodes, links]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { draw() }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { draw() }, [selected, busy]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const on = () => draw()
     window.addEventListener('resize', on)
@@ -66,11 +86,12 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
 
   function fit() {
     const s = st.current, c = canvas.current
-    if (!c || !s.nodes.length) return
-    const W = c.clientWidth, H = c.clientHeight, m = 50
+    const ns = s.nodes.filter((n) => n.x != null)
+    if (!c || !ns.length) return
+    const W = c.clientWidth, H = c.clientHeight, m = 40
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (const n of s.nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r) }
-    s.k = Math.min(2.2, Math.max(0.15, Math.min((W - 2 * m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1))))
+    for (const n of ns) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r) }
+    s.k = Math.min(1.6, Math.max(0.12, Math.min((W - 2 * m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1))))
     s.x = W / 2 - s.k * (x0 + x1) / 2
     s.y = H / 2 - s.k * (y0 + y1) / 2
   }
@@ -91,48 +112,68 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
     const near = focus ? new Set([focus.id, ...(s.adj[focus.id] || [])]) : null
 
     for (const l of s.links) {
-      const st_ = l.rel === 'PARTICIPATED' ? (OUTCOME[l.outcome] || OUTCOME.unknown) : LINK
+      const ls = linkStyle(l)
+      const won = l.outcome === 'won'
       const on = focus && (l.source.id === focus.id || l.target.id === focus.id)
-      ctx.globalAlpha = on ? 1 : near ? 0.08 : 0.75
-      ctx.strokeStyle = st_.color
-      ctx.lineWidth = (st_.width * (on ? 1.4 : 1)) / Math.sqrt(k)
-      ctx.setLineDash(st_.dash.map((d) => d / Math.sqrt(k)))
+      ctx.globalAlpha = on ? 0.95 : near ? 0.06 : won ? 0.6 : 0.3
+      ctx.strokeStyle = ls.color
+      ctx.lineWidth = (ls.width * (on ? 1.3 : 1)) / Math.sqrt(k)
       ctx.beginPath(); ctx.moveTo(l.source.x, l.source.y); ctx.lineTo(l.target.x, l.target.y); ctx.stroke()
     }
-    ctx.setLineDash([])
 
+    const t = performance.now()
     for (const n of s.nodes) {
-      ctx.globalAlpha = near && !near.has(n.id) ? 0.2 : 1
-      if (n.id === s.selected || n.id === s.center) {
-        shape(ctx, n, n.r + 4 / k); ctx.lineWidth = (n.id === s.selected ? 2.5 : 1.5) / k
-        ctx.strokeStyle = n.id === s.selected ? INK : '#9ca3af'; ctx.stroke()
+      ctx.globalAlpha = near && !near.has(n.id) ? 0.15 : 1
+      if (n.id === s.selected) {
+        outline(ctx, n, n.r + 4 / k); ctx.lineWidth = 2 / k; ctx.strokeStyle = INK; ctx.stroke()
       }
-      shape(ctx, n, n.r)
+      if (n.id === s.busy) {                    // its neighbours are on their way: a turning ring
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 7 / k, (t / 300) % (2 * Math.PI), (t / 300) % (2 * Math.PI) + 4)
+        ctx.lineWidth = 2 / k; ctx.strokeStyle = KIND[n.kind]?.color || INK; ctx.stroke()
+      }
+      outline(ctx, n, n.r)
       ctx.fillStyle = KIND[n.kind]?.color || '#94a3b8'; ctx.fill()
-      ctx.lineWidth = 1 / k; ctx.strokeStyle = '#fff'; ctx.stroke()
+      ctx.lineWidth = 1.5 / k; ctx.strokeStyle = '#fff'; ctx.stroke()      // a rim keeps touching shapes apart
     }
+    if (s.busy && !s.raf && !reduced()) s.raf = requestAnimationFrame(() => { s.raf = 0; draw() })
 
-    // Names: a budget for the screen, given first to the centre, the selection and what they touch.
-    const budget = Math.max(6, Math.round(W * H * NAMES_PER_PX))
-    const rank = (n) => (n.id === s.selected ? 1e7 : 0) + (n.id === s.hover?.id ? 1e7 : 0) + (n.id === s.center ? 5e6 : 0)
-      + (near?.has(n.id) ? 1e6 : 0) + (n.kind === 'contract' ? 0 : 1e3) + n.deg * 10
+    // Names: a budget for what is on screen, first what is in focus, then the most connected.
+    const x0 = -s.x / k, y0 = -s.y / k, x1 = (W - s.x) / k, y1 = (H - s.y) / k
+    const inView = s.nodes.filter((n) => n.x >= x0 && n.x <= x1 && n.y >= y0 && n.y <= y1)
+    const close = inView.length <= CLOSE
+    const budget = Math.max(8, Math.round(W * H * NAMES_PER_PX / (close ? 2 : 1)))
+    const rank = (n) => (n.id === s.selected ? 1e7 : 0) + (n.id === s.hover?.id ? 1e7 : 0) + (near?.has(n.id) ? 1e6 : 0) + n.deg * 10 + n.r
+    ctx.textAlign = 'center'
+    ctx.lineJoin = 'round'
     const taken = []
     let shown = 0
-    ctx.textAlign = 'center'
-    for (const n of [...s.nodes].sort((a, b) => rank(b) - rank(a))) {
+    for (const n of inView.sort((a, b) => rank(b) - rank(a))) {
       if (shown >= budget) break
       if (near && !near.has(n.id)) continue
-      const t = cut(n.kind === 'contract' && n.expediente && k < 0.9 ? n.expediente : n.name, k > 1.2 ? 44 : 30)
-      if (!t) continue
-      const y = n.y + n.r + 12 / k
-      ctx.font = `${n.id === s.center ? 600 : 400} ${11.5 / k}px Inter, system-ui, sans-serif`
-      const w = ctx.measureText(t).width
-      const box = [n.x - w / 2, y - 10 / k, n.x + w / 2, y + 3 / k]
+      let txt, sub = '', mono = false
+      if (n.kind === 'contract') {
+        if (n.id !== s.selected && n.id !== s.hover?.id) continue
+        txt = n.expediente || n.key; mono = true
+      } else if (n.kind === 'lot') {
+        if (!near?.has(n.id)) continue
+        txt = cut(n.name, 24)
+      } else {
+        txt = shortOrg(n.name, close ? 44 : 26)
+        sub = close ? detail(n) : ''
+      }
+      if (!txt) continue
+      const y = n.y + n.r * 1.25 + 12 / k
+      const font = mono ? `600 ${10.5 / k}px ${MONO}` : `${11 / k}px Inter, system-ui, sans-serif`
+      ctx.font = font
+      let w = ctx.measureText(txt).width
+      if (sub) { ctx.font = `${10 / k}px Inter, system-ui, sans-serif`; w = Math.max(w, ctx.measureText(sub).width) }
+      const box = [n.x - w / 2, y - 10 / k, n.x + w / 2, y + (sub ? 14 : 2) / k]
       if (taken.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue
       taken.push(box)
       ctx.globalAlpha = 1
-      ctx.lineWidth = 3.5 / k; ctx.strokeStyle = BG; ctx.strokeText(t, n.x, y)
-      ctx.fillStyle = INK; ctx.fillText(t, n.x, y)
+      ctx.font = font
+      halo(ctx, txt, n.x, y, mono ? KIND.contract.color : INK, k)
+      if (sub) { ctx.font = `${10 / k}px Inter, system-ui, sans-serif`; halo(ctx, sub, n.x, y + 12 / k, '#5b6474', k) }
       shown++
     }
     ctx.globalAlpha = 1
@@ -144,7 +185,7 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
     let best = null, bd = Infinity
     for (const n of s.nodes) {
       const d = Math.hypot(n.x - x, n.y - y)
-      if (d < n.r * 1.3 + 4 / s.k && d < bd) { best = n; bd = d }
+      if (d < n.r * 1.25 + 4 / s.k && d < bd) { best = n; bd = d }
     }
     return { node: best, x, y }
   }
@@ -167,10 +208,10 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
   }
   function up() {
     const s = st.current
-    if (s.pan && !s.moved) onSelect?.(null)
+    if (s.pan && !s.moved) onSelect?.(null)          // a click on the background lets go
     if (s.drag) {
-      if (!s.moved) onSelect?.(s.drag.id)
-      else if (!reduced()) { s.drag.fx = null; s.drag.fy = null }   // a moved node stays where it was put when nothing else moves
+      if (!s.moved) onOpen?.(s.drag)                 // a click on a node: select it and load its neighbours
+      if (!reduced()) { s.drag.fx = null; s.drag.fy = null }
       s.sim.alphaTarget(0)
     }
     s.drag = null; s.pan = null
@@ -208,11 +249,9 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
   return (
     <div className="rg">
       <canvas ref={canvas} className="rg-canvas" style={{ height }} tabIndex={0} role="application"
-        aria-roledescription="grafo" aria-label={label}
-        aria-describedby="rg-keys"
+        aria-roledescription="grafo" aria-label={label} aria-describedby="rg-keys"
         onMouseDown={down} onMouseMove={move} onMouseUp={up}
         onMouseLeave={() => { up(); st.current.hover = null; draw() }}
-        onDoubleClick={(e) => { const n = at(e).node; if (n) onOpen?.(n) }}
         onKeyDown={keys} />
       <div className="rg-tools">
         <button type="button" onClick={() => zoom(1.25)} aria-label="Acercar">+</button>
@@ -220,7 +259,7 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
         <button type="button" onClick={() => { st.current.touched = false; fit(); draw() }}>Encajar</button>
       </div>
       <p id="rg-keys" className="sr-only">
-        Con el foco en el grafo: flechas para recorrer los nodos, Intro para explorar desde el seleccionado,
+        Con el foco en el grafo: flechas para recorrer los nodos, Intro para cargar los vecinos del seleccionado,
         Escape para soltarlo, más y menos para acercar o alejar, cero para encajar.
         La lista junto al grafo muestra los mismos datos.
       </p>
@@ -228,17 +267,23 @@ export default function GraphCanvas({ graph, selected, onSelect, onOpen, height 
   )
 }
 
-function shape(ctx, n, r) {
-  const sh = KIND[n.kind]?.shape
+function outline(ctx, n, r) {
   ctx.beginPath()
-  if (sh === 'diamond') {
-    const d = r * 1.25
-    ctx.moveTo(n.x, n.y - d); ctx.lineTo(n.x + d, n.y); ctx.lineTo(n.x, n.y + d); ctx.lineTo(n.x - d, n.y); ctx.closePath()
-  } else if (sh === 'square') {
-    const d = r * 0.9
-    ctx.rect(n.x - d, n.y - d, 2 * d, 2 * d)
-  } else if (sh === 'triangle') {
+  if (KIND[n.kind]?.shape === 'diamond') {
     const d = r * 1.2
-    ctx.moveTo(n.x, n.y - d); ctx.lineTo(n.x + d, n.y + d * 0.8); ctx.lineTo(n.x - d, n.y + d * 0.8); ctx.closePath()
+    ctx.moveTo(n.x, n.y - d); ctx.lineTo(n.x + d, n.y); ctx.lineTo(n.x, n.y + d); ctx.lineTo(n.x - d, n.y); ctx.closePath()
   } else ctx.arc(n.x, n.y, r, 0, Math.PI * 2)
+}
+
+function halo(ctx, t, x, y, fill, k) {
+  ctx.lineWidth = 3 / k; ctx.strokeStyle = BG; ctx.strokeText(t, x, y)
+  ctx.fillStyle = fill; ctx.fillText(t, x, y)
+}
+
+const cut = (s, m) => (s && s.length > m ? `${s.slice(0, m - 1)}…` : s || '')
+
+// The second line a name gets close up, as in the pilot.
+function detail(n) {
+  if (n.kind === 'authority') return n.tenders ? `${n.tenders} exp.` : ''
+  return [n.tenders && `${n.tenders} exp.`, n.won && `${n.won} adjudicad${n.won === 1 ? 'o' : 'os'}`].filter(Boolean).join(' · ')
 }

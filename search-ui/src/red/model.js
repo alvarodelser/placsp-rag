@@ -1,21 +1,28 @@
-// search-ui/src/red/model.js — what the explorer says about nodes and edges, and the routes #/red[/<kind>/<id>].
-// Pure, so it is tested without a browser.
+// search-ui/src/red/model.js — what the explorer says about nodes and edges, how what is loaded is kept
+// (up to CACHE_MAX entities), and the routes #/red[/<kind>/<id>]. Pure, so it is tested without a browser.
+import { nodeInfo } from '../pilot/labels.js'
 
+// The pilot's encoding: authorities blue and companies green, both circles; a contract a graphite
+// diamond sized by its amount; a lot a small amber circle.
 export const KIND = {
-  authority: { es: 'Órgano de contratación', plural: 'Órganos de contratación', color: '#1d4ed8', shape: 'square' },
-  contract: { es: 'Contrato', plural: 'Contratos', color: '#374151', shape: 'diamond' },
-  company: { es: 'Empresa', plural: 'Empresas', color: '#15803d', shape: 'circle' },
-  lot: { es: 'Lote', plural: 'Lotes', color: '#b45309', shape: 'triangle' },
+  authority: { es: 'Órgano de contratación', plural: 'Órganos de contratación', color: nodeInfo('Authority').color, shape: 'circle' },
+  contract: { es: 'Contrato', plural: 'Contratos', color: nodeInfo('Tender').color, shape: 'diamond' },
+  company: { es: 'Empresa', plural: 'Empresas', color: nodeInfo('Company').color, shape: 'circle' },
+  lot: { es: 'Lote', plural: 'Lotes', color: nodeInfo('Lot').color, shape: 'circle' },
 }
 
-// Each outcome is told apart by its line, not only by its colour.
+// A link is green when it is an award, grey otherwise; the panel says the rest in words.
+const GREY = '#9ca3af'
 export const OUTCOME = {
-  won: { es: 'Adjudicataria', color: '#15803d', dash: [], width: 2.4 },
-  lost: { es: 'No adjudicataria', color: '#4b5563', dash: [7, 4], width: 1.6 },
-  excluded: { es: 'Excluida', color: '#b91c1c', dash: [1.5, 3.5], width: 1.8 },
-  unknown: { es: 'Resultado desconocido', color: '#6b7280', dash: [10, 3, 2, 3], width: 1.4 },
+  won: { es: 'Adjudicataria', color: nodeInfo('Company').color, width: 2.2 },
+  lost: { es: 'No adjudicataria', color: GREY, width: 1.2 },
+  excluded: { es: 'Excluida', color: GREY, width: 1.2 },
+  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.2 },
 }
-export const LINK = { color: '#9ca3af', dash: [], width: 1 }   // tendered, has-lot
+export const LINK = { color: GREY, width: 1 }   // tendered, has-lot
+export const linkStyle = (e) => (e.rel === 'PARTICIPATED' ? OUTCOME[e.outcome] || OUTCOME.unknown : LINK)
+
+export const CACHE_MAX = 500
 
 export const isRed = (hash = window.location.hash) => hash === '#/red' || hash.startsWith('#/red/') || hash.startsWith('#/red?')
 
@@ -28,6 +35,8 @@ export function parseRed(hash) {
 }
 
 export const redHref = (kind, id) => `#/red/${kind}/${encodeURIComponent(id)}`
+export const nodeId = (kind, key) => `${kind}:${key}`
+export const explorable = (n) => n && ['contract', 'authority', 'company'].includes(n.kind)
 
 // Merge a neighbourhood into what is drawn: nodes and edges once each, later facts filling gaps.
 export function merge(a, b) {
@@ -38,6 +47,33 @@ export function merge(a, b) {
   const edges = new Map(a.edges.map((e) => [key(e), e]))
   for (const e of b.edges) if (!edges.has(key(e))) edges.set(key(e), e)
   return { ...a, nodes: [...nodes.values()], edges: [...edges.values()] }
+}
+
+/**
+ * What is kept after loading `b` into `a`: the merge, each node stamped with when it was last loaded or
+ * touched (`seen`, a growing number), and, past `max` nodes, the least recently seen dropped (with their
+ * edges) — never those of `b`, which are what the reader just asked for. `keep` names others to spare.
+ */
+export function remember(a, b, { tick, max = CACHE_MAX, keep = [] } = {}) {
+  const fresh = new Set(b.nodes.map((n) => n.id))
+  const m = merge(a, b)
+  m.nodes = m.nodes.map((n) => (fresh.has(n.id) ? { ...n, seen: tick } : n))
+  m.center = b.center
+  return trim(m, max, new Set([...fresh, ...keep]))
+}
+
+export function trim(g, max = CACHE_MAX, spare = new Set()) {
+  if (g.nodes.length <= max) return g
+  const order = [...g.nodes].filter((n) => !spare.has(n.id)).sort((x, y) => (x.seen ?? 0) - (y.seen ?? 0))
+  const drop = new Set(order.slice(0, g.nodes.length - max).map((n) => n.id))
+  return { ...g, nodes: g.nodes.filter((n) => !drop.has(n.id)), edges: g.edges.filter((e) => !drop.has(e.src) && !drop.has(e.dst)) }
+}
+
+// Mark nodes as just seen (the reader selected one): they are the last to be forgotten.
+export function touch(g, ids, tick) {
+  if (!g) return g
+  const s = new Set(ids)
+  return { ...g, nodes: g.nodes.map((n) => (s.has(n.id) ? { ...n, seen: tick } : n)) }
 }
 
 // The edges of one node, each with the node at its other end, for the panel's lists.
@@ -67,12 +103,18 @@ export function nodeSummary(n, graph) {
   if (n.kind === 'company') {
     const won = ns.filter((x) => x.edge.outcome === 'won').length
     const took = ns.filter((x) => x.edge.rel === 'PARTICIPATED').length
-    return `${k} · ${took} participaciones aquí, ${won} adjudicadas`
+    return `${k} · ${took} participaciones en la red, ${won} adjudicadas`
   }
-  if (n.kind === 'authority') return `${k} · ${ns.filter((x) => x.node.kind === 'contract').length} contratos aquí`
+  if (n.kind === 'authority') return `${k} · ${ns.filter((x) => x.node.kind === 'contract').length} contratos en la red`
   if (n.kind === 'contract') {
     const bidders = ns.filter((x) => x.node.kind === 'company').length
     return `${k} · ${bidders} empresa${bidders === 1 ? '' : 's'}`
   }
   return k
 }
+
+// The graph filter (search-api/graph_filter.py) without what only a listing uses: what restricts the
+// contracts a neighbourhood draws.
+const LIST_ONLY = new Set(['entity', 'name', 'is_ute', 'include_bids', 'min_contracts', 'sort'])
+export const contractTerms = (f) => Object.fromEntries(Object.entries(f || {}).filter(([k, v]) => !LIST_ONLY.has(k) && v !== '' && v != null && !(Array.isArray(v) && !v.length)))
+export const hasTerms = (f) => Object.keys(contractTerms(f)).length > 0

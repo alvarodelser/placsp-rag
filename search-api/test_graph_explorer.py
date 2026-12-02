@@ -17,11 +17,15 @@ CREATE (a1:Authority {id: 'L01280796', name: 'Ayuntamiento de Madrid', org_top_l
        (lim:Company {nif: 'B12345678', canonical_name: 'LIMPIEZAS MADRID SL', is_ute: false}),
        (ser:Company {nif: 'A87654321', canonical_name: 'SERVICIOS INTEGRALES SA', is_ute: false}),
        (exc:Company {nif: 'B11111111', canonical_name: 'EXCLUIDA SL', is_ute: false}),
-       (c1:Contract {syndication_id: 'c1', title: 'Limpieza de colegios', award_date: '2025-03-01', budget_amount: 1000.0}),
+       (c1:Contract {syndication_id: 'c1', title: 'Limpieza de colegios', award_date: '2025-03-01', budget_amount: 1000.0,
+                     contract_type_code: '2', procedure_code: '1'}),
        (c2:Contract {syndication_id: 'c2', title: 'Mantenimiento de parques', award_date: '2025-06-01'}),
-       (c3:Contract {syndication_id: 'c3', title: 'Limpieza de edificios', award_date: '2024-01-10'}),
-       (l1:Lot {lot_key: 'c1:0'}), (l21:Lot {lot_key: 'c2:1', name: 'Norte'}), (l22:Lot {lot_key: 'c2:2', name: 'Sur'}),
-       (l3:Lot {lot_key: 'c3:0'}),
+       (c3:Contract {syndication_id: 'c3', title: 'Limpieza de edificios', award_date: '2024-01-10', budget_amount: 5e6,
+                     contract_type_code: '3', procedure_code: '3'}),
+       (l1:Lot {lot_key: 'c1:0', n_bids: 3}), (l21:Lot {lot_key: 'c2:1', name: 'Norte'}), (l22:Lot {lot_key: 'c2:2', name: 'Sur'}),
+       (l3:Lot {lot_key: 'c3:0', n_bids: 1}),
+       (cpv:Cpv {code: '90910000'}), (es3:Nuts {code: 'ES300'}), (es6:Nuts {code: 'ES618'}),
+       (l1)-[:CLASSIFIED_AS]->(cpv), (l3)-[:CLASSIFIED_AS]->(cpv), (c1)-[:LOCATED_IN]->(es3), (c3)-[:LOCATED_IN]->(es6),
        (a1)-[:TENDERED]->(c1), (a1)-[:TENDERED]->(c2), (a2)-[:TENDERED]->(c3),
        (c1)-[:HAS_LOT]->(l1), (c2)-[:HAS_LOT]->(l21), (c2)-[:HAS_LOT]->(l22), (c3)-[:HAS_LOT]->(l3),
        (lim)-[:WON {amount: 950.0}]->(l1),
@@ -121,3 +125,81 @@ def test_contract_ids_for_companies(api):
     assert sorted(api.contract_ids_for_companies(["B11111111"], "bid")) == ["c1"]
     assert sorted(api.contract_ids_for_companies(["A87654321"], "any")) == ["c1", "c2", "c3"]
     assert api.contract_ids_for_companies(["not a nif"], "any") == []
+
+
+# ── Filters: the explorer's panel and the sentences the model turns into filters ──
+
+import graph_filter as gf  # noqa: E402
+
+
+def ids(rows):
+    return {r["id"]: r["contracts"] for r in rows}
+
+
+def test_find_authorities_with_contracts_last_year(api):
+    out = api.find({"filter": {"entity": "authority", "date_from": "2025", "date_to": "2025"}})
+    assert ids(out["results"]) == {"L01280796": 2}
+    assert out["description"][0] == "Órganos de contratación" and "MATCH" in out["cypher"]
+
+
+def test_find_companies_counts_won_unless_bids_are_asked_for(api):
+    assert ids(api.find({"filter": {"entity": "company", "date_from": "2025-01-01"}})["results"]) == {"B12345678": 2, "A87654321": 1}
+    out = api.find({"filter": {"entity": "company", "cpv": ["9091"], "include_bids": True}})["results"]
+    assert ids(out) == {"B12345678": 1, "A87654321": 2, "B11111111": 1}
+
+
+def test_find_single_bidder_works_and_contracts(api):
+    out = api.find({"filter": {"entity": "contract", "max_bids": 1, "contract_type": ["3"], "nuts": ["ES61"]}})
+    assert [r["id"] for r in out["results"]] == ["c3"]
+    assert ids(api.find({"filter": {"entity": "contract", "amount_min": 2000}})["results"]) == {"c3": 1}
+
+
+def test_find_by_company_role_and_name(api):
+    won = api.find({"filter": {"entity": "authority", "company_nifs": ["A87654321"], "role": "won"}})["results"]
+    assert ids(won) == {"L01280796": 1, "P4100000A": 1}
+    bid = api.find({"filter": {"entity": "contract", "company_nifs": ["B11111111"], "role": "bid"}})["results"]
+    assert [r["id"] for r in bid] == ["c1"]
+    assert ids(api.find({"filter": {"entity": "authority", "name": "sevilla"}})["results"]) == {"P4100000A": 1}
+    assert ids(api.find({"filter": {"entity": "authority", "min_contracts": 2}})["results"]) == {"L01280796": 2}
+    assert ids(api.find({"filter": {"entity": "contract", "authority_name": "madrid"}})["results"]) == {"c1": 1, "c2": 1}
+    assert ids(api.find({"filter": {"entity": "authority", "company_name": "servicios integrales", "role": "won"}})["results"]) == \
+        {"L01280796": 1, "P4100000A": 1}
+
+
+def test_find_refuses_a_filter_without_entity_or_wrong(api):
+    from fastapi import HTTPException
+    for body in [{"filter": {"cpv": ["45"]}}, {"filter": {"nuts": ["FR1"], "entity": "company"}}, {"filter": "{nope"}]:
+        with pytest.raises(HTTPException) as e:
+            api.find(body)
+        assert e.value.status_code == 422
+
+
+@pytest.mark.parametrize("spec", [
+    {"entity": e, **extra} for e in gf.ENTITIES for extra in [
+        {}, {"date_from": "2020-01-01", "date_to": "2026-12-31", "sort": "date"},
+        {"amount_min": 1, "amount_max": 1e9, "sort": "amount"}, {"cpv": ["45", "9091"], "nuts": ["ES"]},
+        {"contract_type": ["1", "2", "3"], "procedure": ["1", "3", "6"]}, {"authority_ids": ["L01280796"]},
+        {"company_nifs": ["B12345678"], "role": "any"}, {"company_nifs": ["B12345678"], "role": "bid"},
+        {"max_bids": 1, "min_bids": 1}, {"name": "limpieza madrid"}, {"authority_name": "madrid"},
+        {"company_name": "limpiezas", "role": "won"}, {"company_name": "servicios", "role": "bid"}, {"is_ute": True, "include_bids": True, "min_contracts": 2},
+    ]])
+def test_every_filter_runs_on_neo4j(api, spec):
+    api.find({"filter": spec, "limit": 5})        # Cypher that the server refuses would raise here
+
+
+def test_neighbourhood_filter_restricts_contracts(api):
+    out = api.neighbourhood(kind="authority", id="L01280796", limit=40, bidders=True, filter='{"date_from": "2025-06-01"}')
+    assert {n["id"] for n in out["nodes"] if n["kind"] == "contract"} == {"contract:c2"}
+    assert out["total"] == 1 and out["filtered"] is True
+    out = api.neighbourhood(kind="company", id="A87654321", limit=40, bidders=True, filter='{"contract_type": ["3"]}')
+    assert {n["id"] for n in out["nodes"] if n["kind"] == "contract"} == {"contract:c3"}
+
+
+def test_nl_endpoint_runs_what_the_model_understood(api, monkeypatch):
+    import nl_filter
+    monkeypatch.setattr(nl_filter, "ask_model", lambda text, today: {
+        "kind": "filter", "message": "ok", "filter": {"entity": "authority", "date_from": "2025", "date_to": "2025"}})
+    out = api.natural_language({"text": "órganos con contratos el año pasado"})
+    assert out["kind"] == "filter" and ids(out["results"]) == {"L01280796": 2}
+    monkeypatch.setattr(nl_filter, "ask_model", lambda text, today: {"kind": "reject", "message": "Solo filtro."})
+    assert api.natural_language({"text": "borra todo"}) == {"kind": "reject", "message": "Solo filtro."}

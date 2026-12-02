@@ -1,10 +1,16 @@
 import atexit
 import os
 
-from fastapi import APIRouter, HTTPException, Query
-from neo4j import GraphDatabase
+import json
+from datetime import date
+from typing import Annotated
 
+from fastapi import APIRouter, Body, HTTPException, Query
+from neo4j import GraphDatabase, Query as CypherQuery
+
+import graph_filter as gf
 import graph_shape as shape
+import nl_filter
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 
@@ -145,8 +151,8 @@ RETURN ct {.*} AS ct, au {.*} AS au, collect(lo {.*}) AS lots
 """
 _AUTHORITY = """
 MATCH (au:Authority {id: $id})
-CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) RETURN count(ct) AS total }
-CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract)
+CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s RETURN count(ct) AS total }
+CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s
        WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC LIMIT $limit
        RETURN collect(ct {.*}) AS cts }
 RETURN au {.*} AS au, total, cts
@@ -154,9 +160,9 @@ RETURN au {.*} AS au, total, cts
 _COMPANY = """
 MATCH (co:Company {nif: $id})
 CALL { WITH co
-  CALL { WITH co MATCH (co)-[:WON|BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) RETURN ct
+  CALL { WITH co MATCH (co)-[:WON|BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE %(where)s RETURN ct
          UNION
-         WITH co MATCH (co)-[:BID_ON]->(ct:Contract) RETURN ct }
+         WITH co MATCH (co)-[:BID_ON]->(ct:Contract) WHERE %(where)s RETURN ct }
   WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC
   WITH collect(ct) AS cts
   RETURN size(cts) AS total, cts[0..$limit] AS cts }
@@ -164,6 +170,19 @@ UNWIND (CASE WHEN size(cts) = 0 THEN [null] ELSE cts END) AS ct
 OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
 RETURN co {.*} AS co, total, [x IN collect({ct: ct {.*}, au: au {.*}}) WHERE x.ct IS NOT NULL] AS rows
 """
+QUERY_TIMEOUT_S = float(os.getenv("GRAPH_QUERY_TIMEOUT", "30"))
+
+
+def _spec(raw: str | dict | None) -> dict:
+    """A filter from the request (JSON text in a query string, or an object), checked; 422 when it is wrong."""
+    if raw in (None, "", {}):
+        return {}
+    try:
+        return gf.normalize(json.loads(raw) if isinstance(raw, str) else raw)
+    except json.JSONDecodeError:
+        raise HTTPException(422, "El filtro no es JSON válido") from None
+    except gf.FilterError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 def _participants(session, sids: list[str]) -> list[dict]:
@@ -174,15 +193,19 @@ def _participants(session, sids: list[str]) -> list[dict]:
 def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$"),
                   id: str = Query(..., min_length=1, max_length=300),
                   limit: int = Query(40, ge=1, le=200),
-                  bidders: bool = Query(True, description="also companies that bid and did not win")):
+                  bidders: bool = Query(True, description="also companies that bid and did not win"),
+                  filter: Annotated[str | None, Query(max_length=4000, description="graph_filter spec as JSON: which contracts")] = None):
     """A node and what it touches, ready to draw.
 
     contract: its authority, its lots (when it has more than one) and every company that won or bid.
     authority: its latest `limit` contracts and who won or bid on them.
     company: the latest `limit` contracts it won or bid on, their authorities, and the other companies
-    that took part (its competitors and partners)."""
+    that took part (its competitors and partners).
+    `filter` (graph_filter) restricts which contracts of an authority or a company are drawn."""
+    spec = _spec(filter)
+    where, fp = gf.contract_where(spec)
     g = shape.Graph()
-    meta = {"kind": kind, "id": id}
+    meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec)}
     with get_driver().session() as s:
         if kind == "contract":
             r = s.run(_CONTRACT, id=id).single()
@@ -202,7 +225,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
                                     lots_as_nodes=len(lots) > 1)
             meta.update(total=1, shown=1)
         elif kind == "authority":
-            r = s.run(_AUTHORITY, id=id, limit=limit).single()
+            r = s.run(_AUTHORITY % {"where": where}, id=id, limit=limit, **fp).single()
             if not r or r["au"] is None:
                 raise HTTPException(404, "Authority not in the graph")
             center = g.node("authority", id, name=r["au"].get("name"), org_top_level=r["au"].get("org_top_level"))
@@ -212,7 +235,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
             shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"])
             meta.update(total=r["total"], shown=len(r["cts"]))
         else:
-            r = s.run(_COMPANY, id=id, limit=limit).single()
+            r = s.run(_COMPANY % {"where": where}, id=id, limit=limit, **fp).single()
             if not r or r["co"] is None:
                 raise HTTPException(404, "Company not in the graph")
             center = g.node("company", id, name=r["co"].get("canonical_name") or id, is_ute=r["co"].get("is_ute"))
@@ -227,6 +250,51 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
             meta.update(total=r["total"], shown=len(r["rows"]))
     meta["truncated"] = meta["total"] > meta["shown"]
     return g.out(center, **meta)
+
+
+
+def run_find(spec: dict, limit: int = 50) -> list[dict]:
+    q, p = gf.find_query(spec, limit)
+    with get_driver().session() as s:
+        return [dict(r) for r in s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), p)]
+
+
+@router.post("/find")
+def find(body: dict = Body(...)):
+    """The authorities, companies or contracts a filter describes, most relevant first, with how many of
+    their contracts match: {filter, description, cypher, results: [{kind, id, name, contracts, amount, last}]}."""
+    spec = _spec(body.get("filter"))
+    if "entity" not in spec:
+        raise HTTPException(422, "Falta qué listar: órganos, empresas o contratos")
+    limit = max(1, min(int(body.get("limit") or 50), 500))
+    try:
+        rows = run_find(spec, limit)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
+        raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
+    return {"filter": spec, "description": gf.describe(spec), "cypher": gf.find_query(spec, limit)[0], "results": rows}
+
+
+@router.post("/nl")
+def natural_language(body: dict = Body(...)):
+    """A sentence → a filter (and, with run, what it finds), or a refusal with a message for the user:
+    {kind: "filter", filter, description, message, cypher, results?} | {kind: "reject", message}."""
+    text = str(body.get("text") or "")
+    try:
+        out = nl_filter.interpret(text, today=date.today())
+    except nl_filter.NLUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    if out["kind"] == "filter":
+        out["cypher"] = gf.find_query(out["filter"], 50)[0]
+        if body.get("run", True):
+            try:
+                out["results"] = run_find(out["filter"], max(1, min(int(body.get("limit") or 50), 500)))
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001
+                out["results"], out["error"] = [], f"La consulta no terminó a tiempo o falló: {type(e).__name__}"
+    return out
 
 
 _IDS_FOR_COMPANIES = {
