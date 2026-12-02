@@ -188,6 +188,15 @@ services:
       ANSWER_OLLAMA_URL: "${ANSWER_OLLAMA_URL:-}"
       ANSWER_MODEL: "${ANSWER_MODEL:-gemma4:e4b}"
       ANSWER_KEEP_ALIVE: "${ANSWER_KEEP_ALIVE:-30m}"
+      # Saved-search email digests (search-api/digest.py). Empty SMTP_HOST: no emails are sent
+      # (subscriptions are still kept). APP_URL is the UI's public URL, for links in the emails.
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_SECURITY: "${SMTP_SECURITY:-starttls}"
+      APP_URL: "${APP_URL:-}"
       # APP_VERSION is baked into the image at build time (build.args above), not
       # set here — a runtime default would override the baked commit with "unknown".
     volumes:

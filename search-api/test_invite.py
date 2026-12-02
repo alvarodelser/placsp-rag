@@ -49,3 +49,17 @@ def test_an_email_taken_off_the_list_cannot_sign_in(env):
     assert users.disallow_email(conn, "ana@ejemplo.es")
     client.cookies.clear()
     assert client.post("/api/auth/login", data=login).status_code == 403
+
+
+def test_refresh_works_after_the_access_cookie_is_gone(env):
+    # The access-token cookie expires with the token, so the browser drops it; the refresh
+    # token alone must be enough to sign the reader back in (before: 401 and a login screen).
+    client, db = env
+    users.allow_email(users.connect(db), "ana@ejemplo.es")
+    client.post("/api/auth/register", json=NEW)
+    refresh = client.cookies.get("refresh_token")
+    client.cookies.clear()
+    client.cookies.set("refresh_token", refresh)
+    r = client.post("/api/auth/refresh")
+    assert r.status_code == 200
+    assert client.get("/api/users/me/saved/ids").status_code == 200

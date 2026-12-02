@@ -1,0 +1,123 @@
+"""The explorer's endpoints against a real Neo4j, seeded here with the graph sink's schema.
+
+Runs only when GRAPH_TEST_URL names a disposable database (it is wiped), e.g.
+  docker run -d --rm --name placsp-graphtest -p 127.0.0.1:7697:7687 -e NEO4J_AUTH=neo4j/testtest123 neo4j:5
+  GRAPH_TEST_URL=bolt://localhost:7697 GRAPH_TEST_PASSWORD=testtest123 pytest test_graph_explorer.py
+"""
+import os
+
+import pytest
+
+URL = os.getenv("GRAPH_TEST_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="GRAPH_TEST_URL not set (needs a disposable Neo4j)")
+
+SEED = """
+CREATE (a1:Authority {id: 'L01280796', name: 'Ayuntamiento de Madrid', org_top_level: 'Entidades Locales'}),
+       (a2:Authority {id: 'P4100000A', name: 'Diputación Provincial de Sevilla'}),
+       (lim:Company {nif: 'B12345678', canonical_name: 'LIMPIEZAS MADRID SL', is_ute: false}),
+       (ser:Company {nif: 'A87654321', canonical_name: 'SERVICIOS INTEGRALES SA', is_ute: false}),
+       (exc:Company {nif: 'B11111111', canonical_name: 'EXCLUIDA SL', is_ute: false}),
+       (c1:Contract {syndication_id: 'c1', title: 'Limpieza de colegios', award_date: '2025-03-01', budget_amount: 1000.0}),
+       (c2:Contract {syndication_id: 'c2', title: 'Mantenimiento de parques', award_date: '2025-06-01'}),
+       (c3:Contract {syndication_id: 'c3', title: 'Limpieza de edificios', award_date: '2024-01-10'}),
+       (l1:Lot {lot_key: 'c1:0'}), (l21:Lot {lot_key: 'c2:1', name: 'Norte'}), (l22:Lot {lot_key: 'c2:2', name: 'Sur'}),
+       (l3:Lot {lot_key: 'c3:0'}),
+       (a1)-[:TENDERED]->(c1), (a1)-[:TENDERED]->(c2), (a2)-[:TENDERED]->(c3),
+       (c1)-[:HAS_LOT]->(l1), (c2)-[:HAS_LOT]->(l21), (c2)-[:HAS_LOT]->(l22), (c3)-[:HAS_LOT]->(l3),
+       (lim)-[:WON {amount: 950.0}]->(l1),
+       (lim)-[:BID_ON {outcome: 'won', price: 950.0, rank: 1}]->(l1),
+       (ser)-[:BID_ON {outcome: 'lost', price: 990.0, rank: 2}]->(l1),
+       (exc)-[:BID_ON {outcome: 'excluded'}]->(c1),
+       (lim)-[:WON {amount: 10.0}]->(l21), (ser)-[:WON {amount: 20.0}]->(l22),
+       (lim)-[:BID_ON {outcome: 'lost'}]->(l22),
+       (ser)-[:WON {amount: 30.0}]->(l3)
+"""
+
+
+@pytest.fixture(scope="module")
+def api():
+    os.environ.update(NEO4J_URL=URL, NEO4J_PASSWORD=os.getenv("GRAPH_TEST_PASSWORD", "testtest123"))
+    import importlib
+    import graph_api
+    importlib.reload(graph_api)
+    with graph_api.get_driver().session() as s:
+        s.run("MATCH (n) DETACH DELETE n").consume()
+        s.run(SEED).consume()
+    yield graph_api
+    graph_api._close_driver()
+
+
+def by(out):
+    nodes = {n["id"]: n for n in out["nodes"]}
+    edges = {(e["src"], e["dst"]): e for e in out["edges"]}
+    return nodes, edges
+
+
+def test_contract_single_lot_puts_bidders_on_the_contract(api):
+    nodes, edges = by(api.neighbourhood(kind="contract", id="c1", limit=40, bidders=True))
+    assert edges[("authority:L01280796", "contract:c1")]["rel"] == "TENDERED"
+    assert edges[("company:B12345678", "contract:c1")]["outcome"] == "won"
+    assert edges[("company:B12345678", "contract:c1")]["price"] == 950.0
+    assert edges[("company:A87654321", "contract:c1")]["outcome"] == "lost"
+    assert edges[("company:B11111111", "contract:c1")]["outcome"] == "excluded"
+    assert not any(n["kind"] == "lot" for n in nodes.values())
+
+
+def test_contract_without_bidders_keeps_winners_only(api):
+    _, edges = by(api.neighbourhood(kind="contract", id="c1", limit=40, bidders=False))
+    assert {s for s, _ in edges if s.startswith("company:")} == {"company:B12345678"}
+
+
+def test_contract_with_lots_draws_them(api):
+    nodes, edges = by(api.neighbourhood(kind="contract", id="c2", limit=40, bidders=True))
+    assert {"lot:c2:1", "lot:c2:2"} <= set(nodes)
+    assert edges[("company:B12345678", "lot:c2:1")]["outcome"] == "won"
+    assert edges[("company:B12345678", "lot:c2:2")]["outcome"] == "lost"
+    assert edges[("company:A87654321", "lot:c2:2")]["outcome"] == "won"
+
+
+def test_authority_latest_contracts_first_and_truncation(api):
+    out = api.neighbourhood(kind="authority", id="L01280796", limit=1, bidders=True)
+    nodes, edges = by(out)
+    assert out["total"] == 2 and out["shown"] == 1 and out["truncated"]
+    assert "contract:c2" in nodes and "contract:c1" not in nodes   # c2 is the later one
+    assert edges[("company:B12345678", "contract:c2")]["lots"] == 2
+
+
+def test_company_reaches_authorities_and_competitors(api):
+    out = api.neighbourhood(kind="company", id="A87654321", limit=40, bidders=True)
+    nodes, edges = by(out)
+    assert out["total"] == 3
+    assert {"authority:L01280796", "authority:P4100000A"} <= set(nodes)
+    assert edges[("company:A87654321", "contract:c1")]["outcome"] == "lost"
+    assert edges[("company:B12345678", "contract:c1")]["outcome"] == "won"   # the competitor that beat it
+
+
+def test_missing_node_is_404(api):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        api.neighbourhood(kind="company", id="X0000000", limit=40, bidders=True)
+    assert e.value.status_code == 404
+
+
+def test_lookup_by_name_prefix_and_by_nif(api):
+    names = [r["name"] for r in api.lookup(q="limp madr", kind="all", limit=10)["results"]]
+    assert names == ["LIMPIEZAS MADRID SL"]
+    hit = api.lookup(q="b-12345678", kind="all", limit=10)["results"][0]
+    assert hit["kind"] == "company" and hit["id"] == "B12345678"
+    auth = api.lookup(q="ayuntamiento", kind="authority", limit=10)["results"]
+    assert [a["id"] for a in auth] == ["L01280796"] and auth[0]["contracts"] == 2
+    assert api.lookup(q="ayuntamiento", kind="company", limit=10)["results"] == []
+
+
+def test_lookup_scan_fallback(api, monkeypatch):
+    monkeypatch.setattr(api, "_ensure_fulltext", lambda s: False)
+    names = [r["name"] for r in api.lookup(q="sevilla", kind="all", limit=10)["results"]]
+    assert names == ["Diputación Provincial de Sevilla"]
+
+
+def test_contract_ids_for_companies(api):
+    assert sorted(api.contract_ids_for_companies(["B12345678"], "won")) == ["c1", "c2"]
+    assert sorted(api.contract_ids_for_companies(["B11111111"], "bid")) == ["c1"]
+    assert sorted(api.contract_ids_for_companies(["A87654321"], "any")) == ["c1", "c2", "c3"]
+    assert api.contract_ids_for_companies(["not a nif"], "any") == []

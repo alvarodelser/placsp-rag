@@ -1,14 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import ActiveFilters from './ActiveFilters.jsx'
-import { EMPTY } from '../filters.js'
+import { EMPTY, EMPTY_GROUP } from '../filters.js'
 
-const f = (over) => ({ ...EMPTY, ...over })
+const f = (over) => ({ ...EMPTY, groups: [{ ...EMPTY_GROUP, ...over }] })
 
 describe('ActiveFilters grouped facets', () => {
   it('collapses grouped result codes into one chip per group', () => {
     // 1,2 -> Adjudicado ; 3 -> Desierto
-    render(<ActiveFilters filters={f({ result: ['1', '2', '3'] })} onRemove={() => {}} />)
+    render(<ActiveFilters state={f({ result: ['1', '2', '3'] })} onRemove={() => {}} />)
     expect(screen.getByText('Adjudicado')).toBeInTheDocument()
     expect(screen.getByText('Desierto')).toBeInTheDocument()
     // not one chip per granular code
@@ -17,15 +17,29 @@ describe('ActiveFilters grouped facets', () => {
 
   it('removing a grouped chip removes the whole code set', () => {
     const onRemove = vi.fn()
-    render(<ActiveFilters filters={f({ result: ['1', '2', '3'] })} onRemove={onRemove} />)
+    render(<ActiveFilters state={f({ result: ['1', '2', '3'] })} onRemove={onRemove} />)
     const chip = screen.getByText('Adjudicado').closest('.af-chip')
     fireEvent.click(within(chip).getByRole('button', { name: /quitar/i }))
-    expect(onRemove).toHaveBeenCalledWith('result', ['1', '2', '8', '9', '10', '11'])
+    expect(onRemove).toHaveBeenCalledWith(0, 'result', ['1', '2', '8', '9', '10', '11'])
   })
 
   it('still renders non-grouped fields one chip per value', () => {
-    render(<ActiveFilters filters={f({ nuts: ['ES1', 'ES2'] })} onRemove={() => {}} />)
+    render(<ActiveFilters state={f({ nuts: ['ES1', 'ES2'] })} onRemove={() => {}} />)
     expect(screen.getByText('Ubicación')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /quitar/i })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^quitar$/i })).toHaveLength(2)
+  })
+
+  it('shows each condición separately, joined by "o", with flexible criteria marked', () => {
+    const state = { ...EMPTY, groups: [
+      { ...EMPTY_GROUP, cpv: ['45000000-7'], soft: { cpv: 0.3 } },
+      { ...EMPTY_GROUP, nuts: ['ES3'] },
+    ] }
+    const onEditGroup = vi.fn()
+    render(<ActiveFilters state={state} onRemove={() => {}} onEditGroup={onEditGroup} />)
+    expect(screen.getByText('o')).toBeInTheDocument()
+    expect(screen.getByText(/≈ −30%/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Condición 2' }))
+    expect(onEditGroup).toHaveBeenCalledWith(1)
+    expect(screen.getByText(/actualizados en los últimos 4 meses/i)).toBeInTheDocument()
   })
 })

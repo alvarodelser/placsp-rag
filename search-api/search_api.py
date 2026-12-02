@@ -17,6 +17,9 @@ import os
 import sqlite3
 import subprocess
 import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from functools import lru_cache
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +31,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
 import auth
+import digest
 import facets as fac
 import filters as filt
 import users
@@ -65,9 +69,21 @@ FIELDS = [
     "status_label", "result_label", "budget_amount", "estimated_value",
     "awarded_amount", "cpv", "adjudicatario", "nuts_label", "city",
     "publication_date", "award_date", "funding_program", "source_url",
+    # codes and dates the re-ranker matches soft criteria against (filters.matches)
+    "nuts", "status_code", "result_code", "contract_type_code", "procedure_code",
+    "submission_deadline", "updated",
+    # ids the result card links to the contracting network with (search-ui/src/red)
+    "contracting_authority_id", "adjudicatario_nif",
 ]
 
-app = FastAPI(title="PLACSP Search API")
+@asynccontextmanager
+async def lifespan(_app):
+    # Saved-search email digests (digest.py): a background thread, on when SMTP_HOST is set.
+    digest.start_scheduler(_users_conn, run_saved_search)
+    yield
+
+
+app = FastAPI(title="PLACSP Search API", lifespan=lifespan)
 
 # Invite-only: every /api route needs a signed-in user, except signing in itself and the health
 # check (Docker's). Accounts are only for emails in allowed_emails (manage_users.py), checked at
@@ -93,7 +109,7 @@ async def require_login(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware, allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"], allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["*"],
 )
 app.include_router(graph_router)
 app.include_router(pilot_router)  # document pilot, read-only, separate namespace
@@ -118,14 +134,7 @@ def health():
     return {"weaviate": WEAVIATE_URL, "vectorizer": VECTORIZER_URL, "class": CLASS, "version": APP_VERSION}
 
 
-@app.get("/api/search")
-def search(
-    q: str | None = Query(None),
-    mode: str = Query("hybrid", pattern="^(hybrid|vector|keyword)$"),
-    k: int = Query(15, ge=1, le=50),
-    offset: int = Query(0, ge=0),
-    alpha: float = Query(0.5, ge=0.0, le=1.0),
-    sort: str | None = Query(None),
+def flat_filters(
     cpv: list[str] | None = Query(None),
     nuts: list[str] | None = Query(None),
     status: list[str] | None = Query(None),
@@ -138,76 +147,205 @@ def search(
     deadline_to: str | None = Query(None),
     budget_min: float | None = Query(None),
     budget_max: float | None = Query(None),
-):
-    where = filt.build_where(
-        cpv=cpv, nuts=nuts, status=status, result=result,
-        contract_type=contract_type, procedure=procedure,
-        pub_from=pub_from, pub_to=pub_to,
-        deadline_from=deadline_from, deadline_to=deadline_to,
-        budget_min=budget_min, budget_max=budget_max,
-    )
-    query = (q or "").strip()
+    updated_from: str | None = Query(None),
+) -> dict:
+    """The flat filter query params shared by every search/facet endpoint, as build_where kwargs.
+    The facet tabs send one condición's strict criteria this way."""
+    return dict(cpv=cpv, nuts=nuts, status=status, result=result,
+                contract_type=contract_type, procedure=procedure,
+                pub_from=pub_from, pub_to=pub_to,
+                deadline_from=deadline_from, deadline_to=deadline_to,
+                budget_min=budget_min, budget_max=budget_max, updated_from=updated_from)
 
-    # Guard: no query AND no filters -> don't dump the whole index.
-    if not query and where is None:
-        return {"query": None, "mode": "browse", "count": 0, "results": [], "errors": None}
 
-    fields = "\n".join(FIELDS)
-    args: list[str] = []
+def _spec(filter_json: str | None, flat: dict) -> dict:
+    """The filter expression: the JSON `filter` param when given, else the flat params."""
     try:
-        if not query:  # browse mode
-            mode = "browse"
-            extra = "_additional { id }"
-            args.append(filt.sort_to_gql(filt.build_sort(sort)))
-        elif mode == "keyword":
-            args.append(f"bm25: {{ query: {json.dumps(query)} }}")
-            extra = "_additional { id score }"
-        elif mode == "vector":
-            args.append(f"nearVector: {{ vector: {json.dumps(_embed(query))} }}")
-            extra = "_additional { id certainty }"
-        else:  # hybrid
-            args.append(f"hybrid: {{ query: {json.dumps(query)}, alpha: {alpha}, "
-                        f"vector: {json.dumps(_embed(query))} }}")
-            extra = "_additional { id score }"
+        return filt.parse_filter(filter_json) if filter_json else filt.spec_from_flat(**flat)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+def _terms(terms_json: str | None, q: str | None) -> list[dict]:
+    try:
+        if terms_json:
+            return filt.parse_terms(terms_json)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    q = (q or "").strip()
+    return [{"text": q, "target": "all"}] if q else []
+
+
+@lru_cache(maxsize=256)
+def _embed_cached(text: str) -> tuple[float, ...]:
+    return tuple(_embed(text))
+
+
+def _term_clause(term: dict, alpha: float) -> str:
+    """The GraphQL search argument for one term: hybrid over the whole document, or BM25 over
+    the target's properties (company, authority)."""
+    props = filt.TERM_TARGETS[term["target"]]
+    text = json.dumps(term["text"])
+    if props:
+        return f"bm25: {{ query: {text}, properties: {json.dumps(props)} }}"
+    try:
+        vec = list(_embed_cached(term["text"]))
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"vectorizer error: {exc}")
+    return f"hybrid: {{ query: {text}, alpha: {alpha}, vector: {json.dumps(vec)} }}"
 
+
+def _get(clause: str | None, where: dict | None, limit: int, offset: int = 0,
+         sort: str | None = None) -> tuple[list[dict], list | None]:
+    """One Weaviate Get; returns (hits with _id/_score, graphql errors)."""
+    args = [clause] if clause else [filt.sort_to_gql(filt.build_sort(sort))]
     if where is not None:
         args.append(filt.where_to_gql(where))
-    args.append(f"limit: {k}")
-    args.append(f"offset: {offset}")
-    clause = ", ".join(args)
-
-    gql = f"{{ Get {{ {CLASS}({clause}) {{ {fields} {extra} }} }} }}"
+    args += [f"limit: {limit}", f"offset: {offset}"]
+    extra = "_additional { id score }" if clause else "_additional { id }"
+    gql = f"{{ Get {{ {CLASS}({', '.join(args)}) {{ {' '.join(FIELDS)} {extra} }} }} }}"
     try:
         r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
                        headers=_wv_headers(), timeout=120)
         r.raise_for_status()
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"weaviate error: {exc}")
-
     data = r.json()
     hits = ((data.get("data") or {}).get("Get") or {}).get(CLASS) or []
-    results = []
     for h in hits:
         add = h.pop("_additional", {}) or {}
         h["_id"] = add.get("id")
-        h["_score"] = add.get("certainty", add.get("score"))
-        results.append(h)
+        s = add.get("score")
+        h["_score"] = float(s) if s is not None else None
+    return hits, data.get("errors")
+
+
+def _count(where: dict | None) -> int | None:
+    try:
+        tg = fac.wrap_aggregate([fac.agg_total(CLASS, where)])
+        tr = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": tg},
+                        headers=_wv_headers(), timeout=120)
+        tr.raise_for_status()
+        return fac.parse_aggregate(tr.json(), [], [])["total"]
+    except httpx.HTTPError:
+        return None  # degrade: client uses the page-size heuristic
+
+
+# How many candidates each (term, where) query contributes when results are re-ranked.
+RANK_POOL = int(os.getenv("RANK_POOL", "200"))
+
+
+def _in_order(hits: list[dict], sort: str | None) -> list[dict]:
+    """Hits in build_sort's order, missing values last."""
+    s = filt.build_sort(sort)[0]
+    field, desc = s["path"][0], s["order"] == "desc"
+    have = sorted((h for h in hits if h.get(field) is not None), key=lambda h: h[field], reverse=desc)
+    return have + [h for h in hits if h.get(field) is None]
+
+
+def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
+            k: int, offset: int) -> dict:
+    """Re-ranked search, for soft criteria and for several terms.
+
+    Candidates: for every term (or a plain browse when there is none), the top RANK_POOL hits
+    of the expression with soft criteria relaxed, plus — when there are soft criteria — the
+    top RANK_POOL that meet them strictly, so exact matches are never crowded out.
+    Score of a candidate = mean over terms of (its score for the term / best score for the
+    term; 0 when the term did not retrieve it) × product of (1 − penalty) of the soft
+    criteria it fails in its best-matching condición. Without terms the relevance part is 1
+    and ties keep the chosen sort order."""
+    wheres = [filt.expression_where(spec)]
+    if filt.has_soft(spec):
+        wheres.append(filt.expression_where(spec, strict=True))
+    docs: dict[str, dict] = {}
+    rel: dict[str, list[float]] = {}
+    errors = []
+    for ti, term in enumerate(terms or [None]):
+        clause = _term_clause(term, alpha) if term else None
+        for w in wheres:
+            hits, errs = _get(clause, w, RANK_POOL, sort=sort)
+            if errs:
+                errors += errs
+            top = max((h["_score"] or 0.0 for h in hits), default=0.0) or 1.0
+            for h in hits:
+                docs.setdefault(h["_id"], h)
+                if term:
+                    row = rel.setdefault(h["_id"], [0.0] * len(terms))
+                    row[ti] = max(row[ti], (h["_score"] or 0.0) / top)
+    ranked = []
+    for did, h in docs.items():
+        m = filt.score_doc(h, spec)
+        if m is None:  # retrieved by a strict-only query of a group it now fails: impossible,
+            continue   # but never show a document the expression excludes
+        mult, gi, failed = m
+        parts = rel.get(did, [0.0] * len(terms)) if terms else []
+        relevance = sum(parts) / len(parts) if parts else 1.0
+        h["_score"] = round(relevance * mult, 4)
+        h["_match"] = {"group": gi, "penalized": failed, "multiplier": round(mult, 4),
+                       "terms": [round(p, 4) for p in parts]}
+        ranked.append(h)
+    ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
+    ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
+    return {"total": len(ranked), "offset": offset, "results": ranked[offset:offset + k],
+            "ranked": True, "pool": RANK_POOL, "errors": errors or None}
+
+
+@app.get("/api/search")
+def search(
+    q: str | None = Query(None),
+    mode: str = Query("hybrid", pattern="^(hybrid|vector|keyword)$"),
+    k: int = Query(15, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    alpha: float = Query(0.5, ge=0.0, le=1.0),
+    sort: str | None = Query(None),
+    filter: str | None = Query(None, description="JSON filter expression (see filters.parse_filter)"),
+    terms: str | None = Query(None, description='JSON list of {"text", "target": all|company|authority}'),
+    flat: dict = Depends(flat_filters),
+):
+    spec = _spec(filter, flat)
+    term_list = _terms(terms, q)
+    where = filt.expression_where(spec)
+
+    # Guard: no query AND no filters -> don't dump the whole index.
+    if not term_list and where is None:
+        return {"query": None, "mode": "browse", "count": 0, "results": [], "errors": None}
+
+    if len(term_list) > 1 or filt.has_soft(spec):
+        return _ranked(spec, term_list, alpha, sort, k, offset)
+
+    # Fast path: Weaviate filters and pages exactly.
+    term = term_list[0] if term_list else None
+    if term and term["target"] == "all" and mode != "hybrid":
+        if mode == "keyword":
+            clause = f"bm25: {{ query: {json.dumps(term['text'])} }}"
+        else:
+            try:
+                clause = f"nearVector: {{ vector: {json.dumps(list(_embed_cached(term['text'])))} }}"
+            except httpx.HTTPError as exc:
+                raise HTTPException(502, f"vectorizer error: {exc}")
+    else:
+        clause = _term_clause(term, alpha) if term else None
+    hits, errors = _get(clause, where, k, offset, sort)
+    if len(spec["groups"]) > 1:  # say which condición each result met
+        for h in hits:
+            m = filt.score_doc(h, spec)
+            if m:
+                h["_match"] = {"group": m[1], "penalized": [], "multiplier": 1.0, "terms": []}
     # Aggregate cannot honor hybrid/vector ranking, so an exact match total is
     # only meaningful for browse/filter mode (no free-text query). With a query,
     # return total=None and let the client fall back to a page-size heuristic.
-    total = None
-    if not query:
-        try:
-            tg = fac.wrap_aggregate([fac.agg_total(CLASS, where)])
-            tr = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": tg},
-                            headers=_wv_headers(), timeout=120)
-            tr.raise_for_status()
-            total = fac.parse_aggregate(tr.json(), [], [])["total"]
-        except httpx.HTTPError:
-            total = None  # degrade: client uses the page-size heuristic
-    return {"total": total, "offset": offset, "results": results, "errors": data.get("errors")}
+    total = _count(where) if not term else None
+    return {"total": total, "offset": offset, "results": hits, "errors": errors,
+            "mode": "browse" if not term else mode}
+
+
+def run_saved_search(*, filter: str, terms: str | None = None, sort: str | None = None,
+                     k: int = 50) -> dict:
+    """/api/search called from Python (saved-search digests and previews)."""
+    return search(q=None, mode="hybrid", k=k, offset=0, alpha=0.5, sort=sort, filter=filter,
+                  terms=terms, flat={key: None for key in (
+                      "cpv", "nuts", "status", "result", "contract_type", "procedure", "pub_from",
+                      "pub_to", "deadline_from", "deadline_to", "budget_min", "budget_max", "updated_from")})
 
 
 @app.get("/api/pliegos/{syndication_id:path}")
@@ -245,261 +383,119 @@ def get_pliegos(syndication_id: str):
     return hit
 
 
-_FILTER_PARAMS = dict(
-    cpv=None, nuts=None, status=None, result=None,
-    contract_type=None, procedure=None,
-    pub_from=None, pub_to=None,
-    deadline_from=None, deadline_to=None,
-    budget_min=None, budget_max=None,
-)
-
-def _filter_query_params():
-    return dict(
-        q=Query(None),
-        cpv=Query(None), nuts=Query(None), status=Query(None), result=Query(None),
-        contract_type=Query(None), procedure=Query(None),
-        pub_from=Query(None), pub_to=Query(None),
-        deadline_from=Query(None), deadline_to=Query(None),
-        budget_min=Query(None, alias="budget_min"),
-        budget_max=Query(None, alias="budget_max"),
-    )
+def _aggregate(fields: list[str]) -> dict:
+    gql = fac.wrap_aggregate(fields)
+    try:
+        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
+                       headers=_wv_headers(), timeout=30)
+        r.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"weaviate error: {exc}")
+    return r.json()
 
 
 @app.get("/api/facets")
 def facets(
     q: str | None = Query(None),
-    cpv: list[str] | None = Query(None),
-    nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None),
-    result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None),
-    procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None),
-    pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None),
-    deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None),
-    budget_max: float | None = Query(None),
+    filter: str | None = Query(None, description="JSON filter expression; total covers all of it"),
+    flat: dict = Depends(flat_filters),
 ):
-    """Fast facets: total count + group-by counts for all categorical dims.
-    Budget/date histograms are served separately by /api/facets/distributions.
-    """
-    kwargs = dict(
-        cpv=cpv, nuts=nuts, status=status, result=result,
-        contract_type=contract_type, procedure=procedure,
-        pub_from=pub_from, pub_to=pub_to,
-        deadline_from=deadline_from, deadline_to=deadline_to,
-        budget_min=budget_min, budget_max=budget_max,
-    )
-    where               = filt.build_where(**kwargs)
-    where_cpv           = filt.build_where(**{**kwargs, "cpv": None})
-    where_nuts          = filt.build_where(**{**kwargs, "nuts": None})
-    where_status        = filt.build_where(**{**kwargs, "status": None})
-    where_result        = filt.build_where(**{**kwargs, "result": None})
-    where_contract_type = filt.build_where(**{**kwargs, "contract_type": None})
-    where_procedure     = filt.build_where(**{**kwargs, "procedure": None})
-
-    fields = [
-        fac.agg_total(CLASS, where),
-        fac.agg_total(CLASS, where_cpv,           alias="t_cpv"),
-        fac.agg_total(CLASS, where_nuts,          alias="t_nuts"),
-        fac.agg_total(CLASS, where_status,        alias="t_status"),
-        fac.agg_total(CLASS, where_result,        alias="t_result"),
-        fac.agg_total(CLASS, where_contract_type, alias="t_contract_type"),
-        fac.agg_total(CLASS, where_procedure,     alias="t_procedure"),
-    ]
-    gql = fac.wrap_aggregate(fields)
-    try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"weaviate error: {exc}")
-
-    return fac.parse_aggregate(r.json(), [], [], [])
-
-
-def _common_kwargs(cpv, nuts, status, result, contract_type, procedure,
-                   pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max):
-    return dict(cpv=cpv, nuts=nuts, status=status, result=result,
-                contract_type=contract_type, procedure=procedure,
-                pub_from=pub_from, pub_to=pub_to,
-                deadline_from=deadline_from, deadline_to=deadline_to,
-                budget_min=budget_min, budget_max=budget_max)
+    """Fast facets: the total of the whole expression (soft criteria do not exclude, so they
+    are not counted against it) + per-dimension totals of the flat params.
+    Budget/date histograms are served by the per-tab endpoints below."""
+    if filter:
+        spec = _spec(filter, flat)
+        return fac.parse_aggregate(_aggregate([fac.agg_total(CLASS, filt.expression_where(spec))]), [], [], [])
+    fields = [fac.agg_total(CLASS, filt.build_where(**flat))]
+    for dim in ("cpv", "nuts", "status", "result", "contract_type", "procedure"):
+        fields.append(fac.agg_total(CLASS, filt.build_where(**{**flat, dim: None}), alias=f"t_{dim}"))
+    return fac.parse_aggregate(_aggregate(fields), [], [], [])
 
 
 def _run_groupby(where, wv_prop: str, alias: str) -> dict:
     """Execute a single groupBy aggregate and return {value: count}."""
-    gql = fac.wrap_aggregate([fac.agg_groupby_field(CLASS, where, wv_prop, alias)])
-    try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"weaviate error: {exc}")
-    return fac.parse_groupby(r.json(), alias)
+    return fac.parse_groupby(_aggregate([fac.agg_groupby_field(CLASS, where, wv_prop, alias)]), alias)
 
 
 @app.get("/api/facets/budget")
-def facets_budget(
-    cpv: list[str] | None = Query(None),
-    nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None),
-    result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None),
-    procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None),
-    pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None),
-    deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None),
-    budget_max: float | None = Query(None),
-):
+def facets_budget(flat: dict = Depends(flat_filters)):
     """Budget histogram — 1 groupBy query. Excludes budget filter so the full range is visible."""
-    kwargs = _common_kwargs(cpv, nuts, status, result, contract_type, procedure,
-                            pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max)
-    where = filt.build_where(**{**kwargs, "budget_min": None, "budget_max": None})
-    budg_b = fac.budget_buckets()
-    gql = fac.wrap_aggregate([fac.agg_dist_groupby(CLASS, where, "budget_bucket", "budget")])
-    try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"weaviate error: {exc}")
-    return fac.parse_distributions(r.json(), budg_b)
+    where = filt.build_where(**{**flat, "budget_min": None, "budget_max": None})
+    res = _aggregate([fac.agg_dist_groupby(CLASS, where, "budget_bucket", "budget")])
+    return fac.parse_distributions(res, fac.budget_buckets())
 
 
 @app.get("/api/facets/dates")
-def facets_dates(
-    cpv: list[str] | None = Query(None),
-    nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None),
-    result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None),
-    procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None),
-    pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None),
-    deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None),
-    budget_max: float | None = Query(None),
-):
+def facets_dates(flat: dict = Depends(flat_filters)):
     """Date histograms — 2 groupBy queries. Excludes date filters so the full timeline is visible."""
-    kwargs = _common_kwargs(cpv, nuts, status, result, contract_type, procedure,
-                            pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max)
-    where = filt.build_where(**{**kwargs,
-                                "pub_from": None, "pub_to": None,
+    where = filt.build_where(**{**flat, "pub_from": None, "pub_to": None,
                                 "deadline_from": None, "deadline_to": None})
-    budg_b = fac.budget_buckets()
-    fields = [
-        fac.agg_dist_groupby(CLASS, where, "pub_month",      "pub_month"),
+    res = _aggregate([
+        fac.agg_dist_groupby(CLASS, where, "pub_month", "pub_month"),
         fac.agg_dist_groupby(CLASS, where, "deadline_month", "deadline_month"),
-    ]
-    gql = fac.wrap_aggregate(fields)
-    try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"weaviate error: {exc}")
-    return fac.parse_distributions(r.json(), budg_b)
+    ])
+    return fac.parse_distributions(res, fac.budget_buckets())
 
 
-def _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                  pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                  exclude: str, wv_prop: str, alias: str):
-    kwargs = _common_kwargs(cpv, nuts, status, result, contract_type, procedure,
-                            pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max)
-    where = filt.build_where(**{**kwargs, exclude: None})
-    return _run_groupby(where, wv_prop, alias)
-
-
-def _cat_params():
-    """Shared Query params for all per-tab categorical endpoints."""
-    return (Query(None), Query(None), Query(None), Query(None), Query(None), Query(None),
-            Query(None), Query(None), Query(None), Query(None), Query(None), Query(None))
+def _cat_endpoint(flat: dict, exclude: str, wv_prop: str, alias: str):
+    return _run_groupby(filt.build_where(**{**flat, exclude: None}), wv_prop, alias)
 
 
 @app.get("/api/facets/location")
-def facets_location(
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
-):
-    return _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                         pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                         exclude="nuts", wv_prop="nuts", alias="nuts")
+def facets_location(flat: dict = Depends(flat_filters)):
+    return _cat_endpoint(flat, exclude="nuts", wv_prop="nuts", alias="nuts")
 
 
 @app.get("/api/facets/status")
-def facets_status(
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
-):
-    return _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                         pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                         exclude="status", wv_prop="status_code", alias="status")
+def facets_status(flat: dict = Depends(flat_filters)):
+    return _cat_endpoint(flat, exclude="status", wv_prop="status_code", alias="status")
 
 
 @app.get("/api/facets/result")
-def facets_result(
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
-):
-    return _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                         pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                         exclude="result", wv_prop="result_code", alias="result")
+def facets_result(flat: dict = Depends(flat_filters)):
+    return _cat_endpoint(flat, exclude="result", wv_prop="result_code", alias="result")
 
 
 @app.get("/api/facets/type")
-def facets_type(
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
-):
-    return _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                         pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                         exclude="contract_type", wv_prop="contract_type_code", alias="contract_type")
+def facets_type(flat: dict = Depends(flat_filters)):
+    return _cat_endpoint(flat, exclude="contract_type", wv_prop="contract_type_code", alias="contract_type")
 
 
 @app.get("/api/facets/procedure")
-def facets_procedure(
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
-):
-    return _cat_endpoint(cpv, nuts, status, result, contract_type, procedure,
-                         pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max,
-                         exclude="procedure", wv_prop="procedure_code", alias="procedure")
+def facets_procedure(flat: dict = Depends(flat_filters)):
+    return _cat_endpoint(flat, exclude="procedure", wv_prop="procedure_code", alias="procedure")
+
+
+@app.get("/api/facets/updated")
+def facets_updated(flat: dict = Depends(flat_filters)):
+    """How many documents each freshness preset keeps (counts of updated >= cutoff), with the
+    rest of the condición applied. `updated_from` itself is ignored: this is its own tab."""
+    from datetime import date
+    base = {**flat, "updated_from": None}
+    today = date.today()
+    cutoffs = {f"m{n}": _months_ago(today, n).isoformat() for n in UPDATED_PRESETS}
+    fields = [fac.agg_total(CLASS, filt.build_where(**base), alias="all")]
+    fields += [fac.agg_total(CLASS, filt.build_where(**{**base, "updated_from": d}), alias=a)
+               for a, d in cutoffs.items()]
+    agg = (_aggregate(fields).get("data") or {}).get("Aggregate") or {}
+    count = lambda a: ((agg.get(a) or [{}])[0].get("meta") or {}).get("count", 0)
+    return {"all": count("all"), "months": {a[1:]: count(a) for a in cutoffs}}
+
+
+UPDATED_PRESETS = (1, 4, 12, 24)
+
+
+def _months_ago(d, n: int):
+    from calendar import monthrange
+    y, m = divmod(d.month - 1 - n, 12)
+    y, m = d.year + y, m + 1
+    return d.replace(year=y, month=m, day=min(d.day, monthrange(y, m)[1]))
 
 
 @app.get("/api/facets/cpv")
 def facets_cpv(
     codes: list[str] | None = Query(None),   # CPV codes visible in current miller column
-    cpv: list[str] | None = Query(None), nuts: list[str] | None = Query(None),
-    status: list[str] | None = Query(None), result: list[str] | None = Query(None),
-    contract_type: list[str] | None = Query(None), procedure: list[str] | None = Query(None),
-    pub_from: str | None = Query(None), pub_to: str | None = Query(None),
-    deadline_from: str | None = Query(None), deadline_to: str | None = Query(None),
-    budget_min: float | None = Query(None), budget_max: float | None = Query(None),
+    flat: dict = Depends(flat_filters),
 ):
     """Count documents per CPV node for the visible miller column.
     `codes` = the CPV codes currently shown in the active column (max ~50).
@@ -508,23 +504,14 @@ def facets_cpv(
     visible = (codes or [])[:50]
     if not visible:
         return {}
-    kwargs = _common_kwargs(cpv, nuts, status, result, contract_type, procedure,
-                            pub_from, pub_to, deadline_from, deadline_to, budget_min, budget_max)
-    base_where = filt.build_where(**{**kwargs, "cpv": None})
+    base_where = filt.build_where(**{**flat, "cpv": None})
     fields = []
     for i, code in enumerate(visible):
         code_where = filt.cpv_code_where(code)
         combined   = ({"operator": "And", "operands": [base_where, code_where]}
                       if base_where else code_where)
         fields.append(fac.agg_total(CLASS, combined, alias=f"c{i}"))
-    gql = fac.wrap_aggregate(fields)
-    try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"weaviate error: {exc}")
-    agg = ((r.json().get("data") or {}).get("Aggregate") or {})
+    agg = (_aggregate(fields).get("data") or {}).get("Aggregate") or {}
     return {
         code: ((agg.get(f"c{i}") or [{}])[0].get("meta") or {}).get("count", 0)
         for i, code in enumerate(visible)
@@ -625,22 +612,12 @@ def refresh(request: Request):
     if not raw_refresh:
         raise HTTPException(401, "No refresh token")
 
-    # We need the user_id from the (possibly expired) access token.
-    access_tok = request.cookies.get("access_token", "")
-    try:
-        import jwt as _jwt
-        payload = _jwt.decode(access_tok, auth.SECRET_KEY,
-                              algorithms=[auth.ALGORITHM],
-                              options={"verify_exp": False})
-        user_id = payload["sub"]
-    except Exception:
-        raise HTTPException(401, "Cannot identify user from access token")
-
+    # The refresh token alone identifies the user: the access-token cookie expires with the
+    # token (max_age), so the browser has usually dropped it by the time we get here.
     conn = _users_conn()
     try:
-        token_hash = auth.hash_refresh_token(raw_refresh)
-        if not users.validate_refresh_token(conn, user_id=user_id,
-                                            token_hash=token_hash):
+        user_id = users.refresh_token_user(conn, auth.hash_refresh_token(raw_refresh))
+        if not user_id:
             raise HTTPException(401, "Refresh token invalid or expired")
 
         user = users.get_user_by_id(conn, user_id)
@@ -687,6 +664,19 @@ def logout(request: Request):
     return resp
 
 
+def _profile(conn, user: dict) -> dict:
+    return {
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "display_name": user["display_name"],
+        "created_at": user["created_at"],
+        "last_seen_at": user["last_seen_at"],
+        "email_notifications": bool(user.get("email_notifications", 1)),
+        "stats": users.account_stats(conn, user["user_id"]),
+        "email_configured": digest.smtp_configured(),
+    }
+
+
 @app.get("/api/auth/me")
 def me(current: dict = Depends(auth.get_current_user)):
     """Return the authenticated user's profile."""
@@ -696,21 +686,237 @@ def me(current: dict = Depends(auth.get_current_user)):
         if not user:
             raise HTTPException(404, "User not found")
         users.update_last_seen(conn, current["user_id"])
+        return _profile(conn, user)
     finally:
         conn.close()
-    return {
-        "user_id": user["user_id"],
-        "email": user["email"],
-        "display_name": user["display_name"],
-    }
 
 
 # ── User-space endpoints (protected) ───────────────────────────────────────
+
+class ProfileIn(BaseModel):
+    display_name: str | None = None
+    email_notifications: bool | None = None
+
+
+@app.patch("/api/users/me")
+def update_me(body: ProfileIn, current: dict = Depends(auth.get_current_user)):
+    """Change the display name or the email preference."""
+    if body.display_name is not None and not body.display_name.strip():
+        raise HTTPException(400, "El nombre no puede estar vacío")
+    conn = _users_conn()
+    try:
+        users.update_profile(conn, current["user_id"], display_name=body.display_name,
+                             email_notifications=body.email_notifications)
+        users.log_event(conn, user_id=current["user_id"], event_type="profile_update")
+        return _profile(conn, users.get_user_by_id(conn, current["user_id"]))
+    finally:
+        conn.close()
+
+
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/users/me/password")
+def change_password(body: PasswordIn, request: Request,
+                    current: dict = Depends(auth.get_current_user)):
+    """Change the password (needs the current one). Signs out every other session."""
+    if len(body.new_password) < 8:
+        raise HTTPException(400, "La nueva contraseña debe tener al menos 8 caracteres")
+    conn = _users_conn()
+    try:
+        user = users.get_user_by_id(conn, current["user_id"])
+        if not user or not auth.verify_password(body.current_password, user["hashed_password"]):
+            raise HTTPException(403, "La contraseña actual no es correcta")
+        users.set_password_hash(conn, user["user_id"], auth.hash_password(body.new_password))
+        # Other devices lose their refresh tokens; this one gets a fresh pair.
+        users.delete_user_refresh_tokens(conn, user["user_id"])
+        access = auth.create_access_token(user["user_id"], user["email"])
+        raw_refresh, refresh_hash = auth.create_refresh_token()
+        users.store_refresh_token(conn, user_id=user["user_id"], token_hash=refresh_hash,
+                                  expires_at=auth.refresh_token_expiry())
+        users.log_event(conn, user_id=user["user_id"], event_type="password_change")
+    finally:
+        conn.close()
+    resp = JSONResponse({"ok": True})
+    auth.set_auth_cookies(resp, access, raw_refresh)
+    return resp
+
+
+@app.post("/api/users/me/logout-all")
+def logout_all(current: dict = Depends(auth.get_current_user)):
+    """Close every session, this one included."""
+    conn = _users_conn()
+    try:
+        users.delete_user_refresh_tokens(conn, current["user_id"])
+        users.log_event(conn, user_id=current["user_id"], event_type="logout_all")
+    finally:
+        conn.close()
+    resp = JSONResponse({"ok": True})
+    auth.clear_auth_cookies(resp)
+    return resp
+
+
+class DeleteAccountIn(BaseModel):
+    password: str
+
+
+@app.post("/api/users/me/delete")
+def delete_me(body: DeleteAccountIn, current: dict = Depends(auth.get_current_user)):
+    """Delete the account with its saved items and searches (needs the password).
+    The email stays invited, so the person can register again."""
+    conn = _users_conn()
+    try:
+        user = users.get_user_by_id(conn, current["user_id"])
+        if not user or not auth.verify_password(body.password, user["hashed_password"]):
+            raise HTTPException(403, "La contraseña no es correcta")
+        users.delete_user_data(conn, user["user_id"])
+    finally:
+        conn.close()
+    resp = JSONResponse({"ok": True})
+    auth.clear_auth_cookies(resp)
+    return resp
+
+
+@app.get("/api/users/me/export")
+def export_me(current: dict = Depends(auth.get_current_user)):
+    """Everything kept about the user, as JSON (profile, saved items, saved searches)."""
+    conn = _users_conn()
+    try:
+        user = users.get_user_by_id(conn, current["user_id"])
+        if not user:
+            raise HTTPException(404, "User not found")
+        data = {
+            "profile": {k: user[k] for k in ("email", "display_name", "created_at", "last_seen_at")},
+            "saved_items": users.list_saved(conn, user["user_id"], limit=100000),
+            "saved_searches": users.list_searches(conn, user["user_id"]),
+        }
+    finally:
+        conn.close()
+    return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="mis-datos-placsp.json"'})
+
+
+# ── Saved searches / subscriptions ─────────────────────────────────────────
+
+class SearchIn(BaseModel):
+    name: str | None = None
+    state: dict | None = None
+    params: dict | None = None
+    frequency: str | None = None
+    weekday: int | None = None
+    month_day: int | None = None
+    hour: int | None = None
+    max_results: int | None = None
+    skip_empty: bool | None = None
+
+
+def _with_schedule(sub: dict) -> dict:
+    nxt = digest.next_slot(sub, datetime.now(timezone.utc))
+    return {**sub, "next_send_at": nxt.isoformat() if nxt else None,
+            "schedule": digest.schedule_text(sub)}
+
+
+def _own_search(conn, user_id: str, search_id: int) -> dict:
+    sub = users.get_search(conn, user_id, search_id)
+    if not sub:
+        raise HTTPException(404, "Búsqueda no encontrada")
+    return sub
+
+
+@app.get("/api/users/me/searches")
+def list_my_searches(current: dict = Depends(auth.get_current_user)):
+    conn = _users_conn()
+    try:
+        items = [_with_schedule(s) for s in users.list_searches(conn, current["user_id"])]
+    finally:
+        conn.close()
+    return {"items": items, "email_configured": digest.smtp_configured()}
+
+
+@app.post("/api/users/me/searches")
+def create_my_search(body: SearchIn, current: dict = Depends(auth.get_current_user)):
+    if body.state is None or not body.params or not body.params.get("filter"):
+        raise HTTPException(422, "state and params.filter are required")
+    _spec(body.params["filter"], {})  # 422 when the filter does not parse
+    settings = body.model_dump(exclude_none=True, exclude={"state", "params"})
+    conn = _users_conn()
+    try:
+        sub = users.create_search(conn, current["user_id"], state=body.state, params=body.params, **settings)
+        users.log_event(conn, user_id=current["user_id"], event_type="search_save",
+                        context={"search_id": sub["id"]})
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        conn.close()
+    return _with_schedule(sub)
+
+
+@app.patch("/api/users/me/searches/{search_id}")
+def update_my_search(search_id: int, body: SearchIn, current: dict = Depends(auth.get_current_user)):
+    if body.params and body.params.get("filter"):
+        _spec(body.params["filter"], {})
+    settings = body.model_dump(exclude_none=True, exclude={"state", "params"})
+    conn = _users_conn()
+    try:
+        _own_search(conn, current["user_id"], search_id)
+        sub = users.update_search(conn, current["user_id"], search_id,
+                                  state=body.state, params=body.params, **settings)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        conn.close()
+    return _with_schedule(sub)
+
+
+@app.delete("/api/users/me/searches/{search_id}")
+def delete_my_search(search_id: int, current: dict = Depends(auth.get_current_user)):
+    conn = _users_conn()
+    try:
+        if not users.delete_search(conn, current["user_id"], search_id):
+            raise HTTPException(404, "Búsqueda no encontrada")
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+@app.get("/api/users/me/searches/{search_id}/preview")
+def preview_my_search(search_id: int, current: dict = Depends(auth.get_current_user)):
+    """What the next email would carry right now (nothing is recorded as sent)."""
+    conn = _users_conn()
+    try:
+        sub = _own_search(conn, current["user_id"], search_id)
+        found = digest.collect(conn, sub, run_saved_search, datetime.now(timezone.utc))
+    finally:
+        conn.close()
+    return found
+
+
+@app.post("/api/users/me/searches/{search_id}/send")
+def send_my_search(search_id: int, current: dict = Depends(auth.get_current_user)):
+    """Email the digest now, to the account's address, whatever the schedule."""
+    if not digest.smtp_configured():
+        raise HTTPException(503, "El envío de emails no está configurado en el servidor (SMTP_HOST)")
+    conn = _users_conn()
+    try:
+        sub = _own_search(conn, current["user_id"], search_id)
+        user = users.get_user_by_id(conn, current["user_id"])
+        sub = {**sub, "email": user["email"], "display_name": user["display_name"]}
+        try:
+            res = digest.deliver(conn, sub, run_saved_search, digest.send_email,
+                                 datetime.now(timezone.utc), force=True)
+        except Exception as e:
+            raise HTTPException(502, f"No se pudo enviar el email: {e}")
+    finally:
+        conn.close()
+    return res
+
 
 class SaveItemIn(BaseModel):
     item_id: str
     syndication_id: str | None = None
     title: str | None = None
+    snapshot: dict | None = None
 
 
 @app.get("/api/users/me/saved")
@@ -750,6 +956,7 @@ def save_user_item(body: SaveItemIn,
         item = users.save_item(
             conn, user_id=current["user_id"], item_id=body.item_id,
             syndication_id=body.syndication_id, title=body.title,
+            snapshot=body.snapshot,
         )
         users.log_event(
             conn, user_id=current["user_id"],

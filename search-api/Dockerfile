@@ -2,7 +2,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY search_api.py filters.py facets.py graph_api.py pilot_api.py pilot_rag.py pilot_lexical.py auth.py users.py manage_users.py ./
+COPY search_api.py filters.py facets.py graph_api.py graph_shape.py pilot_api.py pilot_rag.py pilot_lexical.py auth.py users.py digest.py manage_users.py ./
 # Stamp the deployed commit; /api/health reports it.
 # compose passes this from $APP_VERSION (see docker-compose.yml build.args); the
 # bare image defaults to "unknown" if built without the arg.

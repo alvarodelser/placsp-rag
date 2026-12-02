@@ -37,7 +37,7 @@ def _number(prop: str, value: float, op: str) -> dict:
 def build_where(*, cpv=None, status=None, result=None, contract_type=None,
                 procedure=None, nuts=None, pub_from=None, pub_to=None,
                 deadline_from=None, deadline_to=None,
-                budget_min=None, budget_max=None) -> dict | None:
+                budget_min=None, budget_max=None, updated_from=None) -> dict | None:
     ops: list[dict] = []
     if cpv:
         ops.append(_prefix("cpv", cpv))
@@ -63,6 +63,8 @@ def build_where(*, cpv=None, status=None, result=None, contract_type=None,
         ops.append(_number("budget_amount", budget_min, "GreaterThanEqual"))
     if budget_max is not None:
         ops.append(_number("budget_amount", budget_max, "LessThanEqual"))
+    if updated_from:
+        ops.append(_date("updated", updated_from, "GreaterThanEqual", False))
     if not ops:
         return None
     return ops[0] if len(ops) == 1 else {"operator": "And", "operands": ops}
@@ -111,3 +113,216 @@ def sort_to_gql(sort: list[dict]) -> str:
         f'{{ path: {json.dumps(s["path"])}, order: {s["order"]} }}' for s in sort
     )
     return f"sort: [{items}]"
+
+
+# ── Filter expressions: OR of condiciones, each an AND of criteria ─────────────
+#
+# The UI sends one JSON `filter` param:
+#   {"groups": [{"cpv": [...], "pub_from": "2026-01-01", ..., "soft": {"cpv": 0.3}}, ...],
+#    "updated_from": "2026-08-02"}
+# A document matches the expression when it was updated since `updated_from` (applies to
+# every group) and satisfies at least one group. Inside a group a criterion is strict
+# (it must hold) unless it is listed in `soft`: then a document that fails it is kept but
+# its score is multiplied by (1 - penalty). Weaviate cannot score that, so soft criteria
+# are left out of the `where` and applied when re-ranking (`score_doc`).
+
+# criterion key -> the flat params that make it up
+CRITERIA = {
+    "cpv": ("cpv",), "nuts": ("nuts",), "status": ("status",), "result": ("result",),
+    "contract_type": ("contract_type",), "procedure": ("procedure",),
+    "pub": ("pub_from", "pub_to"), "deadline": ("deadline_from", "deadline_to"),
+    "budget": ("budget_min", "budget_max"),
+}
+_LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure"}
+_NUM_PARAMS = {"budget_min", "budget_max"}
+FLAT_PARAMS = tuple(p for ps in CRITERIA.values() for p in ps)
+MAX_GROUPS = 8
+
+
+def _clean_group(raw: dict) -> dict:
+    g: dict = {}
+    for p in FLAT_PARAMS:
+        v = raw.get(p)
+        if v is None or v == "" or v == []:
+            continue
+        if p in _LIST_PARAMS:
+            vals = [str(x) for x in (v if isinstance(v, list) else [v]) if str(x)]
+            if vals:
+                g[p] = vals
+        elif p in _NUM_PARAMS:
+            try:
+                g[p] = float(v)
+            except (TypeError, ValueError):
+                raise ValueError(f"{p} must be a number")
+        else:
+            g[p] = str(v)[:10]
+    soft = {}
+    for k, pen in (raw.get("soft") or {}).items():
+        if k not in CRITERIA:
+            raise ValueError(f"unknown soft criterion {k!r}")
+        try:
+            pen = float(pen)
+        except (TypeError, ValueError):
+            raise ValueError(f"penalty for {k} must be a number")
+        if _has(g, k):  # a soft flag on an empty criterion means nothing
+            soft[k] = min(1.0, max(0.0, pen))
+    g["soft"] = soft
+    return g
+
+
+def parse_filter(raw: str | dict) -> dict:
+    """Validate a `filter` JSON payload into {"groups": [...], "updated_from": str | None}.
+    Raises ValueError with a readable message on bad input."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"filter is not valid JSON: {e}")
+    if not isinstance(raw, dict):
+        raise ValueError("filter must be an object")
+    groups = raw.get("groups") or [{}]
+    if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
+        raise ValueError("filter.groups must be a list of objects")
+    if len(groups) > MAX_GROUPS:
+        raise ValueError(f"at most {MAX_GROUPS} condiciones")
+    upd = raw.get("updated_from")
+    return {"groups": [_clean_group(g) for g in groups], "updated_from": str(upd)[:10] if upd else None}
+
+
+def spec_from_flat(**flat) -> dict:
+    """The one-group expression the legacy flat query params describe."""
+    upd = flat.pop("updated_from", None)
+    return {"groups": [_clean_group(flat)], "updated_from": upd}
+
+
+def _has(group: dict, key: str) -> bool:
+    return any(group.get(p) not in (None, "", []) for p in CRITERIA[key])
+
+
+def has_soft(spec: dict) -> bool:
+    return any(g.get("soft") for g in spec["groups"])
+
+
+def group_where(group: dict, include_soft: bool = False) -> dict | None:
+    """AND of the group's criteria; soft ones only when include_soft."""
+    skip = set() if include_soft else set(group.get("soft") or {})
+    kw = {p: group[p] for k, ps in CRITERIA.items() if k not in skip for p in ps if p in group}
+    return build_where(**kw)
+
+
+def expression_where(spec: dict, strict: bool = False) -> dict | None:
+    """Where for the whole expression. strict=True also enforces soft criteria (used to make
+    sure exact matches are always among the re-ranking candidates)."""
+    parts = [group_where(g, include_soft=strict) for g in spec["groups"]]
+    if any(p is None for p in parts):
+        ors = None  # one group has no (hard) criteria: it matches everything
+    else:
+        ors = parts[0] if len(parts) == 1 else {"operator": "Or", "operands": parts}
+    upd = build_where(updated_from=spec.get("updated_from"))
+    ops = [o for o in (upd, ors) if o is not None]
+    if not ops:
+        return None
+    return ops[0] if len(ops) == 1 else {"operator": "And", "operands": ops}
+
+
+def flat_params(group: dict, updated_from: str | None = None, hard_only: bool = True) -> dict:
+    """A group as flat build_where kwargs (for the per-tab facet endpoints)."""
+    skip = set(group.get("soft") or {}) if hard_only else set()
+    kw = {p: group[p] for k, ps in CRITERIA.items() if k not in skip for p in ps if p in group}
+    if updated_from:
+        kw["updated_from"] = updated_from
+    return kw
+
+
+# ── Matching one document in Python (mirrors build_where) ────────────────────
+
+def _day(v) -> str:
+    return str(v or "")[:10]
+
+
+def matches(doc: dict, key: str, group: dict) -> bool:
+    """Does `doc` (a search hit with the *_code fields) satisfy criterion `key` of `group`?
+    An empty criterion always holds."""
+    if key == "cpv":
+        want = group.get("cpv")
+        return not want or any(str(c).startswith(w) for c in (doc.get("cpv") or []) for w in want)
+    if key == "nuts":
+        want = group.get("nuts")
+        return not want or any(str(doc.get("nuts") or "").startswith(w) for w in want)
+    if key in ("status", "result", "contract_type", "procedure"):
+        want = group.get(key)
+        prop = {"status": "status_code", "result": "result_code",
+                "contract_type": "contract_type_code", "procedure": "procedure_code"}[key]
+        return not want or doc.get(prop) in want
+    if key in ("pub", "deadline"):
+        lo, hi = CRITERIA[key]
+        d = _day(doc.get("publication_date" if key == "pub" else "submission_deadline"))
+        if group.get(lo) and not (d and d >= group[lo]):
+            return False
+        if group.get(hi) and not (d and d <= group[hi]):
+            return False
+        return True
+    if key == "budget":
+        b = doc.get("budget_amount")
+        if group.get("budget_min") is not None and not (b is not None and b >= group["budget_min"]):
+            return False
+        if group.get("budget_max") is not None and not (b is not None and b <= group["budget_max"]):
+            return False
+        return True
+    raise KeyError(key)
+
+
+def score_doc(doc: dict, spec: dict) -> tuple[float, int, list[str]] | None:
+    """(multiplier, group index, failed soft criteria) for the best group `doc` satisfies,
+    or None when it satisfies none. The multiplier is the product of (1 - penalty) over the
+    soft criteria it fails, so 1.0 is an exact match."""
+    best = None
+    for gi, g in enumerate(spec["groups"]):
+        soft = g.get("soft") or {}
+        mult, failed, ok = 1.0, [], True
+        for key in CRITERIA:
+            if not _has(g, key) or matches(doc, key, g):
+                continue
+            if key in soft:
+                mult *= 1.0 - soft[key]
+                failed.append(key)
+            else:
+                ok = False
+                break
+        if ok and (best is None or mult > best[0]):
+            best = (mult, gi, failed)
+    return best
+
+
+# ── Search terms: several queries whose scores add up ────────────────────────
+
+# target -> BM25 properties (None = the whole document, hybrid with the vector)
+TERM_TARGETS = {
+    "all": None,
+    "company": ["adjudicatario", "adjudicatario_nif"],
+    "authority": ["contracting_authority", "org_top_level"],
+}
+MAX_TERMS = 5
+
+
+def parse_terms(raw: str | list) -> list[dict]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"terms is not valid JSON: {e}")
+    if not isinstance(raw, list):
+        raise ValueError("terms must be a list")
+    out = []
+    for t in raw:
+        if not isinstance(t, dict):
+            raise ValueError("each term must be an object")
+        text = str(t.get("text") or "").strip()
+        target = t.get("target") or "all"
+        if target not in TERM_TARGETS:
+            raise ValueError(f"unknown term target {target!r}")
+        if text:
+            out.append({"text": text, "target": target})
+    if len(out) > MAX_TERMS:
+        raise ValueError(f"at most {MAX_TERMS} search terms")
+    return out

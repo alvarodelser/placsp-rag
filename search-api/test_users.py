@@ -162,6 +162,18 @@ def test_refresh_token_expired(conn):
                                             token_hash="old")
 
 
+def test_refresh_token_user_needs_no_access_token(conn):
+    from datetime import datetime, timedelta, timezone
+    u = users.create_user(conn, email="ru@b.com", display_name="U", hashed_password="h")
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    users.store_refresh_token(conn, user_id=u["user_id"], token_hash="live", expires_at=future)
+    users.store_refresh_token(conn, user_id=u["user_id"], token_hash="dead",
+                              expires_at="2020-01-01T00:00:00+00:00")
+    assert users.refresh_token_user(conn, "live") == u["user_id"]
+    assert users.refresh_token_user(conn, "dead") is None
+    assert users.refresh_token_user(conn, "unknown") is None
+
+
 def test_delete_user_keeps_email_allowed(conn):
     users.allow_email(conn, "del@b.com")
     u = users.create_user(conn, email="del@b.com", display_name="D",

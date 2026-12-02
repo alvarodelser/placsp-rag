@@ -13,5 +13,8 @@ export {
   Funnel, ArrowUpNarrowWide,
   Bookmark, User, LogOut, Inbox, Network, Mail, Lock, Eye, EyeOff, UserPlus,
   // Inline marks (replace emoji and arrow glyphs)
-  Check, ChevronLeft, House, Sparkles, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
+  Check, ChevronLeft, Plus,
+  // User space
+  Bell, BellOff, BellPlus, KeyRound, Trash2, Download, Send, Pencil, Clock, ShieldCheck, ExternalLink, UserRound, Monitor,
+  History, House, Sparkles, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
 } from 'lucide-react'
