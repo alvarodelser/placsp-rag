@@ -21,6 +21,10 @@ class Config:
     neo4j_url: str
     neo4j_user: str
     neo4j_password: str
+    docs_workers: int = 2
+    docs_delay: float = 0.5
+    docs_days: int = 14
+    docs_minutes: float = 60
 
 def load_config() -> Config:
     return Config(
@@ -40,4 +44,8 @@ def load_config() -> Config:
         neo4j_url=_env("NEO4J_URL", ""),
         neo4j_user=_env("NEO4J_USER", "neo4j"),
         neo4j_password=_env("NEO4J_PASSWORD", ""),
+        docs_workers=int(_env("PLACSP_DOCS_WORKERS", "2")),
+        docs_delay=float(_env("PLACSP_DOCS_DELAY", "0.5")),
+        docs_days=int(_env("PLACSP_DOCS_DAYS", "14")),
+        docs_minutes=float(_env("PLACSP_DOCS_MINUTES", "60")),
     )

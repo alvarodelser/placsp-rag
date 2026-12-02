@@ -65,7 +65,7 @@ only been measured on one tender against the real `nlp_service`, and before the 
 | Result per lot (awarded, void, withdrawn), award date | ✔ `result`: 814,154 rows | — | — |
 | Number of bids (SME, EU, non-EU, electronic), lowest and highest bid | ✔ `result.*_bids`, `lowest_bid`, `highest_bid` | — | — |
 | Winner (name, NIF, place), awarded amount | ✔ `winner`: 784,853 rows in 676,660 tenders; `company` | Found by NIF and name: 26 of 26 | — |
-| **Every bidder, winners and losers** | — (counts only) | The actas, valuation reports and resolutions, tables as rows (1,513 rows in 51 actas, 606 in 22 resolutions) | NER: `BID` (bidder, NIF, lot, outcome, exclusion reason, price, discount, abnormally low, scores, rank) |
+| **Every bidder, winners and losers** | — (counts only). Award resolutions, by rule, in the daily ingestion: `bid`, `BID_ON` (see DEPLOYMENT.md) | The actas, valuation reports and resolutions, tables as rows (1,513 rows in 51 actas, 606 in 22 resolutions) | NER: `BID` (bidder, NIF, lot, outcome, exclusion reason, price, discount, abnormally low, scores, rank) |
 | **What each bidder offered and scored per criterion** | — | Same | NER: `CRITERION_SCORE` (bidder, criterion, points, what was offered, figure, unit), linked to the bid and to the feed's criterion |
 | UTE members | ◐ `company.is_ute` | — | NER: `JOINT_VENTURE`, `MEMBER_OF` |
 | Contract (id, date) | ✔ `result.contract_ids`, `contract_dates` | — | — |
