@@ -136,3 +136,24 @@ describe('budget log scale', () => {
     }
   })
 })
+
+describe('day-precise date helpers', () => {
+  it('counts days, finds month ends and spans months', async () => {
+    const { addDays, daysBetween, monthEnd, monthSpan, fmtDay } = await import('./filters.js')
+    expect(addDays('2026-02-27', 2)).toBe('2026-03-01')
+    expect(daysBetween('2026-01-01', '2026-12-31')).toBe(364)
+    expect(monthEnd('2024-02')).toBe('2024-02-29')
+    expect(monthEnd('2026-12')).toBe('2026-12-31')
+    expect(monthSpan(-1, 3, new Date(Date.UTC(2026, 0, 15)))).toEqual(['2025-12', '2026-01', '2026-02'])
+    expect(fmtDay('2026-12-02')).toBe('2 dic 2026')
+  })
+})
+
+describe('date chips', () => {
+  it('read as days, open ends in words', async () => {
+    const { rangeLabel } = await import('./filters.js')
+    expect(rangeLabel('2026-11-25', '2026-12-02')).toBe('25 nov 2026 – 2 dic 2026')
+    expect(rangeLabel('2027-01-02', '')).toBe('desde 2 ene 2027')
+    expect(rangeLabel('', '2026-12-02')).toBe('hasta 2 dic 2026')
+  })
+})

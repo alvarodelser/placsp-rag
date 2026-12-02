@@ -192,3 +192,4 @@ export const updateSearch = (id, patch) => call('PATCH', `/api/users/me/searches
 export const deleteSearch = (id) => call('DELETE', `/api/users/me/searches/${id}`)
 export const previewSearch = (id) => call('GET', `/api/users/me/searches/${id}/preview`)
 export const sendSearchNow = (id) => call('POST', `/api/users/me/searches/${id}/send`)
+export const emailPreviewUrl = (id) => `${BASE}/api/users/me/searches/${id}/email`

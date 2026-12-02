@@ -13,6 +13,7 @@ Env:
   SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASSWORD, SMTP_FROM (default SMTP_USER)
   SMTP_SECURITY        starttls (default) | ssl | none
   APP_URL              public URL of the search UI, for the links in the email
+  PUBLIC_API_URL       public URL the API is reached at (default APP_URL: /api under the UI)
   DIGEST_SCHEDULER     0 switches the in-API scheduler off
   DIGEST_INTERVAL_SECONDS  how often the scheduler looks for due subscriptions (default 300)
 """
@@ -117,18 +118,51 @@ def collect(conn, sub: dict, search_fn: Callable[..., dict], now: datetime,
     hits = data.get("results") or []
     sent = set() if include_sent else users.sent_item_ids(conn, sub["id"])
     fresh = [h for h in hits if (h.get("_id") or h.get("syndication_id")) not in sent]
-    return {"items": fresh[: sub["max_results"]], "total": len(fresh), "since": since}
+    new, _ = split_new(fresh, since)
+    return {"items": fresh[: sub["max_results"]], "total": len(fresh), "new_total": len(new), "since": since}
 
 
 # ── Render ─────────────────────────────────────────────────────────────────
+#
+# Email HTML is not web HTML: Gmail, Outlook and Apple Mail drop <style> blocks unevenly and
+# Outlook lays out with Word, so the digest is nested tables, inline styles, a 600px column,
+# system fonts, no images and no scripts. Every value is escaped. A plain-text part goes with it.
+
+MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+INK, MUTED, LINE, ACCENT, BG = "#161a23", "#6b7280", "#e5e8f0", "#4f46e5", "#f4f6fb"
+FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+
 
 def _money(v) -> str:
     if v in (None, ""):
         return ""
     try:
-        return f"{float(v):,.0f} €".replace(",", ".")
+        return f"{float(v):,.0f}\u00a0€".replace(",", ".")  # no-break space: "€" never wraps alone
     except (TypeError, ValueError):
         return ""
+
+
+# Status pill colours (background, text): open = green, waiting = amber, done = blue, void = red.
+STATUS_COLORS = [("plazo", ("#e8f7ef", "#1a7a4d")), ("previo", ("#e8f7ef", "#1a7a4d")),
+                 ("pendiente", ("#fff1e0", "#b45309")), ("adjudicada", ("#e8f0fe", "#1d4ed8")),
+                 ("resuelta", ("#e8f0fe", "#1d4ed8")), ("anulada", ("#fdecec", "#b42318")),
+                 ("desierta", ("#fdecec", "#b42318"))]
+
+
+def status_colors(label: str) -> tuple[str, str]:
+    low = (label or "").lower()
+    return next((c for k, c in STATUS_COLORS if k in low), ("#eef1f6", "#4a5568"))
+
+
+def _day(iso: str | None) -> str:
+    """'2026-12-06…' → '6 dic 2026'."""
+    if not iso:
+        return ""
+    try:
+        y, m, d = (int(x) for x in iso[:10].split("-"))
+        return f"{d} {MONTHS[m - 1]} {y}"
+    except (ValueError, IndexError):
+        return iso[:10]
 
 
 def schedule_text(sub: dict) -> str:
@@ -143,53 +177,225 @@ def schedule_text(sub: dict) -> str:
     return "sin emails"
 
 
-def render(sub: dict, found: dict, app_url: str = "") -> tuple[str, str, str]:
-    """(subject, plain text, html) of a digest."""
-    items, total = found["items"], found["total"]
-    name = sub["name"]
-    if total:
-        noun = "licitación nueva" if total == 1 else "licitaciones nuevas"
-        subject = f"{total} {noun} · {name}"
-    else:
-        subject = f"Sin novedades · {name}"
-    link = f"{app_url.rstrip('/')}/#/cuenta/suscripciones" if app_url else ""
+def deadline(iso: str | None, today) -> tuple[str, str] | None:
+    """(text, colour) for a submission deadline, or None."""
+    if not iso:
+        return None
+    try:
+        d = datetime.fromisoformat(iso[:10]).date()
+    except ValueError:
+        return None
+    days = (d - today).days
+    if days < 0:
+        return f"Plazo cerrado el {_day(iso)}", MUTED
+    if days == 0:
+        return "Cierra hoy", "#b42318"
+    if days <= 7:
+        return f"Cierra en {days} día{'s' if days != 1 else ''} · {_day(iso)}", "#b45309"
+    return f"Plazo hasta el {_day(iso)}", INK
 
-    lines = [f"Suscripción «{name}» ({schedule_text(sub)})",
-             f"Actualizadas desde el {found['since']}: {total} nueva(s).", ""]
-    rows = []
+
+def split_new(items: list[dict], since: str) -> tuple[list[dict], list[dict]]:
+    """(published since the last run, published before and updated since)."""
+    new, upd = [], []
     for h in items:
-        title = h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
-        meta = [h.get("contracting_authority"), _money(h.get("budget_amount")),
-                h.get("status_label"), h.get("submission_deadline") and f"Plazo: {h['submission_deadline'][:10]}"]
-        meta = " · ".join(m for m in meta if m)
-        url = h.get("source_url") or ""
-        lines += [f"- {title}", f"  {meta}" if meta else "", f"  {url}" if url else ""]
-        t = html.escape(title)
-        title_html = f'<a href="{html.escape(url)}" style="color:#1d4ed8;text-decoration:none">{t}</a>' if url else t
-        rows.append(
-            f'<tr><td style="padding:12px 0;border-bottom:1px solid #e5e7eb">'
-            f'<div style="font-weight:600;font-size:15px">{title_html}</div>'
-            f'<div style="color:#6b7280;font-size:13px;margin-top:4px">{html.escape(meta)}</div></td></tr>')
-    if total > len(items):
-        lines.append(f"… y {total - len(items)} más.")
-    if link:
-        lines += ["", f"Gestiona tus suscripciones: {link}"]
-    text = "\n".join(l for l in lines if l is not None)
+        pub = (h.get("publication_date") or "")[:10]
+        (new if not pub or pub >= since else upd).append(h)
+    return new, upd
 
-    more = (f'<p style="color:#6b7280">… y {total - len(items)} más. Ábrela en el buscador para verlas todas.</p>'
-            if total > len(items) else "")
-    footer = (f'<p style="font-size:12px;color:#9ca3af;margin-top:24px">Recibes este email porque estás suscrito a '
-              f'«{html.escape(name)}». <a href="{html.escape(link)}" style="color:#6b7280">Gestionar suscripciones</a></p>'
-              if link else "")
-    body = "".join(rows) or '<tr><td style="padding:12px 0;color:#6b7280">No hay licitaciones nuevas.</td></tr>'
-    html_doc = (
-        '<!DOCTYPE html><html><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;'
-        'color:#111827;max-width:640px;margin:0 auto;padding:24px">'
-        f'<div style="font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:.05em">Licitaciones PLACSP · {html.escape(FREQ_LABEL[sub["frequency"]])}</div>'
-        f'<h1 style="font-size:20px;margin:6px 0 4px">{html.escape(name)}</h1>'
-        f'<p style="color:#4b5563;margin:0 0 12px">{total} nueva(s) actualizadas desde el {found["since"]}</p>'
-        f'<table style="width:100%;border-collapse:collapse">{body}</table>{more}{footer}</body></html>')
-    return subject, text, html_doc
+
+def unsubscribe_token(sub: dict) -> str:
+    """A signed, non-expiring token that turns this subscription's emails off (no sign-in)."""
+    import auth
+    import jwt
+    return jwt.encode({"sub": sub["user_id"], "sid": sub["id"], "purpose": "unsubscribe"},
+                      auth.SECRET_KEY, algorithm=auth.ALGORITHM)
+
+
+def read_unsubscribe_token(token: str) -> tuple[str, int] | None:
+    import auth
+    import jwt
+    try:
+        p = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
+    except jwt.InvalidTokenError:
+        return None
+    if p.get("purpose") != "unsubscribe":
+        return None
+    return p["sub"], int(p["sid"])
+
+
+def links(sub: dict, app_url: str, api_url: str) -> dict:
+    """The URLs an email carries; empty when the public URLs are not configured."""
+    app_url, api_url = app_url.rstrip("/"), (api_url or app_url).rstrip("/")
+    out = {"open": "", "manage": "", "unsubscribe": ""}
+    if app_url:
+        out["open"] = f"{app_url}/#/cuenta/suscripciones?abrir={sub['id']}"
+        out["manage"] = f"{app_url}/#/cuenta/suscripciones"
+    if api_url and sub.get("user_id"):
+        out["unsubscribe"] = f"{api_url}/api/unsubscribe?t={unsubscribe_token(sub)}"
+    return out
+
+
+def subject_for(sub: dict, n_new: int, n_upd: int) -> str:
+    name = sub["name"]
+    if n_new and n_upd:
+        return f"{n_new + n_upd} novedades · {name}"
+    if n_new:
+        return f"{n_new} licitación nueva · {name}" if n_new == 1 else f"{n_new} licitaciones nuevas · {name}"
+    if n_upd:
+        return f"{n_upd} licitación actualizada · {name}" if n_upd == 1 else f"{n_upd} licitaciones actualizadas · {name}"
+    return f"Sin novedades · {name}"
+
+
+def _esc(s) -> str:
+    return html.escape(str(s or ""), quote=True)
+
+
+def _card_html(h: dict, today) -> str:
+    title = h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
+    url = h.get("source_url") or ""
+    t = f'<a href="{_esc(url)}" style="color:{ACCENT};text-decoration:none">{_esc(title)}</a>' if url else _esc(title)
+    pills = []
+    if h.get("status_label"):
+        bg, fg = status_colors(h["status_label"])
+        pills.append(f'<span style="display:inline-block;background:{bg};color:{fg};font-size:11px;font-weight:700;'
+                     f'text-transform:uppercase;letter-spacing:.3px;padding:2px 8px;border-radius:999px">{_esc(h["status_label"])}</span>')
+    if h.get("contract_type"):
+        pills.append(f'<span style="display:inline-block;background:#eef0fe;color:{ACCENT};font-size:11px;font-weight:700;'
+                     f'text-transform:uppercase;letter-spacing:.3px;padding:2px 8px;border-radius:999px">{_esc(h["contract_type"])}</span>')
+    dl = deadline(h.get("submission_deadline"), today)
+    if dl:
+        pills.append(f'<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;color:{dl[1]}">{_esc(dl[0])}</span>')
+    authority = h.get("contracting_authority") or ""
+    facts = []
+    if _money(h.get("budget_amount")):
+        facts.append(f'<b style="color:{INK}">Presupuesto:</b> {_money(h["budget_amount"])}')
+    elif _money(h.get("estimated_value")):
+        facts.append(f'<b style="color:{INK}">Valor estimado:</b> {_money(h["estimated_value"])}')
+    place = h.get("nuts_label") or h.get("city")
+    if place:
+        facts.append(_esc(place))
+    if h.get("procedure"):
+        facts.append(_esc(h["procedure"]))
+    award = ""
+    if h.get("adjudicatario"):
+        amt = _money(h.get("awarded_amount"))
+        award = (f'<div style="margin-top:6px;font-size:13px;color:#1a7a4d">Adjudicada a <b>{_esc(h["adjudicatario"])}</b>'
+                 f'{" por " + amt if amt else ""}</div>')
+    return (
+        f'<tr><td style="padding:16px 0;border-top:1px solid {LINE}">'
+        f'<div style="margin-bottom:6px">{" &nbsp;".join(pills)}</div>'
+        f'<div style="font-size:16px;line-height:1.35;font-weight:600">{t}</div>'
+        + (f'<div style="font-size:13px;color:{MUTED};margin-top:4px">{_esc(authority)}</div>' if authority else "")
+        + (f'<div style="font-size:13px;color:{MUTED};margin-top:4px">{" &nbsp;·&nbsp; ".join(facts)}</div>' if facts else "")
+        + award + "</td></tr>")
+
+
+def _card_text(h: dict, today) -> list[str]:
+    title = h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
+    dl = deadline(h.get("submission_deadline"), today)
+    meta = [h.get("status_label"), h.get("contracting_authority"),
+            _money(h.get("budget_amount")) or _money(h.get("estimated_value")), dl and dl[0]]
+    lines = [f"* {title}", "  " + " · ".join(m for m in meta if m)]
+    if h.get("adjudicatario"):
+        amt = _money(h.get("awarded_amount"))
+        lines.append(f"  Adjudicada a {h['adjudicatario']}{' por ' + amt if amt else ''}")
+    if h.get("source_url"):
+        lines.append(f"  {h['source_url']}")
+    return lines
+
+
+def _section_html(title: str, items: list[dict], today) -> str:
+    if not items:
+        return ""
+    return (f'<tr><td style="padding:22px 0 6px;font-size:12px;font-weight:700;color:{MUTED};'
+            f'text-transform:uppercase;letter-spacing:.6px">{_esc(title)} ({len(items)})</td></tr>'
+            + "".join(_card_html(h, today) for h in items))
+
+
+def render(sub: dict, found: dict, app_url: str = "", api_url: str = "",
+           now: datetime | None = None) -> tuple[str, str, str]:
+    """(subject, plain text, html) of a digest."""
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(TZ).date()
+    items, total, since = found["items"], found["total"], found["since"]
+    new, upd = split_new(items, since)
+    # The counts in the subject cover everything found, not only the items shown.
+    n_new = found.get("new_total", len(new))
+    subject = subject_for(sub, n_new, total - n_new)
+    url = links(sub, app_url, api_url)
+    summary = (sub.get("state") or {}).get("summary") or []
+    when = schedule_text(sub)
+    more = total - len(items)
+
+    # ── plain text
+    text = [sub["name"], f"{total} novedad{'es' if total != 1 else ''} desde el {_day(since)} ({when})", ""]
+    if summary:
+        text += ["Criterios: " + " | ".join(summary), ""]
+    for label, group in (("NUEVAS PUBLICACIONES", new), ("ACTUALIZADAS", upd)):
+        if group:
+            text += [f"{label} ({len(group)})", ""]
+            for h in group:
+                text += _card_text(h, today) + [""]
+    if not items:
+        text += ["No hay licitaciones nuevas desde el último envío.", ""]
+    if more > 0:
+        text.append(f"… y {more} más.")
+    if url["open"]:
+        text.append(f"Ver todas en el buscador: {url['open']}")
+    text += ["", "--", f"Recibes este email porque estás suscrito a «{sub['name']}» ({when})."]
+    if url["manage"]:
+        text.append(f"Cambiar o pausar: {url['manage']}")
+    if url["unsubscribe"]:
+        text.append(f"Dejar de recibir este aviso: {url['unsubscribe']}")
+
+    # ── html
+    first = items[0] if items else None
+    preheader = (f"{first.get('title') or ''} — {first.get('contracting_authority') or ''}"
+                 + (f" y {total - 1} más" if total > 1 else "")) if first else "No hay licitaciones nuevas desde el último envío."
+    crit = ""
+    if summary:
+        crit = (f'<tr><td style="padding:14px 16px;background:{BG};border-radius:10px;font-size:12.5px;color:{MUTED};line-height:1.6">'
+                + "<br>".join(_esc(s) for s in summary) + "</td></tr>")
+    body = (_section_html("Nuevas publicaciones", new, today) + _section_html("Actualizadas", upd, today)) or (
+        f'<tr><td style="padding:24px 0;color:{MUTED};font-size:14px;border-top:1px solid {LINE}">'
+        'No hay licitaciones nuevas desde el último envío.</td></tr>')
+    cta = ""
+    if url["open"]:
+        label = f"Ver las {total} en el buscador" if more > 0 else "Abrir la búsqueda"
+        cta = (f'<tr><td style="padding:24px 0 4px" align="left">'
+               + (f'<div style="font-size:13px;color:{MUTED};margin-bottom:12px">… y {more} más que no caben en este email.</div>' if more > 0 else "")
+               + f'<a href="{_esc(url["open"])}" style="display:inline-block;background:{ACCENT};color:#ffffff;text-decoration:none;'
+               f'font-weight:600;font-size:14px;padding:11px 20px;border-radius:9px">{_esc(label)}</a></td></tr>')
+    elif more > 0:
+        cta = f'<tr><td style="padding:20px 0 0;font-size:13px;color:{MUTED}">… y {more} más.</td></tr>'
+    foot_links = " &nbsp;·&nbsp; ".join(
+        f'<a href="{_esc(u)}" style="color:{MUTED};text-decoration:underline">{l}</a>'
+        for l, u in (("Cambiar o pausar", url["manage"]), ("Dejar de recibir este aviso", url["unsubscribe"])) if u)
+    html_doc = f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
+<title>{_esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:{BG};font-family:{FONT};color:{INK}">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">{_esc(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{BG}"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:14px;border:1px solid {LINE}">
+<tr><td style="height:4px;background:{ACCENT};border-radius:14px 14px 0 0;font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td style="padding:24px 28px 28px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+<tr><td style="font-size:11.5px;font-weight:700;color:{ACCENT};text-transform:uppercase;letter-spacing:.8px">Licitaciones PLACSP · Suscripción {_esc(FREQ_LABEL[sub["frequency"]].lower())}</td></tr>
+<tr><td style="padding:6px 0 2px;font-size:22px;font-weight:700;letter-spacing:-.3px;line-height:1.3">{_esc(sub["name"])}</td></tr>
+<tr><td style="padding-bottom:14px;font-size:14px;color:{MUTED}">{total} novedad{"es" if total != 1 else ""} desde el {_esc(_day(since))}</td></tr>
+{crit}
+{body}
+{cta}
+</table></td></tr></table>
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px">
+<tr><td style="padding:18px 28px;font-size:12px;line-height:1.6;color:{MUTED}" align="center">
+Recibes este email porque estás suscrito a «{_esc(sub["name"])}» ({_esc(when)}).<br>{foot_links}
+</td></tr></table>
+</td></tr></table></body></html>"""
+    return subject, "\n".join(text), html_doc
 
 
 # ── Send ───────────────────────────────────────────────────────────────────
@@ -198,7 +404,7 @@ def smtp_configured() -> bool:
     return bool(os.getenv("SMTP_HOST"))
 
 
-def send_email(to: str, subject: str, text: str, html_body: str) -> None:
+def send_email(to: str, subject: str, text: str, html_body: str, headers: dict | None = None) -> None:
     """Send one email with the SMTP_* settings. Raises on failure."""
     host = os.getenv("SMTP_HOST")
     if not host:
@@ -210,6 +416,8 @@ def send_email(to: str, subject: str, text: str, html_body: str) -> None:
     msg["Subject"] = subject
     msg["From"] = os.getenv("SMTP_FROM") or user or "no-reply@localhost"
     msg["To"] = to
+    for k, v in (headers or {}).items():
+        msg[k] = v
     msg.set_content(text)
     msg.add_alternative(html_body, subtype="html")
     cls = smtplib.SMTP_SSL if security == "ssl" else smtplib.SMTP
@@ -241,8 +449,14 @@ def deliver(conn, sub: dict, search_fn, send_fn, now: datetime, *, force: bool =
     if not found["items"] and sub["skip_empty"] and not force:
         users.mark_sent(conn, sub["id"], [], emailed=False, when=now.isoformat())
         return {"sent": False, "new": 0}
-    subject, text, html_body = render(sub, found, app_url if app_url is not None else os.getenv("APP_URL", ""))
-    send_fn(sub["email"], subject, text, html_body)
+    app = app_url if app_url is not None else os.getenv("APP_URL", "")
+    api = os.getenv("PUBLIC_API_URL", "") or app
+    subject, text, html_body = render(sub, found, app, api, now)
+    headers = {}
+    unsub = links(sub, app, api)["unsubscribe"]
+    if unsub:  # RFC 8058 one-click unsubscribe: mail clients show their own "Cancelar suscripción"
+        headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    send_fn(sub["email"], subject, text, html_body, headers=headers)
     ids = [h.get("_id") or h.get("syndication_id") for h in found["items"]]
     users.mark_sent(conn, sub["id"], [i for i in ids if i], emailed=True, when=now.isoformat())
     return {"sent": True, "new": found["total"]}

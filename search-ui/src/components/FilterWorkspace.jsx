@@ -6,18 +6,20 @@ import {
 import CpvMiller from './CpvMiller.jsx'
 import SpainMap from './SpainMap.jsx'
 import DensitySlider from './DensitySlider.jsx'
+import DateRange from './DateRange.jsx'
+import OrgPicker from '../red/OrgPicker.jsx'
 import StatusDiagram from './StatusLifecycle.jsx'
 import GroupedFacet from './GroupedFacet.jsx'
 import ProcedureAxis from './ProcedureAxis.jsx'
 import {
-  budgetToPos, posToBudget, presetRange, presetDeadlineRange, todayISO, groupParams,
+  budgetToPos, posToBudget, presetRange, presetDeadlineRange, groupParams, monthSpan,
   PUB_PRESETS, DEADLINE_PRESETS, OPEN_STATUSES, isOpenOnly, EMPTY_GROUP, CRITERION_LABELS,
   DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, UPDATED_PRESETS,
   freshnessLabel,
 } from '../filters.js'
 import { money } from '../format.js'
 import {
-  Layers, MapPin, Calendar, Hourglass, Euro, ListChecks, Scale, Gavel, X, Trophy, Check, Plus, History,
+  Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, Scale, Gavel, X, Trophy, Check, Plus, History,
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
@@ -25,6 +27,7 @@ import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 const CATS = [
   { id: 'cpv',           label: 'CPV',           Icon: Layers },
   { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
+  { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
   { id: 'pub',           label: 'Publicación',   Icon: Calendar },
   { id: 'deadline',      label: 'Presentación',  Icon: Hourglass },
   { id: 'budget',        label: 'Presupuesto',   Icon: Euro },
@@ -35,7 +38,7 @@ const CATS = [
 ]
 
 function catCount(id, g) {
-  if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure'].includes(id)) return (g[id] || []).length
+  if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority'].includes(id)) return (g[id] || []).length
   return hasCriterion(g, id) ? 1 : 0
 }
 
@@ -46,27 +49,11 @@ function fmtTotal(n) {
   return n.toLocaleString('es-ES')
 }
 
-function last36Months() {
-  const out = []
-  const now = new Date()
-  for (let i = 35; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
-  }
-  return out
-}
-const STATIC_MONTHS = last36Months()
+// Fixed timelines, so the slider never rescales when the counts arrive or other filters change.
+const PUB_MONTHS = monthSpan(-35, 36)
+const DEADLINE_MONTHS = monthSpan(0, 18)
 
-function next18Months() {
-  const out = []
-  const now = new Date()
-  for (let i = 0; i <= 17; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() + i, 1)
-    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
-  }
-  return out
-}
-const STATIC_FUTURE_MONTHS = next18Months()
+const monthCounts = (series) => Object.fromEntries((series || []).map((s) => [s.month, s.count]))
 
 const BUDGET_TICKS = [
   { pos: budgetToPos(10_000),     label: '10k' },
@@ -104,6 +91,7 @@ function Strictness({ id, group, onSoft }) {
   const pct = Math.round((pen ?? DEFAULT_PENALTY) * 100)
   return (
     <div className={`strict${flexible ? ' flex' : ''}`}>
+      <span className="strict-q">Si un contrato no cumple este criterio:</span>
       <div className="ws-axis" role="group" aria-label={`Rigor del criterio ${label}`}>
         <button type="button" className={!flexible ? 'on' : ''} aria-pressed={!flexible}
           onClick={() => onSoft(id, null)}>Obligatorio</button>
@@ -120,7 +108,9 @@ function Strictness({ id, group, onSoft }) {
       )}
       <p className="ws-help">
         {!set ? `Elige valores de ${label}; después podrás hacerlo flexible.`
-          : flexible ? `Los contratos que no cumplan ${label} no se excluyen: aparecen más abajo, con su puntuación reducida un ${pct}%. Útil cuando el dato puede venir mal (p. ej. un CPV mal asignado).`
+          : flexible ? <>Los contratos que no cumplan {label} no se excluyen: aparecen más abajo, con su puntuación
+            multiplicada por {(1 - pen).toFixed(2).replace('.', ',')}. Si fallan varios criterios flexibles, los factores se
+            multiplican (dos de −30% dejan ×0,49). Útil cuando el dato puede venir mal (p. ej. un CPV mal asignado).</>
           : `Solo se muestran contratos que cumplan ${label}.`}
       </p>
     </div>
@@ -134,14 +124,14 @@ function freshPresetLabel(m) {
   return `Últimos ${freshnessLabel(m)}`
 }
 
-function Freshness({ months, onChange, counts, loading }) {
+function Freshness({ months, onChange, counts, loading, multi }) {
   return (
     <div className="fresh">
       <h3>Última actualización en PLACSP</h3>
       <p className="ws-help">
-        Descarta los expedientes cuya última modificación en el feed de PLACSP es más antigua que este límite
-        (los que nadie ha tocado en mucho tiempo suelen estar abandonados o cerrados).
-        Se aplica a <b>todas</b> las condiciones. Por defecto, 4 meses.
+        Descarta los expedientes cuya última modificación publicada en PLACSP (la fecha del propio feed oficial, no la de
+        nuestra ingesta) es más antigua que este límite: los que nadie ha tocado en mucho tiempo suelen estar
+        abandonados o cerrados. Por defecto, 4 meses.{multi && ' Es común a todos los filtros.'}
       </p>
       <div className={`presets${loading ? ' dist-loading' : ''}`}>
         {UPDATED_PRESETS.map((m) => {
@@ -214,6 +204,22 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
         return <SpainMap value={group.nuts} counts={locationData || {}} loading={locationLoading}
           onChange={(v) => setList('nuts', v)} />
 
+      case 'authority':
+        return (
+          <div className="authority-filter">
+            <OrgPicker kind="authority" label="Órganos de contratación"
+              placeholder="Escribe el nombre o el identificador del órgano…"
+              value={(group.authority || []).map((id) => ({ kind: 'authority', id, name: group.labels?.[id] || id }))}
+              onChange={(list) => {
+                const labels = { ...(group.labels || {}) }
+                for (const o of list) labels[o.id] = o.name
+                setList('authority', list.map((o) => o.id))
+                patch({ labels })
+              }} />
+            <p className="ws-help">Añade uno o varios órganos: se muestran los contratos de <b>cualquiera</b> de ellos.</p>
+          </div>
+        )
+
       case 'status':
         return <StatusDiagram value={group.status} counts={statusData || {}} loading={statusLoading}
           onChange={(v) => setList('status', v)} />
@@ -243,7 +249,7 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
         )
 
       case 'updated':
-        return <Freshness months={state.updated_months} counts={updatedData} loading={updatedLoading}
+        return <Freshness months={state.updated_months} counts={updatedData} loading={updatedLoading} multi={state.groups.length > 1}
           onChange={(m) => setState((s) => ({ ...s, updated_months: m }))} />
 
       case 'budget': {
@@ -266,61 +272,16 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
         )
       }
 
-      case 'pub': {
-        const loadedSeries = datesData?.dates?.publication || []
-        const months  = loadedSeries.length > 0 ? loadedSeries.map(s => s.month) : STATIC_MONTHS
-        const density = loadedSeries.length > 0 ? loadedSeries.map(s => s.count) : []
-        const n = Math.max(0, months.length - 1)
-        const currentFrom = group.pub_from ? group.pub_from.slice(0, 7) : null
-        const currentTo   = group.pub_to   ? group.pub_to.slice(0, 7)   : null
-        const loIdx = currentFrom ? Math.max(0, months.indexOf(currentFrom)) : 0
-        const hiIdx = currentTo   ? Math.max(0, months.indexOf(currentTo))   : n
-        const dateTicks = n > 0
-          ? months.map((m, i) => ({ m, i })).filter(({ m }) => m.slice(5) === '01')
-              .map(({ m, i }) => ({ pos: i / n, label: m.slice(0, 4) }))
-          : []
+      case 'pub':
         return (
-          <div className="dates-filter">
-            <div className={datesLoading ? 'dist-loading' : ''}>
-              <DensitySlider
-                min={0} max={n}
-                low={loIdx} high={hiIdx < 0 ? n : hiIdx}
-                density={density}
-                format={(i) => months[Math.round(Math.max(0, Math.min(n, i)))] || ''}
-                toPos={(v, lo, hi) => hi <= lo ? 0 : Math.max(0, Math.min(1, (v - lo) / (hi - lo)))}
-                toValue={(p, lo, hi) => Math.round(lo + p * (hi - lo))}
-                ticks={dateTicks}
-                loading={datesLoading}
-                onChange={({ low, high }) => {
-                  const from = months[Math.round(low)]
-                  const to   = months[Math.round(high)]
-                  patch({ pub_from: from ? `${from}-01` : '', pub_to: to ? `${to}-28` : '' })
-                }}
-              />
-            </div>
-            <div className="presets">
-              {PUB_PRESETS.map(([p, label]) => (
-                <button key={p} className="preset" onClick={() => patch(presetRange(p))}>{label}</button>
-              ))}
-            </div>
-          </div>
+          <DateRange label="Publicación" months={PUB_MONTHS} counts={monthCounts(datesData?.dates?.publication)}
+            loading={datesLoading} from={group.pub_from} to={group.pub_to}
+            onChange={({ from, to }) => patch({ pub_from: from, pub_to: to })}
+            presets={PUB_PRESETS}
+            presetFn={(p) => { const r = presetRange(p); return { from: r.pub_from, to: r.pub_to } }} />
         )
-      }
 
       case 'deadline': {
-        const thisMonth = todayISO().slice(0, 7)
-        const loadedSeries = (datesData?.dates?.plazo || []).filter(s => s.month >= thisMonth)
-        const months  = loadedSeries.length > 0 ? loadedSeries.map(s => s.month) : STATIC_FUTURE_MONTHS
-        const density = loadedSeries.length > 0 ? loadedSeries.map(s => s.count) : []
-        const n = Math.max(0, months.length - 1)
-        const currentFrom = group.deadline_from ? group.deadline_from.slice(0, 7) : null
-        const currentTo   = group.deadline_to   ? group.deadline_to.slice(0, 7)   : null
-        const loIdx = currentFrom ? Math.max(0, months.indexOf(currentFrom)) : 0
-        const hiIdx = currentTo   ? Math.max(0, months.indexOf(currentTo))   : n
-        const dateTicks = n > 0
-          ? months.map((m, i) => ({ m, i })).filter(({ m }) => m.slice(5) === '01')
-              .map(({ m, i }) => ({ pos: i / n, label: m.slice(0, 4) }))
-          : []
         const openOnly = isOpenOnly(group)
         return (
           <div className="dates-filter">
@@ -333,28 +294,11 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
                 ? 'Activado: Estado = En plazo o Anuncio previo. Las ya cerradas no se muestran.'
                 : 'Pulsa para limitar a licitaciones que todavía aceptan ofertas (fija el filtro de Estado).'}
             </p>
-            <div className={datesLoading ? 'dist-loading' : ''}>
-              <DensitySlider
-                min={0} max={n}
-                low={loIdx} high={hiIdx < 0 ? n : hiIdx}
-                density={density}
-                format={(i) => months[Math.round(Math.max(0, Math.min(n, i)))] || ''}
-                toPos={(v, lo, hi) => hi <= lo ? 0 : Math.max(0, Math.min(1, (v - lo) / (hi - lo)))}
-                toValue={(p, lo, hi) => Math.round(lo + p * (hi - lo))}
-                ticks={dateTicks}
-                loading={datesLoading}
-                onChange={({ low, high }) => {
-                  const from = months[Math.round(low)]
-                  const to   = months[Math.round(high)]
-                  patch({ deadline_from: from ? `${from}-01` : '', deadline_to: to ? `${to}-28` : '' })
-                }}
-              />
-            </div>
-            <div className="presets">
-              {DEADLINE_PRESETS.map(([p, label]) => (
-                <button key={p} className="preset" onClick={() => patch(presetDeadlineRange(p))}>{label}</button>
-              ))}
-            </div>
+            <DateRange label="Presentación" months={DEADLINE_MONTHS} counts={monthCounts(datesData?.dates?.plazo)}
+              loading={datesLoading} from={group.deadline_from} to={group.deadline_to}
+              onChange={({ from, to }) => patch({ deadline_from: from, deadline_to: to })}
+              presets={DEADLINE_PRESETS}
+              presetFn={(p) => { const r = presetDeadlineRange(p); return { from: r.deadline_from, to: r.deadline_to } }} />
           </div>
         )
       }
@@ -367,31 +311,41 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
   return (
     <div className="ws-overlay" role="dialog" aria-label="Filtros">
       <div className="ws-panel" style={{ '--g': color }}>
-        <div className="ws-head"><span>Filtros</span>
-          <button type="button" className="ws-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button></div>
-        <div className="ws-groups" role="tablist" aria-label="Condiciones">
-          {state.groups.map((g, i) => (
-            <span key={i} className="ws-gwrap">
-              {i > 0 && <span className="ws-or">o</span>}
-              <span className={`ws-gtab${i === gi ? ' on' : ''}`} style={{ '--g': groupColor(i) }}>
-                <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}>
-                  <span className="ws-dot" /> {groupName(i)}
-                  {activeFilterList(g).length > 0 && <span className="ws-badge">{activeFilterList(g).length}</span>}
-                </button>
-                {multi && (
-                  <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
-                    onClick={() => removeGroup(i)}><X size={12} /></button>
-                )}
-              </span>
-            </span>
-          ))}
-          <button type="button" className="ws-gadd" onClick={addGroup}><Plus size={14} /> Añade otra condición</button>
+        <div className="ws-head">
+          <div className="ws-tabs" role="tablist" aria-label="Filtros">
+            {state.groups.map((g, i) => {
+              const n = activeFilterList(g).length
+              return (
+                <span key={i} className="ws-gwrap">
+                  {i > 0 && <span className="ws-or">o</span>}
+                  <span className={`ws-gtab${i === gi ? ' on' : ''}`} style={{ '--g': groupColor(i) }}>
+                    <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}>
+                      <span className="ws-dot" /> {groupName(i)}
+                      {n > 0 && <span className="ws-badge">{n}</span>}
+                    </button>
+                    {multi && (
+                      <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
+                        onClick={() => removeGroup(i)}><X size={12} /></button>
+                    )}
+                  </span>
+                </span>
+              )
+            })}
+            <button type="button" className="ws-gadd" onClick={addGroup}
+              title="Busca también los contratos que cumplan otro conjunto de criterios">
+              <Plus size={14} /> Otro filtro
+            </button>
+          </div>
+          <button type="button" className="ws-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </div>
-        <p className="ws-explain">
-          {multi
-            ? <>Se muestran los contratos que cumplen <b>alguna</b> de las {state.groups.length} condiciones. Dentro de cada condición deben cumplirse <b>todos</b> sus criterios obligatorios. Estás editando la <b style={{ color }}>{groupName(gi)}</b>.</>
-            : <>Todos los criterios obligatorios deben cumplirse. «Añade otra condición» para buscar también contratos que cumplan otro conjunto de criterios (O).</>}
-        </p>
+        {multi && (
+          <p className="ws-explain">
+            Se muestran los contratos que cumplen {state.groups.map((_, i) => (
+              <span key={i}>{i > 0 && (i === state.groups.length - 1 ? ' o ' : ', ')}
+                <b style={{ color: groupColor(i) }}>{groupName(i)}</b></span>
+            ))}.
+          </p>
+        )}
         <div className="ws-body">
           <nav className="ws-cats">
             {CATS.map((c) => {
@@ -406,23 +360,23 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
                 </button>
               )
             })}
-            <div className="ws-cats-sep">Todas las condiciones</div>
-            <button type="button" className={`ws-cat global${active === 'updated' ? ' on' : ''}`}
+            <button type="button" className={`ws-cat${active === 'updated' ? ' on' : ''}`}
               onClick={() => setActive('updated')}>
-              <History size={18} /> <span>Actualización</span>
-              <span className="ws-badge" title={state.updated_months ? `Últimos ${freshnessLabel(state.updated_months)}` : 'Sin límite'}>
-                {state.updated_months ? `≤${state.updated_months}m` : '∞'}</span>
+              <History size={18} /> <span>Última actualización</span>
+              {state.updated_months > 0 && (
+                <span className="ws-badge" title={`Últimos ${freshnessLabel(state.updated_months)}`}>{state.updated_months}m</span>
+              )}
             </button>
           </nav>
           <section className="ws-view">
-            {active !== 'updated' && <Strictness id={active} group={group} onSoft={setSoft} />}
             {center()}
+            {active !== 'updated' && <Strictness id={active} group={group} onSoft={setSoft} />}
           </section>
         </div>
         <div className="ws-foot">
           <div className="ws-foot-count">
             {facetsData?.total != null
-              ? <>{fmtTotal(facetsData.total)} <span>contratos{multi ? ' (todas las condiciones)' : ''}</span></>
+              ? <>{fmtTotal(facetsData.total)} <span>contratos</span></>
               : <span className="ws-foot-loading">Calculando…</span>}
           </div>
           <button type="button" className="ws-clear" onClick={onClear}>Limpiar</button>

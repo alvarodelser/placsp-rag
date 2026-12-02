@@ -124,7 +124,7 @@ export default function DensitySlider({
       {ticks.length > 0 && (
         <div className="ds-ticks" aria-hidden="true">
           {ticks.map(({ pos, label }) => (
-            <span key={label} className="ds-tick" style={{ left: `${pos * 100}%` }}>
+            <span key={`${label}-${pos}`} className="ds-tick" style={{ left: `${pos * 100}%` }}>
               <span className="ds-tick-mark" />
               <span className="ds-tick-lbl">{label}</span>
             </span>

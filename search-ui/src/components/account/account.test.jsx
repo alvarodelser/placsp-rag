@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { scheduleText, defaultName, DEFAULT_SCHEDULE } from './schedule.js'
+import { scheduleText, defaultName, summaryLines, DEFAULT_SCHEDULE } from './schedule.js'
 import { accountTab, isAccount } from './route.js'
 import { EMPTY, EMPTY_GROUP } from '../../filters.js'
 
@@ -34,6 +34,16 @@ describe('schedule helpers', () => {
     expect(defaultName(EMPTY, [{ text: 'limpieza', target: 'all' }])).toBe('«limpieza»')
     expect(defaultName(EMPTY, [])).toBe('Mi búsqueda')
     expect(defaultName({ ...EMPTY, groups: [{ ...EMPTY_GROUP, budget_min: '1000' }] }, [])).toMatch(/1000/)
+  })
+})
+
+describe('summaryLines', () => {
+  it('reads the terms and each condición', () => {
+    const f = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['PUB'] }, { ...EMPTY_GROUP, budget_min: '1000' }] }
+    const lines = summaryLines(f, [{ text: 'obras', target: 'company' }])
+    expect(lines[0]).toBe('Términos: «obras» (empresa)')
+    expect(lines[1]).toMatch(/^Condición 1 → .*EN PLAZO/)
+    expect(lines[2]).toMatch(/^o condición 2 → .*1000/)
   })
 })
 

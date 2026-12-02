@@ -14,6 +14,7 @@ Run:  uvicorn search_api:app --host 0.0.0.0 --port 8092
 """
 import json
 import os
+from html import escape as html_escape
 import sqlite3
 import subprocess
 import logging
@@ -26,7 +27,7 @@ log = logging.getLogger(__name__)
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
@@ -34,6 +35,7 @@ import auth
 import digest
 import facets as fac
 import filters as filt
+import names
 import users
 from graph_api import router as graph_router
 from pilot_api import router as pilot_router
@@ -89,7 +91,8 @@ app = FastAPI(title="PLACSP Search API", lifespan=lifespan)
 # check (Docker's). Accounts are only for emails in allowed_emails (manage_users.py), checked at
 # register, login and refresh, so an email taken off the list loses access within one access
 # token (ACCESS_TOKEN_MINUTES). AUTH_REQUIRED=0 opens the API (local development, tests).
-OPEN_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout"}
+OPEN_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth/refresh", "/api/auth/logout",
+              "/api/unsubscribe"}  # the email's unsubscribe link carries its own signed token
 
 
 @app.middleware("http")
@@ -141,6 +144,7 @@ def flat_filters(
     result: list[str] | None = Query(None),
     contract_type: list[str] | None = Query(None),
     procedure: list[str] | None = Query(None),
+    authority: list[str] | None = Query(None),
     pub_from: str | None = Query(None),
     pub_to: str | None = Query(None),
     deadline_from: str | None = Query(None),
@@ -152,7 +156,7 @@ def flat_filters(
     """The flat filter query params shared by every search/facet endpoint, as build_where kwargs.
     The facet tabs send one condición's strict criteria this way."""
     return dict(cpv=cpv, nuts=nuts, status=status, result=result,
-                contract_type=contract_type, procedure=procedure,
+                contract_type=contract_type, procedure=procedure, authority=authority,
                 pub_from=pub_from, pub_to=pub_to,
                 deadline_from=deadline_from, deadline_to=deadline_to,
                 budget_min=budget_min, budget_max=budget_max, updated_from=updated_from)
@@ -187,12 +191,27 @@ def _term_clause(term: dict, alpha: float) -> str:
     props = filt.TERM_TARGETS[term["target"]]
     text = json.dumps(term["text"])
     if props:
-        return f"bm25: {{ query: {text}, properties: {json.dumps(props)} }}"
+        # The spelling-corrected words, and the typed ones too in case the correction is wrong.
+        query = term["text"] if not term.get("corrected") else f'{term["corrected"]} {term["text"]}'
+        return f"bm25: {{ query: {json.dumps(query)}, properties: {json.dumps(props)} }}"
     try:
         vec = list(_embed_cached(term["text"]))
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"vectorizer error: {exc}")
     return f"hybrid: {{ query: {text}, alpha: {alpha}, vector: {json.dumps(vec)} }}"
+
+
+def _with_corrections(terms: list[dict]) -> list[dict]:
+    """Company and authority terms with their spelling corrected (names.correct) under
+    "corrected", when the correction changed something."""
+    out = []
+    for t in terms:
+        if filt.TERM_TARGETS[t["target"]]:
+            fixed = names.correct(t["text"], t["target"])
+            if fixed != t["text"]:
+                t = {**t, "corrected": fixed}
+        out.append(t)
+    return out
 
 
 def _get(clause: str | None, where: dict | None, limit: int, offset: int = 0,
@@ -248,15 +267,20 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
     """Re-ranked search, for soft criteria and for several terms.
 
     Candidates: for every term (or a plain browse when there is none), the top RANK_POOL hits
-    of the expression with soft criteria relaxed, plus — when there are soft criteria — the
-    top RANK_POOL that meet them strictly, so exact matches are never crowded out.
+    of the expression with soft criteria relaxed; when there are soft criteria, also the top
+    RANK_POOL that meet all of them, and the top RANK_POOL that meet each one, so documents
+    that pass some flexible criteria are never crowded out by better-scored ones that fail
+    them. The relaxed candidates are then scored down for what they fail.
     Score of a candidate = mean over terms of (its score for the term / best score for the
     term; 0 when the term did not retrieve it) × product of (1 − penalty) of the soft
     criteria it fails in its best-matching condición. Without terms the relevance part is 1
     and ties keep the chosen sort order."""
     wheres = [filt.expression_where(spec)]
-    if filt.has_soft(spec):
+    soft = filt.soft_keys(spec)
+    if soft:
         wheres.append(filt.expression_where(spec, strict=True))
+        if len(soft) > 1:
+            wheres += [filt.expression_where(spec, enforce=(k,)) for k in soft]
     docs: dict[str, dict] = {}
     rel: dict[str, list[float]] = {}
     errors = []
@@ -287,7 +311,7 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
     ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
     ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
     return {"total": len(ranked), "offset": offset, "results": ranked[offset:offset + k],
-            "ranked": True, "pool": RANK_POOL, "errors": errors or None}
+            "ranked": True, "pool": RANK_POOL, "errors": errors or None, "terms": terms}
 
 
 @app.get("/api/search")
@@ -303,7 +327,7 @@ def search(
     flat: dict = Depends(flat_filters),
 ):
     spec = _spec(filter, flat)
-    term_list = _terms(terms, q)
+    term_list = _with_corrections(_terms(terms, q))
     where = filt.expression_where(spec)
 
     # Guard: no query AND no filters -> don't dump the whole index.
@@ -336,7 +360,7 @@ def search(
     # return total=None and let the client fall back to a page-size heuristic.
     total = _count(where) if not term else None
     return {"total": total, "offset": offset, "results": hits, "errors": errors,
-            "mode": "browse" if not term else mode}
+            "mode": "browse" if not term else mode, "terms": term_list}
 
 
 def run_saved_search(*, filter: str, terms: str | None = None, sort: str | None = None,
@@ -910,6 +934,80 @@ def send_my_search(search_id: int, current: dict = Depends(auth.get_current_user
     finally:
         conn.close()
     return res
+
+
+@app.get("/api/users/me/searches/{search_id}/email", response_class=HTMLResponse)
+def email_preview(search_id: int, current: dict = Depends(auth.get_current_user)):
+    """The digest email as it would look now (results already sent included, so it is never
+    empty for lack of history). Nothing is sent or recorded."""
+    conn = _users_conn()
+    try:
+        sub = _own_search(conn, current["user_id"], search_id)
+        now = datetime.now(timezone.utc)
+        found = digest.collect(conn, sub, run_saved_search, now, include_sent=True)
+    finally:
+        conn.close()
+    app_url = os.getenv("APP_URL", "")
+    _, _, html_doc = digest.render(sub, found, app_url, os.getenv("PUBLIC_API_URL", "") or app_url, now)
+    return HTMLResponse(html_doc)
+
+
+def _unsub_page(title: str, body: str, form: str = "") -> HTMLResponse:
+    return HTMLResponse(
+        '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>{title}</title></head><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6fb;'
+        'color:#161a23;margin:0;padding:48px 16px"><div style="max-width:440px;margin:0 auto;background:#fff;border:1px solid #e5e8f0;'
+        f'border-radius:14px;padding:28px"><h1 style="font-size:20px;margin:0 0 10px">{title}</h1>'
+        f'<p style="color:#6b7280;line-height:1.5;margin:0">{body}</p>{form}</div></body></html>')
+
+
+def _unsub_target(t: str):
+    """(open connection, (user_id, search_id)) for a valid token of an existing search, else (None, None)."""
+    claim = digest.read_unsubscribe_token(t or "")
+    if not claim:
+        return None, None
+    conn = _users_conn()
+    if not users.get_search(conn, *claim):
+        conn.close()
+        return None, None
+    return conn, claim
+
+
+@app.get("/api/unsubscribe", response_class=HTMLResponse)
+def unsubscribe_page(t: str = Query("")):
+    """Asks before turning a subscription off: mail scanners open links in emails, so a GET
+    must never change anything."""
+    conn, claim = _unsub_target(t)
+    if not claim:
+        return _unsub_page("Enlace no válido", "Este enlace no es válido o la suscripción ya no existe.")
+    try:
+        sub = users.get_search(conn, *claim)
+    finally:
+        conn.close()
+    if sub["frequency"] == "off":
+        return _unsub_page("Ya no recibes este aviso", f"La suscripción «{html_escape(sub['name'])}» ya no envía emails.")
+    form = (f'<form method="post" action="?t={html_escape(t)}" style="margin-top:20px">'
+            '<button type="submit" style="background:#4f46e5;color:#fff;border:0;border-radius:9px;padding:11px 18px;'
+            'font-size:14px;font-weight:600;cursor:pointer">Dejar de recibir este aviso</button></form>')
+    return _unsub_page("¿Dejar de recibir este aviso?",
+                       f"Dejarás de recibir los emails de «{html_escape(sub['name'])}». La búsqueda queda guardada y puedes "
+                       "volver a activarla desde Suscripciones.", form)
+
+
+@app.post("/api/unsubscribe", response_class=HTMLResponse)
+def unsubscribe(t: str = Query("")):
+    """Turns the subscription's emails off (the button above, or a mail client's one-click
+    List-Unsubscribe POST)."""
+    conn, claim = _unsub_target(t)
+    if not claim:
+        return _unsub_page("Enlace no válido", "Este enlace no es válido o la suscripción ya no existe.")
+    try:
+        sub = users.update_search(conn, *claim, frequency="off")
+        users.log_event(conn, user_id=claim[0], event_type="unsubscribe", context={"search_id": claim[1]})
+    finally:
+        conn.close()
+    return _unsub_page("Hecho", f"Ya no recibirás los emails de «{html_escape(sub['name'])}». "
+                       "La búsqueda sigue guardada en Suscripciones por si quieres reactivarla.")
 
 
 class SaveItemIn(BaseModel):

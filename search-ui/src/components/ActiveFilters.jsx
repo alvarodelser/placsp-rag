@@ -10,7 +10,7 @@ import { X, Plus, History } from '../icons.js'
 // group, not by per-code codelists — see facetGroups.js.
 const MAPS = { cpv: cpvMap, nuts: nutsMap, status: statusMap }
 
-export const CAT_ORDER = ['status', 'cpv', 'nuts', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget']
+export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget']
 
 export function labelFor({ field, value, label }) {
   if (label != null) return label
@@ -72,15 +72,16 @@ export function groupItems(group) {
 }
 
 /**
- * The filters in force, as the user should read them: one coloured block per condición,
- * joined by "o"; flexible criteria marked ≈ with their penalty; the freshness limit, which
- * applies to every condición, on its own.
+ * The filters in force, as the user should read them: one coloured block per filtro, joined by
+ * "o"; flexible criteria marked ≈ with their penalty; then the freshness limit, common to all of
+ * them, as one more block in the same style.
  */
 export default function ActiveFilters({
   state, onRemove, onEditGroup = () => {}, onRemoveGroup = () => {}, onAddGroup = () => {},
   onFreshness = () => {}, onClearFreshness = () => {},
 }) {
   const multi = state.groups.length > 1
+  const m = state.updated_months
   return (
     <div className="active-filters">
       <div className="af-conds">
@@ -94,7 +95,7 @@ export default function ActiveFilters({
                 {multi && (
                   <div className="af-cond-head">
                     <button type="button" className="af-cond-name" onClick={() => onEditGroup(gi)}
-                      title="Editar esta condición">{groupName(gi)}</button>
+                      title="Editar este filtro">{groupName(gi)}</button>
                     <button type="button" className="af-cond-del" aria-label={`Quitar ${groupName(gi)}`}
                       onClick={() => onRemoveGroup(gi)}><X size={12} /></button>
                   </div>
@@ -112,22 +113,27 @@ export default function ActiveFilters({
             </div>
           )
         })}
-        <button type="button" className="af-add" onClick={onAddGroup}>
-          <Plus size={13} /> Añade otra condición
+        <button type="button" className="af-add" onClick={onAddGroup}
+          title="Busca también los contratos que cumplan otro conjunto de criterios">
+          <Plus size={13} /> Otro filtro
         </button>
-      </div>
-      <div className="af-global">
-        <button type="button" className="af-fresh" onClick={onFreshness}
-          title="Límite de antigüedad de la última actualización en PLACSP; se aplica a todas las condiciones">
-          <History size={13} />
-          {state.updated_months
-            ? <>Actualizados en {state.updated_months === 1 ? 'el último mes' : `los últimos ${freshnessLabel(state.updated_months)}`}</>
-            : <>Sin límite de actualización</>}
-        </button>
-        {state.updated_months > 0 && (
-          <button type="button" className="af-fresh-x" aria-label="Quitar límite de actualización"
-            onClick={onClearFreshness}><X size={12} /></button>
-        )}
+        <div className="af-cond af-fresh-block">
+          <div className="af-group">
+            <span className="af-cat"><History size={12} /> Última actualización</span>
+            <div className="af-items">
+              <span className="af-chip">
+                <button type="button" className="af-chip-label" onClick={onFreshness}
+                  title="Última modificación del expediente en PLACSP">
+                  {m ? (m === 1 ? 'Último mes' : `Últimos ${freshnessLabel(m)}`) : 'Sin límite'}
+                </button>
+                {m > 0 && (
+                  <button type="button" aria-label="Quitar límite de actualización" onClick={onClearFreshness}>
+                    <X size={12} /></button>
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   )

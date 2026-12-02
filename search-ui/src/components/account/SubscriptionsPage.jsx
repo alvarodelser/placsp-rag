@@ -2,9 +2,9 @@
 // added from the search page ("Guardar búsqueda"); here they are renamed, rescheduled, previewed,
 // sent on demand, reopened in the search or deleted.
 import { useEffect, useState } from 'react'
-import { listSearches, updateSearch, deleteSearch, previewSearch, sendSearchNow } from '../../api.js'
+import { listSearches, updateSearch, deleteSearch, previewSearch, sendSearchNow, emailPreviewUrl } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bell, BellOff, BellPlus, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, ExternalLink, Clock } from '../../icons.js'
+import { Bell, BellOff, BellPlus, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, ExternalLink, Clock, Mail } from '../../icons.js'
 import { money } from '../../format.js'
 import SearchSummary from './SearchSummary.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
@@ -136,6 +136,8 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
       <div className="sub-actions">
         <button type="button" className="btn-ghost sm" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
         <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} onClick={() => setPreview(!preview)}><Eye size={14} /> Novedades ahora</button>
+        <a className="btn-ghost sm as-btn" href={emailPreviewUrl(sub.id)} target="_blank" rel="noopener noreferrer"
+          title="Cómo se ve el email, con los resultados de ahora"><Mail size={14} /> Ver email</a>
         <button type="button" className="btn-ghost sm" onClick={sendNow} disabled={!emailConfigured || busy === 'send'}
           title={emailConfigured ? `Enviar el email ahora a ${user.email}` : 'El envío de emails no está configurado en el servidor'}>
           {busy === 'send' ? <LoaderCircle size={14} className="spinner" /> : <Send size={14} />} Enviar ahora
@@ -154,8 +156,14 @@ export default function SubscriptionsPage({ onOpenSearch }) {
   const [state, setState] = useState({ loading: true })
 
   useEffect(() => {
-    listSearches().then((d) => setState({ items: d.items, emailConfigured: d.email_configured }))
-      .catch((e) => setState({ error: e.message }))
+    listSearches().then((d) => {
+      setState({ items: d.items, emailConfigured: d.email_configured })
+      // "Abrir la búsqueda" in a digest email links here with ?abrir=<id>.
+      const id = Number(new URLSearchParams(window.location.hash.split('?')[1] || '').get('abrir'))
+      const sub = id && d.items.find((s) => s.id === id)
+      if (sub) onOpenSearch(sub)
+    }).catch((e) => setState({ error: e.message }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const setItems = (fn) => setState((s) => ({ ...s, items: fn(s.items) }))

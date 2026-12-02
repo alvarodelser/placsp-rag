@@ -1,7 +1,7 @@
 // search-ui/src/components/account/schedule.js — subscription schedules, as search-api/digest.py
 // reads them (Europe/Madrid hours), and the default name of a new saved search.
 import { activeFilterList, CRITERION_LABELS } from '../../filters.js'
-import { labelFor } from '../ActiveFilters.jsx'
+import { labelFor, groupItems, CAT_ORDER } from '../ActiveFilters.jsx'
 
 export const FREQUENCIES = [
   ['daily', 'Diaria'],
@@ -48,6 +48,29 @@ export function defaultName(filters, terms = []) {
     if (parts.length >= 2) break
   }
   return parts.length ? parts.join(' · ').slice(0, 80) : 'Mi búsqueda'
+}
+
+const TARGET = { all: '', company: ' (empresa)', authority: ' (órgano)' }
+const MAX_LABELS = 4
+
+/** The criteria as short readable lines, stored with the search: the digest email shows them
+ * (the API has no code lists to name CPV or NUTS codes). */
+export function summaryLines(filters, terms = []) {
+  const out = []
+  const t = terms.filter((x) => x.text?.trim())
+  if (t.length) out.push(`Términos: ${t.map((x) => `«${x.text.trim()}»${TARGET[x.target] || ''}`).join(' + ')}`)
+  const groups = filters.groups || []
+  groups.forEach((g, gi) => {
+    const items = groupItems(g)
+    const parts = CAT_ORDER.filter((c) => items[c]?.length).map((c) => {
+      const labels = items[c].map(labelFor)
+      const shown = labels.slice(0, MAX_LABELS).join(', ') + (labels.length > MAX_LABELS ? ` y ${labels.length - MAX_LABELS} más` : '')
+      return `${CRITERION_LABELS[c]}${g.soft?.[c] != null ? ' (flexible)' : ''}: ${shown}`
+    })
+    if (!parts.length) return
+    out.push((groups.length > 1 ? `${gi === 0 ? 'Condición' : 'o condición'} ${gi + 1} → ` : '') + parts.join(' · '))
+  })
+  return out
 }
 
 export { CRITERION_LABELS }

@@ -202,7 +202,7 @@ def conn(tmp_path):
 
 def test_run_due_sends_new_items_once(conn):
     sent = []
-    send = lambda to, subject, text, html: sent.append((to, subject, text, html))
+    send = lambda to, subject, text, html, headers=None: sent.append((to, subject, text, html))
     now = utc("2026-12-02T07:30:00")
     out = digest.run_due(conn, lambda **kw: hits("a", "b"), send, now)
     assert out == [{"id": 1, "sent": True, "new": 2}]
@@ -216,12 +216,12 @@ def test_run_due_sends_new_items_once(conn):
 
 def test_nothing_new_sends_nothing(conn):
     sent = []
-    out = digest.run_due(conn, lambda **kw: {"results": []}, lambda *a: sent.append(a), utc("2026-12-02T07:30:00"))
+    out = digest.run_due(conn, lambda **kw: {"results": []}, lambda *a, **k: sent.append(a), utc("2026-12-02T07:30:00"))
     assert out == [{"id": 1, "sent": False, "new": 0}] and sent == []
 
 
 def test_failed_send_stays_due(conn):
-    def boom(*a):
+    def boom(*a, **k):
         raise OSError("smtp down")
     now = utc("2026-12-02T07:30:00")
     assert digest.run_due(conn, lambda **kw: hits("a"), boom, now)[0]["error"] == "smtp down"
@@ -232,10 +232,67 @@ def test_failed_send_stays_due(conn):
 def test_notifications_off_skips_user(conn):
     uid = conn.execute("SELECT user_id FROM users").fetchone()[0]
     users.update_profile(conn, uid, email_notifications=False)
-    assert digest.run_due(conn, lambda **kw: hits("a"), lambda *a: None, utc("2026-12-02T07:30:00")) == []
+    assert digest.run_due(conn, lambda **kw: hits("a"), lambda *a, **k: None, utc("2026-12-02T07:30:00")) == []
 
 
 def test_render_escapes_html():
     s = sub(name="<b>x</b>", max_results=1)
     _, _, html_doc = digest.render(s, {"items": [{"title": "<script>"}], "total": 3, "since": "2026-12-01"})
-    assert "<script>" not in html_doc and "&lt;b&gt;" in html_doc and "y 2 más" in html_doc
+    assert "<script>" not in html_doc and "&lt;b&gt;" in html_doc and "2 más" in html_doc
+
+
+def test_render_splits_new_and_updated_and_flags_deadlines():
+    s = sub(name="Obras", user_id="u1", state={"summary": ["Términos: «obras»"]})
+    items = [
+        {"_id": "a", "title": "Nueva", "publication_date": "2026-12-02T00:00:00Z",
+         "submission_deadline": "2026-12-05T00:00:00Z", "budget_amount": 245000},
+        {"_id": "b", "title": "Vieja", "publication_date": "2026-10-01T00:00:00Z",
+         "adjudicatario": "ACME SL", "awarded_amount": 1000},
+    ]
+    subject, text, html_doc = digest.render(
+        s, {"items": items, "total": 2, "new_total": 1, "since": "2026-12-01"},
+        "https://x.es/placsprag", now=utc("2026-12-02T10:00:00"))
+    assert subject == "2 novedades · Obras"
+    assert "Nuevas publicaciones (1)" in html_doc and "Actualizadas (1)" in html_doc
+    assert "Cierra en 3 días" in html_doc and "245.000\u00a0€" in html_doc and "Adjudicada a <b>ACME SL</b>" in html_doc
+    assert "Términos: «obras»" in html_doc and "Términos: «obras»" in text
+    assert "https://x.es/placsprag/#/cuenta/suscripciones?abrir=1" in html_doc
+    assert "https://x.es/placsprag/api/unsubscribe?t=" in text
+
+
+def test_subjects():
+    s = sub(name="X")
+    assert digest.subject_for(s, 1, 0) == "1 licitación nueva · X"
+    assert digest.subject_for(s, 0, 3) == "3 licitaciones actualizadas · X"
+    assert digest.subject_for(s, 0, 0) == "Sin novedades · X"
+
+
+def test_deliver_sends_one_click_unsubscribe_header(conn, monkeypatch):
+    monkeypatch.setenv("APP_URL", "https://x.es/placsprag")
+    got = {}
+    digest.run_due(conn, lambda **kw: hits("a"), lambda *a, headers=None: got.update(headers or {}),
+                   utc("2026-12-02T07:30:00"))
+    assert got["List-Unsubscribe"].startswith("<https://x.es/placsprag/api/unsubscribe?t=")
+    assert got["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+
+def test_unsubscribe_link_turns_emails_off(env):
+    client, db, _ = env
+    s = client.post("/api/users/me/searches", json={**SEARCH, "frequency": "daily"}).json()
+    token = digest.unsubscribe_token(s)
+    anon = TestClient(client.app)                      # no session cookie
+    page = anon.get(f"/api/unsubscribe?t={token}")
+    assert page.status_code == 200 and "Dejar de recibir" in page.text
+    assert client.get("/api/users/me/searches").json()["items"][0]["frequency"] == "daily"  # GET changes nothing
+    assert "Hecho" in anon.post(f"/api/unsubscribe?t={token}").text
+    assert client.get("/api/users/me/searches").json()["items"][0]["frequency"] == "off"
+    assert "no es válido" in anon.get("/api/unsubscribe?t=basura").text
+
+
+def test_email_preview_endpoint(env, monkeypatch):
+    client, _, search_api = env
+    monkeypatch.setattr(search_api, "run_saved_search", lambda **kw: hits("a"))
+    sid = client.post("/api/users/me/searches", json=SEARCH).json()["id"]
+    r = client.get(f"/api/users/me/searches/{sid}/email")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "Contrato a" in r.text and "Limpieza Madrid" in r.text

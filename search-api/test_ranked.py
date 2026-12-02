@@ -59,3 +59,25 @@ def test_several_terms_add_up(api):
 def test_bad_filter_is_a_422(api):
     client, _ = api
     assert client.get("/api/search", params={"filter": "{"}).status_code == 422
+
+
+def test_each_soft_criterion_gets_its_own_candidate_query(api):
+    client, calls = api
+    f = {"groups": [{"cpv": ["45"], "nuts": ["ES3"], "status": ["PUB"], "soft": {"cpv": 0.3, "nuts": 0.3}}]}
+    client.get("/api/search", params={"filter": json.dumps(f)})
+    # relaxed, all soft enforced, cpv enforced, nuts enforced
+    assert len(calls) == 4
+    wh = [json.dumps(w) for _, w in calls]
+    assert "ES3" not in wh[0] and "45" not in wh[0]
+    assert "ES3" in wh[1] and "45" in wh[1]
+    assert "45" in wh[2] and "ES3" not in wh[2]
+    assert "ES3" in wh[3] and "45000000" not in wh[3]
+
+
+def test_company_correction_is_reported(api, monkeypatch):
+    client, _ = api
+    import search_api
+    monkeypatch.setattr(search_api.names, "correct", lambda t, k: "acme" if t == "acmee" else t)
+    r = client.get("/api/search", params={"terms": json.dumps([{"text": "acmee", "target": "company"}]),
+                                          "filter": json.dumps({"groups": [{"status": ["PUB"]}]})}).json()
+    assert r["terms"] == [{"text": "acmee", "target": "company", "corrected": "acme"}]

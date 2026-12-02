@@ -48,15 +48,15 @@ describe('FilterWorkspace', () => {
     expect(screen.getByRole('button', { name: 'Contrato menor' })).toBeInTheDocument()
   })
 
-  it('adds an OR condición as a new coloured tab and edits it', () => {
+  it('adds an OR filtro as a new coloured tab in the header and edits it', () => {
     let last
     render(<Host spy={(s, gi) => { last = { s, gi } }} />)
-    fireEvent.click(screen.getByRole('button', { name: /añade otra condición/i }))
+    fireEvent.click(screen.getByRole('button', { name: /otro filtro/i }))
     expect(last.s.groups).toHaveLength(2)
     expect(last.gi).toBe(1)
-    expect(screen.getByRole('tab', { name: /condición 2/i })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText(/alguna/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /quitar condición 2/i }))
+    expect(screen.getByRole('tab', { name: /filtro 2/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1 o Filtro 2')
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
     expect(last.s.groups).toHaveLength(1)
   })
 
@@ -68,7 +68,7 @@ describe('FilterWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Estado/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Flexible' }))
     expect(last.groups[0].soft).toEqual({ status: 0.3 })
-    expect(screen.getByText(/reducida un 30%/)).toBeInTheDocument()
+    expect(screen.getByText(/multiplicada por 0,70/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Obligatorio' }))
     expect(last.groups[0].soft).toEqual({})
   })
@@ -85,17 +85,33 @@ describe('FilterWorkspace', () => {
     expect(last.groups[0].deadline_from).toBe('')
   })
 
-  it('publicación offers último día and última semana', () => {
-    render(<Host />)
+  it('publicación presets set exact days and show which one is on', () => {
+    let last
+    render(<Host spy={(s) => { last = s }} />)
     fireEvent.click(screen.getByRole('button', { name: /^Publicación/ }))
-    expect(screen.getByRole('button', { name: 'Último día' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Última semana' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Última semana' }))
+    const g = last.groups[0]
+    expect((Date.parse(g.pub_to) - Date.parse(g.pub_from)) / 86400000).toBe(7)
+    expect(screen.getByRole('button', { name: 'Última semana' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('Publicación: desde')).toHaveValue(g.pub_from)
+    fireEvent.click(screen.getByRole('button', { name: 'Último día' }))
+    expect((Date.parse(last.groups[0].pub_to) - Date.parse(last.groups[0].pub_from)) / 86400000).toBe(1)
+    expect(screen.getByRole('button', { name: 'Última semana' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('publicación dates can be typed, to the day', () => {
+    let last
+    render(<Host spy={(s) => { last = s }} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Publicación/ }))
+    fireEvent.change(screen.getByLabelText('Publicación: desde'), { target: { value: '2026-03-17' } })
+    expect(last.groups[0].pub_from).toBe('2026-03-17')
+    expect(last.groups[0].pub_to).toBe('')
   })
 
   it('freshness is a global tab, 4 months by default', () => {
     let last
     render(<Host spy={(s) => { last = s }} />)
-    fireEvent.click(screen.getByRole('button', { name: /^Actualización/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Última actualización/ }))
     expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Sin límite' }))
     expect(last.updated_months).toBe(0)

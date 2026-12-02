@@ -29,7 +29,7 @@ describe('ActiveFilters grouped facets', () => {
     expect(screen.getAllByRole('button', { name: /^quitar$/i })).toHaveLength(2)
   })
 
-  it('shows each condición separately, joined by "o", with flexible criteria marked', () => {
+  it('shows each filtro separately, joined by "o", with flexible criteria marked', () => {
     const state = { ...EMPTY, groups: [
       { ...EMPTY_GROUP, cpv: ['45000000-7'], soft: { cpv: 0.3 } },
       { ...EMPTY_GROUP, nuts: ['ES3'] },
@@ -38,8 +38,9 @@ describe('ActiveFilters grouped facets', () => {
     render(<ActiveFilters state={state} onRemove={() => {}} onEditGroup={onEditGroup} />)
     expect(screen.getByText('o')).toBeInTheDocument()
     expect(screen.getByText(/≈ −30%/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Condición 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filtro 2' }))
     expect(onEditGroup).toHaveBeenCalledWith(1)
-    expect(screen.getByText(/actualizados en los últimos 4 meses/i)).toBeInTheDocument()
+    expect(screen.getByText('Última actualización')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toBeInTheDocument()
   })
 })

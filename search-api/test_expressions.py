@@ -70,3 +70,13 @@ def test_parse_terms():
         == [{"text": "obras", "target": "all"}]
     with pytest.raises(ValueError):
         f.parse_terms('[{"text": "x", "target": "nope"}]')
+
+
+def test_authority_criterion_filters_by_id_and_matches_in_python():
+    w = f.build_where(authority=["A1", "A2"])
+    assert w == {"operator": "Or", "operands": [
+        {"path": ["contracting_authority_id"], "operator": "Equal", "valueText": "A1"},
+        {"path": ["contracting_authority_id"], "operator": "Equal", "valueText": "A2"}]}
+    spec = f.parse_filter({"groups": [{"authority": ["A1"], "soft": {"authority": 0.4}}]})
+    assert f.score_doc({"contracting_authority_id": "A1"}, spec)[0] == 1.0
+    assert f.score_doc({"contracting_authority_id": "B"}, spec) == (0.6, 0, ["authority"])

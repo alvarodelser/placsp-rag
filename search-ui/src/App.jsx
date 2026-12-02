@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { search, facets } from './api.js'
 import {
   EMPTY, EXPLORE, EMPTY_GROUP, stateToParams, termsToParams, countActive, removeFromGroup,
+  activeFilterList, groupColor, groupName,
 } from './filters.js'
+import SearchBar from './components/SearchBar.jsx'
 import FilterWorkspace from './components/FilterWorkspace.jsx'
 import ActiveFilters from './components/ActiveFilters.jsx'
 import ResultCard from './components/ResultCard.jsx'
@@ -12,24 +14,18 @@ import AccountApp from './components/account/AccountApp.jsx'
 import SaveSearchModal from './components/account/SaveSearchModal.jsx'
 import { isAccount, accountTab, goSearch } from './components/account/route.js'
 import { useAuth } from './AuthContext.jsx'
-import { SlidersHorizontal, LoaderCircle, Plus, X, BellPlus } from './icons.js'
+import { SlidersHorizontal, LoaderCircle, BellPlus } from './icons.js'
 import PilotApp from './pilot/PilotApp.jsx'
 import { isPilot, useHash } from './pilot/route.js'
 
 const K = 15
 
-// Where a search term looks (search-api filters.TERM_TARGETS).
-const TARGETS = [
-  ['all', 'Todo'],
-  ['company', 'Empresa adjudicataria'],
-  ['authority', 'Órgano de contratación'],
-]
 const NEW_TERM = { text: '', target: 'all' }
 
 const resultId = (r) => r._id || r.syndication_id
 
 export default function App() {
-  const [terms, setTerms] = useState([NEW_TERM])
+  const [term, setTerm] = useState(NEW_TERM)  // the API takes a list; the UI sends one for now
   const [filters, setFilters] = useState(EXPLORE)
   const [groupIndex, setGroupIndex] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(null)  // null | the tab to open on
@@ -40,15 +36,17 @@ export default function App() {
   const didRun = useRef(false)
   const hash = useHash()
 
-  const liveTerms = terms.filter((t) => t.text.trim())
-
-  async function run(offset = 0, f = filters, ts = terms) {
+  // Only the latest search may show its results: a slower earlier one (the default search at
+  // sign-in, say) must not overwrite a saved search opened from an email link.
+  const runSeq = useRef(0)
+  async function run(offset = 0, f = filters, t = term) {
+    const seq = ++runSeq.current
     setState({ status: 'loading' })
     try {
-      const data = await search({ mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams(ts) })
-      setState({ status: 'done', data })
+      const data = await search({ mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) })
+      if (seq === runSeq.current) setState({ status: 'done', data })
     } catch (err) {
-      setState({ status: 'error', message: err.message })
+      if (seq === runSeq.current) setState({ status: 'error', message: err.message })
     }
   }
 
@@ -95,11 +93,7 @@ export default function App() {
     const next = { ...filters, updated_months: m }
     setFilters(next); run(0, next)
   }
-  function setTerm(i, p) { setTerms((ts) => ts.map((t, j) => (j === i ? { ...t, ...p } : t))) }
-  function removeTerm(i) {
-    const next = terms.filter((_, j) => j !== i)
-    setTerms(next); run(0, filters, next)
-  }
+  function searchFor(text) { const t = { text, target: 'all' }; setTerm(t); run(0, filters, t) }
 
   if (user === undefined) {
     return (
@@ -121,9 +115,9 @@ export default function App() {
         onOpenSearch={(sub) => {
           // A saved search reopened: its filters and terms replace the current ones.
           const f = sub.state?.filters || EXPLORE
-          const ts = sub.state?.terms?.length ? sub.state.terms : [NEW_TERM]
-          setFilters(f); setTerms(ts); setGroupIndex(0)
-          goSearch(); run(0, f, ts)
+          const t = { text: sub.state?.terms?.[0]?.text || '', target: 'all' }
+          setFilters(f); setTerm(t); setGroupIndex(0)
+          goSearch(); run(0, f, t)
         }}
       />
     )
@@ -145,53 +139,20 @@ export default function App() {
             </div>
             <UserMenu />
           </div>
-          <form onSubmit={(e) => { e.preventDefault(); run(0) }}>
-            <div className="terms">
-              {terms.map((t, i) => (
-                <div className="term-row" key={i}>
-                  {i > 0 && <span className="term-plus" aria-hidden="true">+</span>}
-                  <select aria-label={`Buscar en (término ${i + 1})`} value={t.target}
-                    onChange={(e) => setTerm(i, { target: e.target.value })}>
-                    {TARGETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                  <input type="search" value={t.text} aria-label={`Término ${i + 1}`}
-                    onChange={(e) => setTerm(i, { text: e.target.value })}
-                    placeholder={i === 0 ? 'p. ej. servicios de limpieza (o deja vacío y filtra)'
-                      : t.target === 'company' ? 'nombre o NIF de la empresa' : t.target === 'authority' ? 'nombre del órgano' : 'otro término'}
-                    autoFocus={i === 0} />
-                  {i > 0 && (
-                    <button type="button" className="term-x" aria-label={`Quitar término ${i + 1}`}
-                      onClick={() => removeTerm(i)}><X size={14} /></button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <div className="search-actions">
-              <button type="submit" disabled={state.status === 'loading'}>
-                {state.status === 'loading' ? 'Buscando…' : 'Buscar'}
-              </button>
-              <button type="button" className="term-add" disabled={terms.length >= 5}
-                onClick={() => setTerms((ts) => [...ts, { ...NEW_TERM }])}
-                title="Añade otro término; las puntuaciones se suman">
-                <Plus size={16} /> Término
-              </button>
-              <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')}>
-                <SlidersHorizontal size={18} /> Filtros
-                {nActive > 0 && <span className="filtros-badge">{nActive}</span>}
-              </button>
-              <button type="button" className="filtros-btn save-search-btn" onClick={() => setSaveSearchOpen(true)}
-                title="Guarda estos términos y filtros y recibe por email las licitaciones nuevas">
-                <BellPlus size={17} /> Guardar búsqueda
-              </button>
-            </div>
-          </form>
-          {liveTerms.length > 1 && (
-            <p className="terms-explain">
-              Varios términos <b>no</b> son un «o»: cada contrato recibe la <b>media</b> de su relevancia para cada término
-              ({liveTerms.map((t) => `«${t.text.trim()}» en ${TARGETS.find(([v]) => v === t.target)[1].toLowerCase()}`).join(' + ')}).
-              Arriba quedan los que encajan con todos; los que solo encajan con uno aparecen más abajo.
-            </p>
-          )}
+          <SearchBar value={term.text} onSearch={searchFor} busy={state.status === 'loading'}>
+            <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')}
+              title={multiGroup
+                ? filters.groups.map((g, i) => `${groupName(i)}: ${activeFilterList(g).length} criterio(s)`).join(' · ')
+                : 'Filtros'}>
+              <SlidersHorizontal size={18} /> Filtros
+              {multiGroup
+                ? filters.groups.map((g, i) => (
+                  <span key={i} className="filtros-badge" style={{ background: groupColor(i) }}
+                    aria-label={`${groupName(i)}: ${activeFilterList(g).length} criterios`}>{activeFilterList(g).length}</span>
+                ))
+                : nActive > 0 && <span className="filtros-badge">{nActive}</span>}
+            </button>
+          </SearchBar>
         </div>
       </header>
 
@@ -223,6 +184,7 @@ export default function App() {
             {state.status === 'done' && (
               <>
                 <div className="meta">
+                  <span>
                   {data.total != null ? `${data.total.toLocaleString('es-ES')} contratos` : `${results.length} resultado(s)`}
                   {data.mode && data.mode !== 'browse' ? ` · ${data.mode}` : ''}
                   {data.ranked && (
@@ -231,6 +193,11 @@ export default function App() {
                       {filters.groups.some((g) => Object.keys(g.soft || {}).length) && ' (criterios flexibles penalizan)'}
                     </span>
                   )}
+                  </span>
+                  <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
+                    title="Guarda esta búsqueda y sus filtros y recibe por email las licitaciones nuevas">
+                    <BellPlus size={15} /> Guardar búsqueda
+                  </button>
                 </div>
                 {data.errors && <div className="err">Weaviate: {JSON.stringify(data.errors)}</div>}
                 {results.length > 0 ? (
@@ -272,7 +239,7 @@ export default function App() {
           )}
 
           {saveSearchOpen && (
-            <SaveSearchModal filters={filters} terms={terms} onClose={() => setSaveSearchOpen(false)} />
+            <SaveSearchModal filters={filters} terms={[term]} onClose={() => setSaveSearchOpen(false)} />
           )}
         </div>
       </main>

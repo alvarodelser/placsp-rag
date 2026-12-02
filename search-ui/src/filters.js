@@ -8,9 +8,10 @@
 // The API receives the whole thing as one JSON `filter` param (search-api/filters.py).
 
 export const EMPTY_GROUP = {
-  cpv: [], nuts: [], status: [], result: [], contract_type: [], procedure: [],
+  cpv: [], nuts: [], status: [], result: [], contract_type: [], procedure: [], authority: [],
   pub_from: '', pub_to: '', deadline_from: '', deadline_to: '', budget_min: '', budget_max: '',
   soft: {},
+  labels: {},  // authority id -> name, for the chips (not sent to the API)
 }
 
 // Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
@@ -28,21 +29,21 @@ export const EXPLORE = {
 // criterion key -> the group fields that make it up (mirrors CRITERIA in filters.py)
 export const CRITERIA = {
   cpv: ['cpv'], nuts: ['nuts'], status: ['status'], result: ['result'],
-  contract_type: ['contract_type'], procedure: ['procedure'],
+  contract_type: ['contract_type'], procedure: ['procedure'], authority: ['authority'],
   pub: ['pub_from', 'pub_to'], deadline: ['deadline_from', 'deadline_to'],
   budget: ['budget_min', 'budget_max'],
 }
 export const CRITERION_LABELS = {
   cpv: 'CPV', nuts: 'Ubicación', status: 'Estado', result: 'Resultado',
-  contract_type: 'Tipo', procedure: 'Procedimiento',
+  contract_type: 'Tipo', procedure: 'Procedimiento', authority: 'Órgano',
   pub: 'Publicación', deadline: 'Presentación', budget: 'Presupuesto',
 }
 export const DEFAULT_PENALTY = 0.3
 
-// One colour per condición, so tabs, pills and result badges can be matched by eye.
+// One colour per filtro (the user-facing name of a condición), so tabs, pills and result badges can be matched by eye.
 export const GROUP_COLORS = ['#4f46e5', '#9333ea', '#d97706', '#0d9488', '#e11d48', '#475569', '#65a30d', '#0891b2']
 export const groupColor = (i) => GROUP_COLORS[i % GROUP_COLORS.length]
-export const groupName = (i) => `Condición ${i + 1}`
+export const groupName = (i) => `Filtro ${i + 1}`
 
 const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0)
 
@@ -53,6 +54,42 @@ export function hasCriterion(group, key) {
 export function todayISO(date = new Date()) {
   return date.toISOString().slice(0, 10)
 }
+
+/** ISO day + n days. */
+export function addDays(iso, n) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return todayISO(d)
+}
+
+/** Whole days from ISO day a to ISO day b. */
+export function daysBetween(a, b) {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000)
+}
+
+/** Last ISO day of a YYYY-MM month. */
+export function monthEnd(ym) {
+  const [y, m] = ym.split('-').map(Number)
+  return todayISO(new Date(Date.UTC(y, m, 0)))
+}
+
+/** YYYY-MM months from `offset` months away from today's, `count` of them. */
+export function monthSpan(offset, count, today = new Date()) {
+  const out = []
+  for (let i = 0; i < count; i++) {
+    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + offset + i, 1))
+    out.push(todayISO(d).slice(0, 7))
+  }
+  return out
+}
+
+const MONTH_ABBR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+export function fmtDay(iso) {
+  if (!iso) return ''
+  const [y, m, d] = iso.split('-').map(Number)
+  return `${d} ${MONTH_ABBR[m - 1]} ${y}`
+}
+export const monthAbbr = (ym) => MONTH_ABBR[Number(ym.slice(5, 7)) - 1]
 
 export function addMonths(date, n) {
   const d = new Date(date.getTime())
@@ -143,19 +180,27 @@ export function isOpenOnly(group) {
   return s.length === OPEN_STATUSES.length && OPEN_STATUSES.every((c) => s.includes(c))
 }
 
-const LIST_FIELDS = ['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure']
+/** A date range as a chip reads it: «25 nov 2026 – 2 dic 2026», «desde …», «hasta …». */
+export function rangeLabel(from, to) {
+  if (from && to) return from === to ? fmtDay(from) : `${fmtDay(from)} – ${fmtDay(to)}`
+  return from ? `desde ${fmtDay(from)}` : `hasta ${fmtDay(to)}`
+}
+
+const LIST_FIELDS = ['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority']
 
 /** The active criteria of one group, one entry per list value / range (chips and badges). */
 export function activeFilterList(group) {
   const out = []
   for (const f of LIST_FIELDS) {
-    for (const v of group[f] || []) out.push({ field: f, value: v })
+    for (const v of group[f] || []) {
+      out.push(f === 'authority' ? { field: f, value: v, label: group.labels?.[v] || v } : { field: f, value: v })
+    }
   }
   if (group.pub_from || group.pub_to) {
-    out.push({ field: 'pub', value: `${group.pub_from || '…'} – ${group.pub_to || '…'}` })
+    out.push({ field: 'pub', value: rangeLabel(group.pub_from, group.pub_to) })
   }
   if (group.deadline_from || group.deadline_to) {
-    out.push({ field: 'deadline', value: `${group.deadline_from || '…'} – ${group.deadline_to || '…'}` })
+    out.push({ field: 'deadline', value: rangeLabel(group.deadline_from, group.deadline_to) })
   }
   if (!empty(group.budget_min) || !empty(group.budget_max)) {
     out.push({ field: 'budget', value: `${group.budget_min || '0'} – ${group.budget_max || '∞'}` })

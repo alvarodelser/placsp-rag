@@ -7,13 +7,13 @@ import { useAuth } from '../../AuthContext.jsx'
 import { BellPlus, X, LoaderCircle, Check } from '../../icons.js'
 import ScheduleFields from './ScheduleFields.jsx'
 import SearchSummary from './SearchSummary.jsx'
-import { DEFAULT_SCHEDULE, defaultName, scheduleText } from './schedule.js'
+import { DEFAULT_SCHEDULE, defaultName, scheduleText, summaryLines } from './schedule.js'
 import { goAccount } from './route.js'
 
 export function searchPayload(filters, terms) {
   const liveTerms = terms.filter((t) => t.text.trim())
   return {
-    state: { filters, terms: liveTerms },
+    state: { filters, terms: liveTerms, summary: summaryLines(filters, liveTerms) },
     params: { ...stateToParams(filters), ...termsToParams(liveTerms) },
   }
 }

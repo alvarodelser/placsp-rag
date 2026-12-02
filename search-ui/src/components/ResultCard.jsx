@@ -12,7 +12,7 @@ function MatchLine({ m, showGroup }) {
   if (!showGroup && pen.length === 0 && (m.terms || []).length < 2) return null
   return (
     <div className="match" style={{ '--g': groupColor(m.group) }}>
-      {showGroup && <span className="match-group"><span className="ws-dot" /> Cumple la {groupName(m.group)}</span>}
+      {showGroup && <span className="match-group"><span className="ws-dot" /> Cumple el {groupName(m.group)}</span>}
       {pen.length > 0 && (
         <span className="match-pen" title="Criterios flexibles que no cumple: no lo excluyen, pero bajan su puntuación">
           No cumple {pen.map((k) => CRITERION_LABELS[k]).join(', ')} (×{m.multiplier.toFixed(2)})

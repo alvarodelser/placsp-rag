@@ -35,7 +35,7 @@ def _number(prop: str, value: float, op: str) -> dict:
 
 
 def build_where(*, cpv=None, status=None, result=None, contract_type=None,
-                procedure=None, nuts=None, pub_from=None, pub_to=None,
+                procedure=None, nuts=None, authority=None, pub_from=None, pub_to=None,
                 deadline_from=None, deadline_to=None,
                 budget_min=None, budget_max=None, updated_from=None) -> dict | None:
     ops: list[dict] = []
@@ -43,6 +43,8 @@ def build_where(*, cpv=None, status=None, result=None, contract_type=None,
         ops.append(_prefix("cpv", cpv))
     if nuts:
         ops.append(_prefix("nuts", nuts))
+    if authority:
+        ops.append(_equal("contracting_authority_id", authority))
     if status:
         ops.append(_equal("status_code", status))
     if result:
@@ -129,11 +131,11 @@ def sort_to_gql(sort: list[dict]) -> str:
 # criterion key -> the flat params that make it up
 CRITERIA = {
     "cpv": ("cpv",), "nuts": ("nuts",), "status": ("status",), "result": ("result",),
-    "contract_type": ("contract_type",), "procedure": ("procedure",),
+    "contract_type": ("contract_type",), "procedure": ("procedure",), "authority": ("authority",),
     "pub": ("pub_from", "pub_to"), "deadline": ("deadline_from", "deadline_to"),
     "budget": ("budget_min", "budget_max"),
 }
-_LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure"}
+_LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure", "authority"}
 _NUM_PARAMS = {"budget_min", "budget_max"}
 FLAT_PARAMS = tuple(p for ps in CRITERIA.values() for p in ps)
 MAX_GROUPS = 8
@@ -203,17 +205,24 @@ def has_soft(spec: dict) -> bool:
     return any(g.get("soft") for g in spec["groups"])
 
 
-def group_where(group: dict, include_soft: bool = False) -> dict | None:
-    """AND of the group's criteria; soft ones only when include_soft."""
-    skip = set() if include_soft else set(group.get("soft") or {})
+def soft_keys(spec: dict) -> list[str]:
+    """The criteria that are soft in some group, in CRITERIA order."""
+    keys = {k for g in spec["groups"] for k in (g.get("soft") or {})}
+    return [k for k in CRITERIA if k in keys]
+
+
+def group_where(group: dict, include_soft: bool = False, enforce=()) -> dict | None:
+    """AND of the group's criteria; soft ones only when include_soft, or the soft ones named in
+    `enforce`."""
+    skip = set() if include_soft else set(group.get("soft") or {}) - set(enforce)
     kw = {p: group[p] for k, ps in CRITERIA.items() if k not in skip for p in ps if p in group}
     return build_where(**kw)
 
 
-def expression_where(spec: dict, strict: bool = False) -> dict | None:
-    """Where for the whole expression. strict=True also enforces soft criteria (used to make
-    sure exact matches are always among the re-ranking candidates)."""
-    parts = [group_where(g, include_soft=strict) for g in spec["groups"]]
+def expression_where(spec: dict, strict: bool = False, enforce=()) -> dict | None:
+    """Where for the whole expression. strict=True also enforces every soft criterion, and
+    `enforce` the soft criteria it names (both used to fetch re-ranking candidates)."""
+    parts = [group_where(g, include_soft=strict, enforce=enforce) for g in spec["groups"]]
     if any(p is None for p in parts):
         ors = None  # one group has no (hard) criteria: it matches everything
     else:
@@ -249,9 +258,9 @@ def matches(doc: dict, key: str, group: dict) -> bool:
     if key == "nuts":
         want = group.get("nuts")
         return not want or any(str(doc.get("nuts") or "").startswith(w) for w in want)
-    if key in ("status", "result", "contract_type", "procedure"):
+    if key in ("status", "result", "contract_type", "procedure", "authority"):
         want = group.get(key)
-        prop = {"status": "status_code", "result": "result_code",
+        prop = {"status": "status_code", "result": "result_code", "authority": "contracting_authority_id",
                 "contract_type": "contract_type_code", "procedure": "procedure_code"}[key]
         return not want or doc.get(prop) in want
     if key in ("pub", "deadline"):
