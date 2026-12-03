@@ -49,3 +49,32 @@ def test_an_email_taken_off_the_list_cannot_sign_in(env):
     assert users.disallow_email(conn, "ana@ejemplo.es")
     client.cookies.clear()
     assert client.post("/api/auth/login", data=login).status_code == 403
+
+
+def test_refresh_works_after_the_access_cookie_is_gone(env):
+    # The access-token cookie expires with the token, so the browser drops it; the refresh
+    # token alone must be enough to sign the reader back in (before: 401 and a login screen).
+    client, db = env
+    users.allow_email(users.connect(db), "ana@ejemplo.es")
+    client.post("/api/auth/register", json=NEW)
+    refresh = client.cookies.get("refresh_token")
+    client.cookies.clear()
+    client.cookies.set("refresh_token", refresh)
+    r = client.post("/api/auth/refresh")
+    assert r.status_code == 200
+    assert client.get("/api/users/me/saved/ids").status_code == 200
+
+
+def test_signing_out_one_device_keeps_the_others(env):
+    # Before: logout revoked every refresh token of the user, so the other devices were sent to
+    # the sign-in page as soon as their 30-minute access token expired.
+    client, db = env
+    users.allow_email(users.connect(db), "ana@ejemplo.es")
+    client.post("/api/auth/register", json=NEW)
+    import search_api
+    other = TestClient(search_api.app)
+    assert other.post("/api/auth/login", data={"username": "ana@ejemplo.es", "password": NEW["password"]}).status_code == 200
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.post("/api/auth/refresh").status_code == 401        # this device: signed out
+    other.cookies.delete("access_token")                              # the other: access expired
+    assert other.post("/api/auth/refresh").status_code == 200         # …and it still renews

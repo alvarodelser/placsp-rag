@@ -18,7 +18,7 @@ export function buildQuery(params) {
 
 export async function search(params) {
   const url = `${BASE}/api/search?${buildQuery(params)}`
-  const r = await fetch(url)
+  const r = await fetch(url, { credentials: 'include' })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || r.statusText || 'request failed')
   return data
@@ -26,7 +26,7 @@ export async function search(params) {
 
 export async function facets(params) {
   const url = `${BASE}/api/facets?${buildQuery(params)}`
-  const r = await fetch(url)
+  const r = await fetch(url, { credentials: 'include' })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || r.statusText || 'request failed')
   return data
@@ -34,7 +34,7 @@ export async function facets(params) {
 
 function tabFetcher(path) {
   return async (params) => {
-    const r = await fetch(`${BASE}${path}?${buildQuery(params)}`)
+    const r = await fetch(`${BASE}${path}?${buildQuery(params)}`, { credentials: 'include' })
     const data = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(data.detail || r.statusText || 'request failed')
     return data
@@ -49,6 +49,7 @@ export const resultDist   = tabFetcher('/api/facets/result')
 export const typeDist     = tabFetcher('/api/facets/type')
 export const procedureDist= tabFetcher('/api/facets/procedure')
 export const cpvDist      = tabFetcher('/api/facets/cpv')
+export const updatedDist  = tabFetcher('/api/facets/updated')
 
 export async function authRegister({ email, password, display_name }) {
   const r = await fetch(`${BASE}/api/auth/register`, {
@@ -102,12 +103,12 @@ export async function authRefresh() {
 
 // ── User saved items ────────────────────────────────────────────────────────
 
-export async function saveItem({ item_id, syndication_id, title }) {
+export async function saveItem({ item_id, syndication_id, title, snapshot }) {
   const r = await fetch(`${BASE}/api/users/me/saved`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ item_id, syndication_id, title }),
+    body: JSON.stringify({ item_id, syndication_id, title, snapshot }),
   })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || r.statusText || 'save failed')
@@ -147,7 +148,7 @@ export async function getSavedIds() {
 // ── Pliegos ─────────────────────────────────────────────────────────────────
 
 export async function getPliegos(syndicationId) {
-  const r = await fetch(`${BASE}/api/pliegos/${encodeURIComponent(syndicationId)}`)
+  const r = await fetch(`${BASE}/api/pliegos/${encodeURIComponent(syndicationId)}`, { credentials: 'include' })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) {
     if (r.status === 404) return null;
@@ -156,3 +157,39 @@ export async function getPliegos(syndicationId) {
   return data
 }
 
+
+
+// ── Account (Mi perfil) ─────────────────────────────────────────────────────
+
+async function call(method, path, body) {
+  const init = { method, credentials: 'include' }
+  if (body !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(body)
+  }
+  const r = await fetch(`${BASE}${path}`, init)
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) {
+    const d = data.detail
+    throw new Error(typeof d === 'string' ? d : (d && JSON.stringify(d)) || r.statusText || 'request failed')
+  }
+  return data
+}
+
+export const updateProfile = (patch) => call('PATCH', '/api/users/me', patch)
+export const changePassword = (current_password, new_password) =>
+  call('POST', '/api/users/me/password', { current_password, new_password })
+export const logoutAll = () => call('POST', '/api/users/me/logout-all')
+export const deleteAccount = (password) => call('POST', '/api/users/me/delete', { password })
+export const exportUrl = () => `${BASE}/api/users/me/export`
+
+
+// ── Saved searches / subscriptions ──────────────────────────────────────────
+
+export const listSearches = () => call('GET', '/api/users/me/searches')
+export const createSearch = (body) => call('POST', '/api/users/me/searches', body)
+export const updateSearch = (id, patch) => call('PATCH', `/api/users/me/searches/${id}`, patch)
+export const deleteSearch = (id) => call('DELETE', `/api/users/me/searches/${id}`)
+export const previewSearch = (id) => call('GET', `/api/users/me/searches/${id}/preview`)
+export const sendSearchNow = (id) => call('POST', `/api/users/me/searches/${id}/send`)
+export const emailPreviewUrl = (id) => `${BASE}/api/users/me/searches/${id}/email`

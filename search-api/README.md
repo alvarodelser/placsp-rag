@@ -45,3 +45,28 @@ docker compose exec placsp-search-api python manage_users.py list
 ```
 
 `AUTH_REQUIRED=0` opens the API (local development).
+
+## User space
+
+The signed-in reader has a user space in the UI (`#/cuenta/...`), backed by these routes:
+
+- **Mi perfil** — `GET /api/auth/me` (profile, counts), `PATCH /api/users/me` (name, email
+  notifications on/off), `POST /api/users/me/password` (needs the current one; closes the other
+  sessions), `POST /api/users/me/logout-all`, `GET /api/users/me/export` (JSON of everything kept),
+  `POST /api/users/me/delete` (needs the password; the email stays invited).
+- **Suscripciones** — saved searches: `GET|POST /api/users/me/searches`,
+  `PATCH|DELETE /api/users/me/searches/{id}`, `GET .../{id}/preview` (what the next email would
+  carry), `POST .../{id}/send` (email it now). A search is saved from the search page ("Guardar
+  búsqueda") with its frequency: daily, weekly (a weekday), monthly (a day 1–28) or off, at an hour
+  in Europe/Madrid, up to N results, optionally skipped when nothing is new.
+- **Licitaciones guardadas** — `GET|POST /api/users/me/saved`, `DELETE /api/users/me/saved/{id}`.
+  Each save keeps a snapshot of the result (authority, amounts, deadline…) for the list.
+
+### Email digests
+
+`digest.py` runs inside the API as a background thread when `SMTP_HOST` is set (`DIGEST_SCHEDULER=0`
+turns it off; it looks for due subscriptions every `DIGEST_INTERVAL_SECONDS`, 300). At each slot it
+runs the search over what was updated since the last run, drops the results already emailed
+(`subscription_hits`) and sends the rest. Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+`SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURITY` (starttls | ssl | none), `APP_URL` (links in the
+email). One pass by hand: `docker compose exec placsp-search-api python digest.py`.

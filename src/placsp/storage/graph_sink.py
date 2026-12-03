@@ -12,6 +12,9 @@ _CONSTRAINTS = [
     "CREATE CONSTRAINT authority_id IF NOT EXISTS FOR (a:Authority) REQUIRE a.id IS UNIQUE",
     "CREATE CONSTRAINT cpv_code IF NOT EXISTS FOR (c:Cpv) REQUIRE c.code IS UNIQUE",
     "CREATE CONSTRAINT nuts_code IF NOT EXISTS FOR (n:Nuts) REQUIRE n.code IS UNIQUE",
+    # Name search for the explorer and the filter pickers (search-api/graph_api.py: lookup).
+    "CREATE FULLTEXT INDEX org_names IF NOT EXISTS FOR (n:Company|Authority) "
+    "ON EACH [n.canonical_name, n.name, n.nif, n.id]",
 ]
 
 _WRITE = [

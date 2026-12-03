@@ -64,11 +64,11 @@ def test_extract_every_fixture_channel_and_skip_when_done(tmp_path):
     assert sorted(s["entries"] for s in done) == [6, 6, 6, 6]
     assert extract.pending(d) == []
     con = duckdb.connect()
-    n = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/entry/*.parquet')").fetchone()[0]
+    n = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/entry/*.parquet')").fetchall()[0][0]
     assert n == 24
     # mayores carries per-lot terms: criteria and lots must come through
-    crit = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/criterion/mayores_2024.parquet')").fetchone()[0]
-    lots = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/lot/mayores_2024.parquet')").fetchone()[0]
+    crit = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/criterion/mayores_2024.parquet')").fetchall()[0][0]
+    lots = con.execute(f"SELECT count(*) FROM read_parquet('{d}/versions/lot/mayores_2024.parquet')").fetchall()[0][0]
     assert crit > 0 and lots > 0
 
 
@@ -123,10 +123,10 @@ def test_load_writes_records_and_criteria_then_only_changes(staged, tmp_path):
     from placsp.storage.upserter import object_uuid
     d = str(tmp_path / "d")
     shutil.copytree(staged, d)
-    sid = duckdb.sql(f"SELECT entry_id FROM read_parquet('{d}/current/criterion.parquet') LIMIT 1").fetchone()[0]
+    sid = duckdb.sql(f"SELECT entry_id FROM read_parquet('{d}/current/criterion.parquet') LIMIT 1").fetchall()[0][0]
     wv = _FakeWeaviate()
     stats = _loader(d, wv).load()
-    n = duckdb.sql(f"SELECT count(*) FROM read_parquet('{d}/current/tender.parquet')").fetchone()[0]
+    n = duckdb.sql(f"SELECT count(*) FROM read_parquet('{d}/current/tender.parquet')").fetchall()[0][0]
     assert stats["tenders"] == n and stats["failed_chunks"] == 0
     lic = [o for o in wv.objects.values() if o["class"] == "Placsp_licitaciones"]
     crit = {o["id"]: o for o in wv.objects.values() if o["class"] == "Placsp_pliego_criteria"}
@@ -152,7 +152,7 @@ def test_load_does_not_mark_rejected_records_loaded(staged, tmp_path):
     stats = _loader(d, rejecting).load()
     assert stats["tenders"] == 0 and stats["failed_chunks"] > 0
     wv = _FakeWeaviate()
-    n = duckdb.sql(f"SELECT count(*) FROM read_parquet('{d}/current/tender.parquet')").fetchone()[0]
+    n = duckdb.sql(f"SELECT count(*) FROM read_parquet('{d}/current/tender.parquet')").fetchall()[0][0]
     assert _loader(d, wv).load()["tenders"] == n                 # retried in full on the next run
 
 

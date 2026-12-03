@@ -1,7 +1,7 @@
 """User persistence — SQLite.
 
-Stores user accounts, refresh tokens, saved licitaciones, and behavioural
-events.  Plain ``sqlite3``:
+Stores user accounts, refresh tokens, saved licitaciones, saved searches with
+their email subscriptions, and behavioural events.  Plain ``sqlite3``:
 Row factory, busy_timeout, schema-init on connect.
 
 See docs/auth_explainer.md for the plain-language description.
@@ -52,6 +52,34 @@ CREATE TABLE IF NOT EXISTS user_events (
     ts              TEXT NOT NULL
 );
 
+-- A search the user keeps: the UI state to reopen it, the API params to run it, and how often
+-- its new results are emailed (frequency 'off' = kept, no emails). digest.py sends them.
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         TEXT NOT NULL REFERENCES users(user_id),
+    name            TEXT NOT NULL,
+    state_json      TEXT NOT NULL,            -- search-ui filter state + terms
+    params_json     TEXT NOT NULL,            -- /api/search params: filter, terms, sort
+    frequency       TEXT NOT NULL DEFAULT 'weekly',   -- off | daily | weekly | monthly
+    weekday         INTEGER NOT NULL DEFAULT 0,       -- 0 = Monday (weekly)
+    month_day       INTEGER NOT NULL DEFAULT 1,       -- 1..28 (monthly)
+    hour            INTEGER NOT NULL DEFAULT 8,       -- Europe/Madrid
+    max_results     INTEGER NOT NULL DEFAULT 20,
+    skip_empty      INTEGER NOT NULL DEFAULT 1,       -- no email when nothing is new
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    last_sent_at    TEXT,                     -- last digest emailed
+    last_run_at     TEXT                      -- last time the scheduler handled it
+);
+
+-- The results a subscription has already emailed, so a digest never repeats one.
+CREATE TABLE IF NOT EXISTS subscription_hits (
+    search_id       INTEGER NOT NULL REFERENCES saved_searches(id),
+    item_id         TEXT NOT NULL,
+    sent_at         TEXT NOT NULL,
+    PRIMARY KEY (search_id, item_id)
+);
+
 -- Invite-only: the emails that may create an account and sign in (manage_users.py).
 CREATE TABLE IF NOT EXISTS allowed_emails (
     email           TEXT PRIMARY KEY,         -- lower case
@@ -70,8 +98,19 @@ def _row_to_dict(row: sqlite3.Row | None) -> dict | None:
 
 # ── Connection ─────────────────────────────────────────────────────────────
 
+# Columns added after the first release: (table, column, definition).
+MIGRATIONS = [
+    ("users", "email_notifications", "INTEGER NOT NULL DEFAULT 1"),
+    ("saved_items", "snapshot_json", "TEXT"),
+]
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    for table, col, ddl in MIGRATIONS:
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if col not in have:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     conn.commit()
 
 
@@ -156,10 +195,49 @@ def delete_user(conn: sqlite3.Connection, email: str) -> bool:
     user = get_user_by_email(conn, email)
     if user is None:
         return False
-    for table in ("refresh_tokens", "saved_items", "user_events", "users"):
-        conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user["user_id"],))
-    conn.commit()
+    delete_user_data(conn, user["user_id"])
     return True
+
+
+def delete_user_data(conn: sqlite3.Connection, user_id: str) -> None:
+    """Delete a user and everything that belongs to them."""
+    conn.execute("DELETE FROM subscription_hits WHERE search_id IN"
+                 " (SELECT id FROM saved_searches WHERE user_id = ?)", (user_id,))
+    for table in ("refresh_tokens", "saved_items", "saved_searches", "user_events", "users"):
+        conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+    conn.commit()
+
+
+def update_profile(conn: sqlite3.Connection, user_id: str, *,
+                   display_name: str | None = None,
+                   email_notifications: bool | None = None) -> None:
+    """Change the fields given (None = keep)."""
+    if display_name is not None:
+        conn.execute("UPDATE users SET display_name = ? WHERE user_id = ?",
+                     (display_name.strip(), user_id))
+    if email_notifications is not None:
+        conn.execute("UPDATE users SET email_notifications = ? WHERE user_id = ?",
+                     (1 if email_notifications else 0, user_id))
+    conn.commit()
+
+
+def set_password_hash(conn: sqlite3.Connection, user_id: str, hashed_password: str) -> None:
+    conn.execute("UPDATE users SET hashed_password = ? WHERE user_id = ?",
+                 (hashed_password, user_id))
+    conn.commit()
+
+
+def account_stats(conn: sqlite3.Connection, user_id: str) -> dict:
+    """Counts shown on the profile page."""
+    saved = count_saved(conn, user_id)
+    row = conn.execute(
+        "SELECT COUNT(*) AS n, SUM(frequency != 'off') AS active FROM saved_searches"
+        " WHERE user_id = ?", (user_id,)).fetchone()
+    sessions = conn.execute(
+        "SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = ? AND expires_at > ?",
+        (user_id, _now())).fetchone()["n"]
+    return {"saved_items": saved, "searches": row["n"] or 0,
+            "active_subscriptions": row["active"] or 0, "sessions": sessions}
 
 
 # ── Refresh tokens ─────────────────────────────────────────────────────────
@@ -188,6 +266,25 @@ def validate_refresh_token(conn: sqlite3.Connection, *, user_id: str,
     return row["expires_at"] > _now()
 
 
+def refresh_token_user(conn: sqlite3.Connection, token_hash: str) -> str | None:
+    """The user_id a valid, unexpired refresh token belongs to, else ``None``.
+    The refresh endpoint identifies the user from this alone: the access-token cookie
+    has expired (and been dropped by the browser) by the time a refresh is needed."""
+    row = conn.execute(
+        "SELECT user_id FROM refresh_tokens WHERE token_hash = ? AND expires_at > ?",
+        (token_hash, _now()),
+    ).fetchone()
+    return row["user_id"] if row else None
+
+
+def delete_refresh_token(conn: sqlite3.Connection, token_hash: str) -> str | None:
+    """Remove one refresh token (one device's sign-out); returns its user_id, if it existed."""
+    row = conn.execute("SELECT user_id FROM refresh_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+    conn.execute("DELETE FROM refresh_tokens WHERE token_hash = ?", (token_hash,))
+    conn.commit()
+    return row["user_id"] if row else None
+
+
 def delete_user_refresh_tokens(conn: sqlite3.Connection, user_id: str) -> None:
     """Remove all refresh tokens for a user (logout-all)."""
     conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))
@@ -198,24 +295,26 @@ def delete_user_refresh_tokens(conn: sqlite3.Connection, user_id: str) -> None:
 
 def save_item(conn: sqlite3.Connection, *, user_id: str, item_id: str,
               syndication_id: str | None = None,
-              title: str | None = None) -> dict:
+              title: str | None = None, snapshot: dict | None = None) -> dict:
     """Save (or re-save) a licitación.  If previously soft-deleted, reactivate
     it.  Returns the saved-item dict."""
     now = _now()
+    snap = json.dumps(snapshot, ensure_ascii=False) if snapshot else None
     # Try to reactivate a soft-deleted row first.
     cur = conn.execute(
         "UPDATE saved_items SET removed_at = NULL, saved_at = ?, "
         "syndication_id = COALESCE(?, syndication_id), "
-        "title = COALESCE(?, title) "
+        "title = COALESCE(?, title), "
+        "snapshot_json = COALESCE(?, snapshot_json) "
         "WHERE user_id = ? AND item_id = ?",
-        (now, syndication_id, title, user_id, item_id),
+        (now, syndication_id, title, snap, user_id, item_id),
     )
     if cur.rowcount == 0:
         conn.execute(
             "INSERT OR IGNORE INTO saved_items "
-            "(user_id, item_id, syndication_id, title, saved_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (user_id, item_id, syndication_id, title, now),
+            "(user_id, item_id, syndication_id, title, saved_at, snapshot_json) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, item_id, syndication_id, title, now, snap),
         )
     conn.commit()
     return {"user_id": user_id, "item_id": item_id,
@@ -237,12 +336,17 @@ def list_saved(conn: sqlite3.Connection, user_id: str, *,
                offset: int = 0, limit: int = 50) -> list[dict]:
     """Return active (non-removed) saved items, newest first."""
     rows = conn.execute(
-        "SELECT item_id, syndication_id, title, saved_at "
+        "SELECT item_id, syndication_id, title, saved_at, snapshot_json "
         "FROM saved_items WHERE user_id = ? AND removed_at IS NULL "
         "ORDER BY saved_at DESC LIMIT ? OFFSET ?",
         (user_id, limit, offset),
     ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["snapshot"] = json.loads(d.pop("snapshot_json") or "null") or {}
+        out.append(d)
+    return out
 
 
 def count_saved(conn: sqlite3.Connection, user_id: str) -> int:
@@ -263,6 +367,121 @@ def get_saved_ids(conn: sqlite3.Connection, user_id: str) -> list[str]:
         (user_id,),
     ).fetchall()
     return [r["item_id"] for r in rows]
+
+
+# ── Saved searches / subscriptions ─────────────────────────────────────────
+
+FREQUENCIES = ("off", "daily", "weekly", "monthly")
+SEARCH_SETTINGS = ("name", "frequency", "weekday", "month_day", "hour", "max_results", "skip_empty")
+
+
+def _search_row(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["state"] = json.loads(d.pop("state_json"))
+    d["params"] = json.loads(d.pop("params_json"))
+    d["skip_empty"] = bool(d["skip_empty"])
+    return d
+
+
+def check_search_settings(s: dict) -> dict:
+    """Validate the settings given; raises ValueError. Returns the cleaned subset."""
+    out = {}
+    if "name" in s:
+        name = (s["name"] or "").strip()
+        if not name:
+            raise ValueError("El nombre es obligatorio")
+        out["name"] = name[:120]
+    if "frequency" in s:
+        if s["frequency"] not in FREQUENCIES:
+            raise ValueError(f"frequency must be one of {FREQUENCIES}")
+        out["frequency"] = s["frequency"]
+    for key, lo, hi in (("weekday", 0, 6), ("month_day", 1, 28), ("hour", 0, 23), ("max_results", 1, 50)):
+        if key in s:
+            v = int(s[key])
+            if not lo <= v <= hi:
+                raise ValueError(f"{key} must be in {lo}..{hi}")
+            out[key] = v
+    if "skip_empty" in s:
+        out["skip_empty"] = 1 if s["skip_empty"] else 0
+    return out
+
+
+def create_search(conn: sqlite3.Connection, user_id: str, *, state: dict, params: dict,
+                  **settings) -> dict:
+    s = check_search_settings({"frequency": "weekly", **settings})
+    if "name" not in s:
+        raise ValueError("El nombre es obligatorio")
+    now = _now()
+    cols = ["user_id", "state_json", "params_json", "created_at", "updated_at", *s]
+    vals = [user_id, json.dumps(state, ensure_ascii=False), json.dumps(params, ensure_ascii=False),
+            now, now, *s.values()]
+    cur = conn.execute(f"INSERT INTO saved_searches ({', '.join(cols)}) "
+                       f"VALUES ({', '.join('?' * len(cols))})", vals)
+    conn.commit()
+    return get_search(conn, user_id, cur.lastrowid)
+
+
+def get_search(conn: sqlite3.Connection, user_id: str, search_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM saved_searches WHERE id = ? AND user_id = ?",
+                       (search_id, user_id)).fetchone()
+    return _search_row(row) if row else None
+
+
+def list_searches(conn: sqlite3.Connection, user_id: str) -> list[dict]:
+    rows = conn.execute("SELECT * FROM saved_searches WHERE user_id = ? ORDER BY created_at DESC",
+                        (user_id,)).fetchall()
+    return [_search_row(r) for r in rows]
+
+
+def update_search(conn: sqlite3.Connection, user_id: str, search_id: int, *,
+                  state: dict | None = None, params: dict | None = None, **settings) -> dict | None:
+    s = check_search_settings(settings)
+    if state is not None:
+        s["state_json"] = json.dumps(state, ensure_ascii=False)
+    if params is not None:
+        s["params_json"] = json.dumps(params, ensure_ascii=False)
+    if s:
+        s["updated_at"] = _now()
+        conn.execute(f"UPDATE saved_searches SET {', '.join(f'{k} = ?' for k in s)}"
+                     " WHERE id = ? AND user_id = ?", (*s.values(), search_id, user_id))
+        conn.commit()
+    return get_search(conn, user_id, search_id)
+
+
+def delete_search(conn: sqlite3.Connection, user_id: str, search_id: int) -> bool:
+    if not get_search(conn, user_id, search_id):
+        return False
+    conn.execute("DELETE FROM subscription_hits WHERE search_id = ?", (search_id,))
+    conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
+    conn.commit()
+    return True
+
+
+def active_subscriptions(conn: sqlite3.Connection) -> list[dict]:
+    """Every subscription that sends email, with its owner's email and name."""
+    rows = conn.execute(
+        "SELECT s.*, u.email, u.display_name FROM saved_searches s JOIN users u USING (user_id)"
+        " WHERE s.frequency != 'off' AND u.is_active = 1 AND u.email_notifications = 1").fetchall()
+    return [_search_row(r) for r in rows]
+
+
+def sent_item_ids(conn: sqlite3.Connection, search_id: int) -> set[str]:
+    return {r[0] for r in conn.execute(
+        "SELECT item_id FROM subscription_hits WHERE search_id = ?", (search_id,))}
+
+
+def mark_sent(conn: sqlite3.Connection, search_id: int, item_ids: list[str], *,
+              emailed: bool, when: str | None = None) -> None:
+    """Record a scheduler run: the items emailed, and when."""
+    when = when or _now()
+    conn.executemany("INSERT OR IGNORE INTO subscription_hits (search_id, item_id, sent_at)"
+                     " VALUES (?, ?, ?)", [(search_id, i, when) for i in item_ids])
+    if emailed:
+        conn.execute("UPDATE saved_searches SET last_sent_at = ?, last_run_at = ? WHERE id = ?",
+                     (when, when, search_id))
+    else:
+        conn.execute("UPDATE saved_searches SET last_run_at = ? WHERE id = ?", (when, search_id))
+    conn.commit()
 
 
 # ── Event logging ──────────────────────────────────────────────────────────

@@ -22,12 +22,12 @@ function topLevel() {
   return Object.keys(cpvMap).filter(c => cpvLevel(c) === 2).sort()
 }
 
-function useCpvCounts(codes, filterParams) {
+function useCpvCounts(codes, filterParams, enabled = true) {
   const [counts, setCounts] = useState({})
   const cacheRef = useRef({})
   const key = [...codes].sort().join(',') + '|' + JSON.stringify(filterParams)
   useEffect(() => {
-    if (!codes.length) return
+    if (!codes.length || !enabled) return
     if (cacheRef.current[key]) { setCounts(cacheRef.current[key]); return }
     let cancelled = false
     cpvDist({ ...filterParams, codes })
@@ -38,7 +38,8 @@ function useCpvCounts(codes, filterParams) {
   return counts
 }
 
-export default function CpvMiller({ value, onChange, filterParams = {} }) {
+// `counts={false}`: no counts are asked for (the network's filters: the search index's counts are not its own).
+export default function CpvMiller({ value, onChange, filterParams = {}, counts: withCounts = true }) {
   const [midPath, setMidPath] = useState([])
   const [midSelected, setMidSelected] = useState(null)
   const [term, setTerm] = useState('')
@@ -68,7 +69,7 @@ export default function CpvMiller({ value, onChange, filterParams = {} }) {
     () => [...midItems, ...rightItems],
     [midItems, rightItems]
   )
-  const counts = useCpvCounts(visibleCodes, filterParams)
+  const counts = useCpvCounts(visibleCodes, filterParams, withCounts)
 
   const add = (code) => { if (!value.includes(code)) onChange([...value, code]) }
   const remove = (code) => onChange(value.filter(c => c !== code))

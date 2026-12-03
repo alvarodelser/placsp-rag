@@ -56,13 +56,48 @@ Ingestion runs on the **host** (not in Docker), talking to published ports.
 | Command | What it does |
 |---|---|
 | `init-schema` | Creates or verifies the Weaviate schema |
-| `backfill` | Downloads every PLACSP archive not on disk yet (`data/zips/`), extracts them into the staging tables, builds the current state of every tender, and loads what changed into Weaviate and Neo4j. Safe to rerun: each step resumes where it stopped |
-| `daily` | Saves the live feed since the latest staged update as one more archive, then extract, build and load |
-| `reconcile` | The same as `backfill`; run monthly it picks up the month that just finished |
-| `stage <step>` | One step on its own: `live`, `download`, `extract`, `build`, `load` (or `all` = the backfill steps). `--channel`/`--year` limit `download` |
+| `backfill` | Downloads every PLACSP archive not on disk yet (`data/zips/`), extracts them into the staging tables, builds the current state of every tender, and loads what changed into Weaviate and Neo4j; then `backlog`: every document of the corpus not fetched yet, and its bids, in rounds of an hour. Safe to rerun: each step resumes where it stopped |
+| `daily` | Saves the live feed since the latest staged update as one more archive, then extract, build and load; then `docs` for up to `PLACSP_DOCS_MINUTES` (documents of the last `PLACSP_DOCS_DAYS` days, then older ones not fetched yet) and `bids` |
+| `reconcile` | The same as `backfill` without the documents (it only writes pending bids); run monthly it picks up the month that just finished |
+| `stage <step>` | One step on its own: `live`, `download`, `extract`, `build`, `load`, `bids`, `backlog` (or `all` = the backfill steps). `--channel`/`--year` limit `download`; `--kind`/`--since`/`--until`/`--limit`/`--limit`/`--minutes` limit `backlog`. Documents need no flag: `daily` and `backfill` fetch them |
 
 All of it is described in [STAGING_REPORT.md](STAGING_REPORT.md). Nothing is deleted from the
 index any more: tenders the feed marks as annulled or closed are kept, with `removed_reason`.
+
+### Documents and bids
+
+`docs` downloads, for PLACSP major contracts, every award resolution (single-bid ones too: they can name excluded bidders and the winner's scores) and the
+PCAP and PPT, keeps text and drops the file. `bids` reads the bidders out of the resolutions by rule (no model)
+and writes `(Company)-[:BID_ON {outcome, price, score, rank, detail, doc_url}]->(Lot)`, or `->(Contract)` when the
+tender has several results. `outcome`: `won`, `lost`, `excluded` or `unknown` (framework agreements).
+
+| Where (`PLACSP_DATA_DIR`) | What |
+|---|---|
+| `documents/pliego_text.parquet` | `objeto` (the clause) and `opening` (first 8,000 characters) of each PCAP and PPT. For experiments: nothing reads it |
+| `documents/bid.parquet`, `award.parquet` | Every bidder found, with the table rows about it in `detail`; and each resolution's check (`status`) |
+| `documents/coverage.parquet` | By kind and month: how many documents there are, done, left to do, given up, on the refused path |
+| `documents.duckdb` | State, and the resolutions' text to parse again without downloading |
+
+- Only resolutions whose `status` is `ok` reach the graph, and only companies with a NIF; individuals are left out.
+  `unchecked`: the feed has neither winner nor bids to compare with. `excess`: more bidders than bids received. `winner_absent`: the feed's winner is not in the document.
+- A price or score is written only when the feed's winner confirms the column read.
+- Documents from before about September 2024, and actas and reports, are on a path PLACSP's firewall refuses to
+  this client; they are not requested, only counted. `served_from` in the output is the month worked out from the links.
+- Twenty failures in a row (or three refusals): a document fetched before is asked for again. If it fails too, the
+  run ends and nothing is counted as tried. If it is served and five older ones spread over the rest all fail, the
+  day is kept as that kind's `cutoff`, and older documents are not asked for again for 30 days.
+- A failed document is tried again after 20 hours, three times in all.
+- `documents.duckdb` takes one writer. While `backfill` has it, `daily` skips documents (the backfill takes the new
+  ones in its next round); while `daily` has it, `backfill` waits.
+
+Past data: `backfill` does it; only the documents (nothing is extracted or loaded again):
+
+```bash
+./scripts/placsp-docker stage backlog                 # award resolutions, then PCAP and PPT; rerun to continue
+./scripts/placsp-docker stage backlog --kind award    # only the award resolutions
+```
+
+After rebuilding Neo4j from nothing: `stage bids --reload`.
 
 Scheduled via cron (example):
 
@@ -109,6 +144,10 @@ Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
 | `PLACSP_EXTRACT_WORKERS` | | `2` | Archives extracted in parallel |
 | `PLACSP_BUILD_MEMORY` | | `4GB` | DuckDB memory limit for the build; it spills to `data/tmp` beyond it |
 | `PLACSP_BUILD_THREADS` | | `4` | DuckDB threads for the build; each needs its own memory, so fewer threads need less |
+| `PLACSP_DOCS_DAYS` | | `14` | `daily`: documents published in this many days go first |
+| `PLACSP_DOCS_MINUTES` | | `60` | `daily`: longest time on documents |
+| `PLACSP_DOCS_WORKERS` | | `2` | Documents downloaded in parallel |
+| `PLACSP_DOCS_DELAY` | | `0.5` | Seconds each download waits before starting |
 | `PLACSP_EMBED_BATCH` | | `48` | Vectorizer batch size |
 | `PLACSP_EMBED_WORKERS` | | `2` | Embedding requests in flight |
 

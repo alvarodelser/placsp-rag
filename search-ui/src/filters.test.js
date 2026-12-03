@@ -1,33 +1,66 @@
 import { describe, it, expect } from 'vitest'
-import { EMPTY, EXPLORE, todayISO, filtersToParams, presetRange, activeFilterList, budgetToPos, posToBudget, removeValues } from './filters.js'
+import {
+  EMPTY, EMPTY_GROUP, EXPLORE, todayISO, presetRange, presetDeadlineRange, activeFilterList, budgetToPos,
+  posToBudget, removeValues, stateToParams, groupParams, termsToParams, updatedFrom, removeFromGroup,
+  countActive, isOpenOnly, freshnessLabel,
+} from './filters.js'
+
+const ref = new Date('2025-06-23T00:00:00Z')
 
 describe('EXPLORE preset', () => {
-  it('is PUB+PRE sorted latest, no deadline', () => {
-    expect(EXPLORE.status).toEqual(['PUB', 'PRE'])
+  it('is one condición with PUB+PRE, latest first, freshness 4 months', () => {
+    expect(EXPLORE.groups).toHaveLength(1)
+    expect(EXPLORE.groups[0].status).toEqual(['PUB', 'PRE'])
     expect(EXPLORE.sort).toBe('publication_date desc')
-    expect(EXPLORE.open_only).toBe(false)
-    expect(filtersToParams(EXPLORE)).toEqual({ status: ['PUB', 'PRE'], sort: 'publication_date desc' })
+    expect(EXPLORE.updated_months).toBe(4)
   })
 })
 
-describe('filtersToParams', () => {
-  it('drops empties for EMPTY', () => {
-    expect(filtersToParams(EMPTY)).toEqual({})
+describe('stateToParams', () => {
+  it('sends the whole expression as one JSON filter', () => {
+    const p = stateToParams(EXPLORE, ref)
+    expect(p.sort).toBe('publication_date desc')
+    expect(JSON.parse(p.filter)).toEqual({
+      groups: [{ status: ['PUB', 'PRE'] }], updated_from: '2025-02-23',
+    })
   })
-  it('maps open_only to deadline_from', () => {
-    const p = filtersToParams({ ...EMPTY, open_only: true })
-    expect(p.deadline_from).toBe(todayISO())
-    expect('open_only' in p).toBe(false)
+  it('keeps several groups and their soft criteria, dropping soft flags on empty criteria', () => {
+    const g1 = { ...EMPTY_GROUP, cpv: ['45'], soft: { cpv: 0.3, nuts: 0.5 } }
+    const g2 = { ...EMPTY_GROUP, budget_min: '1000' }
+    const f = JSON.parse(stateToParams({ ...EMPTY, groups: [g1, g2], updated_months: 0 }, ref).filter)
+    expect(f).toEqual({ groups: [{ cpv: ['45'], soft: { cpv: 0.3 } }, { budget_min: '1000' }] })
   })
-  it('keeps non-empty values', () => {
-    expect(filtersToParams({ ...EMPTY, cpv: ['45'], budget_min: '1000' }))
-      .toEqual({ cpv: ['45'], budget_min: '1000' })
+})
+
+describe('groupParams', () => {
+  it('flattens strict criteria only, plus freshness', () => {
+    const g = { ...EMPTY_GROUP, cpv: ['45'], status: ['PUB'], soft: { cpv: 0.3 } }
+    expect(groupParams(g, 1, ref)).toEqual({ status: ['PUB'], updated_from: '2025-05-23' })
+  })
+})
+
+describe('termsToParams', () => {
+  it('drops blank terms', () => {
+    expect(termsToParams([{ text: '  ', target: 'all' }])).toEqual({})
+    expect(JSON.parse(termsToParams([{ text: ' obras ', target: 'all' }, { text: 'acme', target: 'company' }]).terms))
+      .toEqual([{ text: 'obras', target: 'all' }, { text: 'acme', target: 'company' }])
+  })
+})
+
+describe('updatedFrom', () => {
+  it('is empty for no limit', () => {
+    expect(updatedFrom(0, ref)).toBe('')
+    expect(updatedFrom(12, ref)).toBe('2024-06-23')
+  })
+  it('labels the presets', () => {
+    expect([1, 4, 12, 24, 0].map(freshnessLabel)).toEqual(['1 mes', '4 meses', '1 año', '2 años', 'Sin límite'])
   })
 })
 
 describe('presetRange', () => {
-  const ref = new Date('2025-06-23T00:00:00Z')
-  it('computes year/month windows in UTC', () => {
+  it('computes day/week/month/year windows in UTC', () => {
+    expect(presetRange('day', ref)).toEqual({ pub_from: '2025-06-22', pub_to: '2025-06-23' })
+    expect(presetRange('week', ref)).toEqual({ pub_from: '2025-06-16', pub_to: '2025-06-23' })
     expect(presetRange('year', ref)).toEqual({ pub_from: '2024-06-23', pub_to: '2025-06-23' })
     expect(presetRange('month', ref)).toEqual({ pub_from: '2025-05-23', pub_to: '2025-06-23' })
   })
@@ -36,19 +69,41 @@ describe('presetRange', () => {
   })
 })
 
+describe('presetDeadlineRange', () => {
+  it('sets a minimum plazo left, or clears it', () => {
+    expect(presetDeadlineRange('week', ref)).toEqual({ deadline_from: '2025-06-30', deadline_to: '' })
+    expect(presetDeadlineRange('quarter', ref)).toEqual({ deadline_from: '2025-09-23', deadline_to: '' })
+    expect(presetDeadlineRange('all', ref)).toEqual({ deadline_from: '', deadline_to: '' })
+  })
+  it('recognises the open-only status condition', () => {
+    expect(isOpenOnly(EXPLORE.groups[0])).toBe(true)
+    expect(isOpenOnly({ ...EMPTY_GROUP, status: ['PUB'] })).toBe(false)
+  })
+})
+
 describe('activeFilterList', () => {
-  it('is empty for EMPTY', () => {
-    expect(activeFilterList(EMPTY)).toEqual([])
+  it('is empty for an empty group', () => {
+    expect(activeFilterList(EMPTY_GROUP)).toEqual([])
+    expect(countActive(EMPTY)).toBe(0)
   })
   it('lists each status value', () => {
-    expect(activeFilterList(EXPLORE)).toEqual([
+    expect(activeFilterList(EXPLORE.groups[0])).toEqual([
       { field: 'status', value: 'PUB' },
       { field: 'status', value: 'PRE' },
     ])
   })
-  it('includes dates, budget and open_only entries', () => {
-    const list = activeFilterList({ ...EMPTY, pub_from: '2024-01-01', open_only: true, budget_min: '1000' })
-    expect(list.map((e) => e.field)).toEqual(['dates', 'open_only', 'budget'])
+  it('includes dates and budget entries', () => {
+    const list = activeFilterList({ ...EMPTY_GROUP, pub_from: '2024-01-01', budget_min: '1000' })
+    expect(list.map((e) => e.field)).toEqual(['pub', 'budget'])
+  })
+})
+
+describe('removeFromGroup', () => {
+  it('drops the soft flag when a criterion empties', () => {
+    const g = { ...EMPTY_GROUP, cpv: ['45'], budget_min: '5', soft: { cpv: 0.3, budget: 0.2 } }
+    expect(removeFromGroup(g, 'cpv', '45').soft).toEqual({ budget: 0.2 })
+    const b = removeFromGroup(g, 'budget', 'x')
+    expect([b.budget_min, b.budget_max, b.soft]).toEqual(['', '', { cpv: 0.3 }])
   })
 })
 
@@ -79,5 +134,26 @@ describe('budget log scale', () => {
       const back = posToBudget(budgetToPos(v))
       expect(Math.abs(back - v) / v).toBeLessThan(0.01)
     }
+  })
+})
+
+describe('day-precise date helpers', () => {
+  it('counts days, finds month ends and spans months', async () => {
+    const { addDays, daysBetween, monthEnd, monthSpan, fmtDay } = await import('./filters.js')
+    expect(addDays('2026-02-27', 2)).toBe('2026-03-01')
+    expect(daysBetween('2026-01-01', '2026-12-31')).toBe(364)
+    expect(monthEnd('2024-02')).toBe('2024-02-29')
+    expect(monthEnd('2026-12')).toBe('2026-12-31')
+    expect(monthSpan(-1, 3, new Date(Date.UTC(2026, 0, 15)))).toEqual(['2025-12', '2026-01', '2026-02'])
+    expect(fmtDay('2026-12-02')).toBe('2 dic 2026')
+  })
+})
+
+describe('date chips', () => {
+  it('read as days, open ends in words', async () => {
+    const { rangeLabel } = await import('./filters.js')
+    expect(rangeLabel('2026-11-25', '2026-12-02')).toBe('25 nov 2026 – 2 dic 2026')
+    expect(rangeLabel('2027-01-02', '')).toBe('desde 2 ene 2027')
+    expect(rangeLabel('', '2026-12-02')).toBe('hasta 2 dic 2026')
   })
 })

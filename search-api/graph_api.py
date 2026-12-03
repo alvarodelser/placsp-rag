@@ -1,8 +1,16 @@
 import atexit
 import os
 
-from fastapi import APIRouter, HTTPException, Query
-from neo4j import GraphDatabase
+import json
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Body, HTTPException, Query
+from neo4j import GraphDatabase, Query as CypherQuery
+
+import graph_filter as gf
+import graph_shape as shape
+import nl_filter
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 
@@ -26,6 +34,294 @@ def get_driver():
 def _close_driver():
     if _driver is not None:
         _driver.close()
+
+
+# ── Explorer: find an organization, draw a neighbourhood ─────────────────────
+
+FULLTEXT = "org_names"
+_FULLTEXT_DDL = (f"CREATE FULLTEXT INDEX {FULLTEXT} IF NOT EXISTS FOR (n:Company|Authority) "
+                 "ON EACH [n.canonical_name, n.name, n.nif, n.id]")
+_fulltext_ready = False
+
+
+def _ensure_fulltext(session) -> bool:
+    """The name index, made the first time it is needed. False while it cannot be used (being built,
+    or no right to create it): the lookup then scans names instead."""
+    global _fulltext_ready
+    if _fulltext_ready:
+        return True
+    try:
+        session.run(_FULLTEXT_DDL).consume()
+        state = session.run("SHOW INDEXES YIELD name, state WHERE name = $n RETURN state", n=FULLTEXT).single()
+        _fulltext_ready = bool(state and state["state"] == "ONLINE")
+    except Exception:  # noqa: BLE001 — a read-only user, an old server: fall back to the scan
+        _fulltext_ready = False
+    return _fulltext_ready
+
+
+_LOOKUP_FT = """
+CALL db.index.fulltext.queryNodes($index, $q, {limit: $pool}) YIELD node, score
+WHERE ($kind = 'all' OR ($kind = 'company' AND node:Company) OR ($kind = 'authority' AND node:Authority))
+RETURN node, score
+"""
+_LOOKUP_SCAN = """
+MATCH (node) WHERE (node:Company OR node:Authority)
+  AND ($kind = 'all' OR ($kind = 'company' AND node:Company) OR ($kind = 'authority' AND node:Authority))
+  AND all(w IN $words WHERE toLower(coalesce(node.canonical_name, node.name, '')) CONTAINS w)
+RETURN node, 1.0 AS score LIMIT $pool
+"""
+_LOOKUP_ID = """
+MATCH (node) WHERE (node:Company AND node.nif = $id) OR (node:Authority AND node.id = $id)
+RETURN node, 100.0 AS score
+"""
+# How much each hit has to explore: contracts tendered, contracts won (by lot), bids.
+_LOOKUP_SIZE = """
+UNWIND $ids AS eid MATCH (node) WHERE elementId(node) = eid
+RETURN eid,
+       COUNT { (node)-[:TENDERED]->(:Contract) } AS tendered,
+       COUNT { (node)-[:WON]->(:Lot) } AS won,
+       COUNT { (node)-[:BID_ON]->() } AS bids
+"""
+
+
+def _org(node) -> dict:
+    if "Company" in node.labels:
+        return {"kind": "company", "id": node["nif"], "name": node.get("canonical_name") or node["nif"],
+                "is_ute": node.get("is_ute")}
+    return {"kind": "authority", "id": node["id"], "name": node.get("name") or node["id"],
+            "org_top_level": node.get("org_top_level")}
+
+
+@router.get("/lookup")
+def lookup(q: str = Query(..., min_length=2, max_length=120),
+           kind: str = Query("all", pattern="^(all|company|authority)$"),
+           limit: int = Query(10, ge=1, le=30)):
+    """Companies and contracting authorities whose name (every word a prefix) or exact NIF/id matches `q`,
+    the busiest first among equally good matches. For filter pickers and the explorer's search box."""
+    ft = shape.lucene_query(q)
+    words = [w.lower() for w in shape._WORD.findall(q)]
+    exact = shape.looks_like_id(q)
+    hits: dict[str, tuple] = {}
+    with get_driver().session() as s:
+        if exact:
+            for r in s.run(_LOOKUP_ID, id=exact):
+                hits[r["node"].element_id] = (r["node"], r["score"])
+        if ft:
+            use_ft = _ensure_fulltext(s)
+            rows = (s.run(_LOOKUP_FT, index=FULLTEXT, q=ft, pool=limit * 4, kind=kind) if use_ft
+                    else s.run(_LOOKUP_SCAN, words=words, pool=limit * 4, kind=kind))
+            for r in rows:
+                hits.setdefault(r["node"].element_id, (r["node"], r["score"]))
+        sizes = {r["eid"]: r for r in s.run(_LOOKUP_SIZE, ids=list(hits))} if hits else {}
+    out = []
+    for eid, (node, score) in hits.items():
+        o = _org(node)
+        if kind != "all" and o["kind"] != kind:
+            continue
+        z = sizes.get(eid)
+        o.update(contracts=z["tendered"] if z else 0, lots_won=z["won"] if z else 0, bids=z["bids"] if z else 0)
+        o["_rank"] = (score, o["contracts"] + o["lots_won"] + o["bids"])
+        out.append(o)
+    out.sort(key=lambda o: o.pop("_rank"), reverse=True)
+    return {"q": q, "results": out[:limit]}
+
+
+# Who took part in some contracts: winners (WON on a lot) and bidders (BID_ON a lot or the contract).
+_PARTICIPANTS = """
+UNWIND $sids AS sid
+MATCH (ct:Contract {syndication_id: sid})
+CALL {
+  WITH ct MATCH (co:Company)-[r:WON]->(lo:Lot)<-[:HAS_LOT]-(ct)
+  RETURN co, lo.lot_key AS lot_key, 'won' AS outcome, r.amount AS amount, null AS price, null AS rank, null AS score
+  UNION
+  WITH ct MATCH (co:Company)-[r:BID_ON]->(lo:Lot)<-[:HAS_LOT]-(ct)
+  RETURN co, lo.lot_key AS lot_key, r.outcome AS outcome, null AS amount, r.price AS price, r.rank AS rank, r.score AS score
+  UNION
+  WITH ct MATCH (co:Company)-[r:BID_ON]->(ct)
+  RETURN co, null AS lot_key, r.outcome AS outcome, null AS amount, r.price AS price, r.rank AS rank, r.score AS score
+}
+RETURN ct.syndication_id AS sid, co.nif AS nif, co.canonical_name AS name, co.is_ute AS is_ute,
+       lot_key, outcome, amount, price, rank, score
+"""
+_CONTRACT = """
+MATCH (ct:Contract {syndication_id: $id})
+OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
+OPTIONAL MATCH (ct)-[:HAS_LOT]->(lo:Lot)
+RETURN ct {.*} AS ct, au {.*} AS au, collect(lo {.*}) AS lots
+"""
+_AUTHORITY = """
+MATCH (au:Authority {id: $id})
+CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s RETURN count(ct) AS total }
+CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s
+       WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC LIMIT $limit
+       RETURN collect(ct {.*}) AS cts }
+RETURN au {.*} AS au, total, cts
+"""
+_COMPANY = """
+MATCH (co:Company {nif: $id})
+CALL { WITH co
+  CALL { WITH co MATCH (co)-[:WON|BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE %(where)s RETURN ct
+         UNION
+         WITH co MATCH (co)-[:BID_ON]->(ct:Contract) WHERE %(where)s RETURN ct }
+  WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC
+  WITH collect(ct) AS cts
+  RETURN size(cts) AS total, cts[0..$limit] AS cts }
+UNWIND (CASE WHEN size(cts) = 0 THEN [null] ELSE cts END) AS ct
+OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
+RETURN co {.*} AS co, total, [x IN collect({ct: ct {.*}, au: au {.*}}) WHERE x.ct IS NOT NULL] AS rows
+"""
+QUERY_TIMEOUT_S = float(os.getenv("GRAPH_QUERY_TIMEOUT", "30"))
+
+
+def _spec(raw: str | dict | None) -> dict:
+    """A filter from the request (JSON text in a query string, or an object), checked; 422 when it is wrong."""
+    if raw in (None, "", {}):
+        return {}
+    try:
+        return gf.normalize(json.loads(raw) if isinstance(raw, str) else raw)
+    except json.JSONDecodeError:
+        raise HTTPException(422, "El filtro no es JSON válido") from None
+    except gf.FilterError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+def _participants(session, sids: list[str]) -> list[dict]:
+    return shape.dedupe_rows([dict(r) for r in session.run(_PARTICIPANTS, sids=sids)])
+
+
+@router.get("/neighbourhood")
+def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$"),
+                  id: str = Query(..., min_length=1, max_length=300),
+                  limit: int = Query(40, ge=1, le=200),
+                  bidders: bool = Query(True, description="also companies that bid and did not win"),
+                  filter: Annotated[str | None, Query(max_length=4000, description="graph_filter spec as JSON: which contracts")] = None):
+    """A node and what it touches, ready to draw.
+
+    contract: its authority, its lots (when it has more than one) and every company that won or bid.
+    authority: its latest `limit` contracts and who won or bid on them.
+    company: the latest `limit` contracts it won or bid on, their authorities, and the other companies
+    that took part (its competitors and partners).
+    `filter` (graph_filter) restricts which contracts of an authority or a company are drawn."""
+    spec = _spec(filter)
+    where, fp = gf.contract_where(spec)
+    g = shape.Graph()
+    meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec)}
+    with get_driver().session() as s:
+        if kind == "contract":
+            r = s.run(_CONTRACT, id=id).single()
+            if not r or r["ct"] is None:
+                raise HTTPException(404, "Contract not in the graph")
+            center = g.node("contract", id, **shape.contract_props(r["ct"]))
+            if r["au"]:
+                g.edge(g.node("authority", r["au"]["id"], name=r["au"].get("name"),
+                              org_top_level=r["au"].get("org_top_level")), center, "TENDERED")
+            lots = [lo for lo in r["lots"] if lo.get("lot_key")]
+            if len(lots) > 1:
+                for lo in sorted(lots, key=lambda x: x["lot_key"]):
+                    g.edge(center, g.node("lot", lo["lot_key"], name=lo.get("name") or lo["lot_key"].split(":")[-1],
+                                          amount=lo.get("amount"), n_bids=lo.get("n_bids")), "HAS_LOT")
+            rows = _participants(s, [id])
+            shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"],
+                                    lots_as_nodes=len(lots) > 1)
+            meta.update(total=1, shown=1)
+        elif kind == "authority":
+            r = s.run(_AUTHORITY % {"where": where}, id=id, limit=limit, **fp).single()
+            if not r or r["au"] is None:
+                raise HTTPException(404, "Authority not in the graph")
+            center = g.node("authority", id, name=r["au"].get("name"), org_top_level=r["au"].get("org_top_level"))
+            for ct in r["cts"]:
+                g.edge(center, g.node("contract", ct["syndication_id"], **shape.contract_props(ct)), "TENDERED")
+            rows = _participants(s, [ct["syndication_id"] for ct in r["cts"]])
+            shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"])
+            meta.update(total=r["total"], shown=len(r["cts"]))
+        else:
+            r = s.run(_COMPANY % {"where": where}, id=id, limit=limit, **fp).single()
+            if not r or r["co"] is None:
+                raise HTTPException(404, "Company not in the graph")
+            center = g.node("company", id, name=r["co"].get("canonical_name") or id, is_ute=r["co"].get("is_ute"))
+            for row in r["rows"]:
+                ct, au = row["ct"], row["au"]
+                cid = g.node("contract", ct["syndication_id"], **shape.contract_props(ct))
+                if au:
+                    g.edge(g.node("authority", au["id"], name=au.get("name"), org_top_level=au.get("org_top_level")),
+                           cid, "TENDERED")
+            rows = _participants(s, [row["ct"]["syndication_id"] for row in r["rows"]])
+            shape.add_participation(g, [x for x in rows if bidders or x["outcome"] == "won" or x["nif"] == id])
+            meta.update(total=r["total"], shown=len(r["rows"]))
+    meta["truncated"] = meta["total"] > meta["shown"]
+    return g.out(center, **meta)
+
+
+
+def run_find(spec: dict, limit: int = 50) -> list[dict]:
+    q, p = gf.find_query(spec, limit)
+    with get_driver().session() as s:
+        return [dict(r) for r in s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), p)]
+
+
+@router.post("/find")
+def find(body: dict = Body(...)):
+    """The authorities, companies or contracts a filter describes, most relevant first, with how many of
+    their contracts match: {filter, description, cypher, results: [{kind, id, name, contracts, amount, last}]}."""
+    spec = _spec(body.get("filter"))
+    if "entity" not in spec:
+        raise HTTPException(422, "Falta qué listar: órganos, empresas o contratos")
+    limit = max(1, min(int(body.get("limit") or 50), 500))
+    try:
+        rows = run_find(spec, limit)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
+        raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
+    return {"filter": spec, "description": gf.describe(spec), "cypher": gf.find_query(spec, limit)[0], "results": rows}
+
+
+@router.post("/nl")
+def natural_language(body: dict = Body(...)):
+    """A sentence → a filter (and, with run, what it finds), or a refusal with a message for the user:
+    {kind: "filter", filter, description, message, cypher, results?} | {kind: "reject", message}."""
+    text = str(body.get("text") or "")
+    try:
+        out = nl_filter.interpret(text, today=date.today())
+    except nl_filter.NLUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    if out["kind"] == "filter":
+        out["cypher"] = gf.find_query(out["filter"], 50)[0]
+        if body.get("run", True):
+            try:
+                out["results"] = run_find(out["filter"], max(1, min(int(body.get("limit") or 50), 500)))
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001
+                out["results"], out["error"] = [], f"La consulta no terminó a tiempo o falló: {type(e).__name__}"
+    return out
+
+
+_IDS_FOR_COMPANIES = {
+    "won": "MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE co.nif IN $nifs RETURN DISTINCT ct.syndication_id AS sid LIMIT $cap",
+    "bid": """CALL { MATCH (co:Company)-[:BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE co.nif IN $nifs RETURN ct
+                     UNION MATCH (co:Company)-[:BID_ON]->(ct:Contract) WHERE co.nif IN $nifs RETURN ct }
+              RETURN DISTINCT ct.syndication_id AS sid LIMIT $cap""",
+    "any": """CALL { MATCH (co:Company)-[:WON|BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE co.nif IN $nifs RETURN ct
+                     UNION MATCH (co:Company)-[:BID_ON]->(ct:Contract) WHERE co.nif IN $nifs RETURN ct }
+              RETURN DISTINCT ct.syndication_id AS sid LIMIT $cap""",
+}
+
+
+def contract_ids_for_companies(nifs: list[str], role: str = "any", cap: int = 5000) -> list[str] | None:
+    """syndication_ids of the contracts these companies won (role "won"), bid on ("bid": including the bids
+    they won, as resolutions record them) or either ("any"), at most `cap`. None when Neo4j cannot be asked,
+    so a caller can tell "no contracts" from "no graph". For the search filters."""
+    if role not in _IDS_FOR_COMPANIES:
+        raise ValueError(f"unknown role {role!r}")
+    nifs = [n for n in (shape.looks_like_id(x) for x in nifs) if n]
+    if not nifs:
+        return []
+    try:
+        with get_driver().session() as s:
+            return [r["sid"] for r in s.run(_IDS_FOR_COMPANIES[role], nifs=nifs, cap=cap)]
+    except Exception:  # noqa: BLE001 — HTTPException (not configured) or a driver error
+        return None
 
 @router.get("/company/{nif}")
 def get_company(nif: str):

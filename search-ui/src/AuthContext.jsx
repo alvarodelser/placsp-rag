@@ -6,6 +6,19 @@ import {
 
 const AuthContext = createContext(null)
 
+// What a saved licitación keeps of the result it was saved from, for the "Licitaciones guardadas"
+// page (the saved list has no search index behind it).
+const SNAPSHOT_FIELDS = [
+  'expediente', 'contracting_authority', 'org_top_level', 'contract_type', 'procedure', 'status_label',
+  'result_label', 'budget_amount', 'estimated_value', 'awarded_amount', 'cpv', 'adjudicatario',
+  'nuts_label', 'city', 'publication_date', 'submission_deadline', 'source_url',
+]
+export function snapshotOf(item) {
+  const out = {}
+  for (const k of SNAPSHOT_FIELDS) if (item[k] != null && item[k] !== '') out[k] = item[k]
+  return out
+}
+
 export function AuthProvider({ children }) {
   // undefined = still checking cookie; null = not logged in; object = logged in
   const [user, setUser] = useState(undefined)
@@ -62,6 +75,18 @@ export function AuthProvider({ children }) {
     setSavedIds(new Set())
   }, [])
 
+  // Re-read the profile (after an edit on Mi perfil).
+  const reloadUser = useCallback(async () => {
+    const u = await authMe()
+    setUser(u)
+    return u
+  }, [])
+
+  // A licitación removed from the "Licitaciones guardadas" page.
+  const forgetSaved = useCallback((id) => {
+    setSavedIds((prev) => { const next = new Set(prev); next.delete(id); return next })
+  }, [])
+
   const toggleSave = useCallback(async (item) => {
     const id = item._id || item.syndication_id
     if (!id) return
@@ -82,6 +107,7 @@ export function AuthProvider({ children }) {
           item_id: id,
           syndication_id: item.syndication_id || null,
           title: item.title || null,
+          snapshot: snapshotOf(item),
         })
       }
     } catch {
@@ -95,7 +121,7 @@ export function AuthProvider({ children }) {
   }, [savedIds])
 
   return (
-    <AuthContext.Provider value={{ user, savedIds, login, register, logout, toggleSave }}>
+    <AuthContext.Provider value={{ user, setUser, reloadUser, savedIds, forgetSaved, login, register, logout, toggleSave }}>
       {children}
     </AuthContext.Provider>
   )
