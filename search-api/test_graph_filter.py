@@ -104,7 +104,9 @@ def test_cypher_conditions_go_in_as_written_on_ct():
 
 @pytest.mark.parametrize("ok", [
     SOLO, "COUNT { (ct)-[:HAS_LOT]->(:Lot) } > 5", "ct.title CONTAINS 'set; delete // (' ",
-    "EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE a.name =~ '(?i).*ayto.*' }", "ct.`create` IS NULL",
+    "EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE a.name =~ '(?i).*ayto.*' }", "ct.title STARTS WITH 'x' AND ct.title ENDS WITH 'y'",
+    "date(substring(ct.award_date, 0, 10)) >= date('2025-01-01')", "any(x IN ['1', '2'] WHERE ct.contract_type_code = x)",
+    "duration.between(date('2025-01-01'), date(ct.award_date)).days > 30", "toLower(ct.title) CONTAINS 'limpieza'",
 ])
 def test_check_cypher_lets_read_only_expressions_through(ok):
     assert gf.check_cypher(ok) == ok.strip()
@@ -116,7 +118,13 @@ def test_check_cypher_lets_read_only_expressions_through(ok):
     "EXISTS { MATCH (n) SET n.x = 1 }", "EXISTS { CREATE (n) }", "EXISTS { MERGE (n:X) }",
     "EXISTS { CALL db.labels() YIELD label }", "apoc.text.join(['a'], '') = 'a'", "dbms . info() IS NULL",
     "ct.x = 1; MATCH (n) DELETE n", "ct.x = 1 /* */", "ct.title = 'unclosed", "(ct.x = 1", "ct.x = 1)", "[1, 2)",
-    "EXISTS { LOAD CSV FROM 'http://x' AS r }", "EXISTS { MATCH (n) WITH n RETURN n }", "EXISTS { FOREACH (x IN [] | REMOVE ct.a) }",
+    "EXISTS { LOAD CSV FROM 'http://x' AS r }", "ct.`create` IS NULL", "`gds`.version() IS NOT NULL",
+    "gds.util.asNode(0) IS NULL", "file() IS NULL", "linenumber() IS NULL", "size(range(1, 200000000)) > 0",
+    "reduce(s = '', x IN [1] | s + 'x') = ''", "size(replace(ct.title, '', 'xxxxxxxxxx')) > 0", "ct.x = $f_nifs",
+    "[x IN [1, 2] | x] = [1]", "[(ct)-->(n) | n] = []", "(" * 13 + "true" + ")" * 13,
+    "any(a IN [1] WHERE any(b IN [1] WHERE any(c IN [1] WHERE any(d IN [1] WHERE true))))", "count(ct) > 1",
+    "EXISTS { MATCH (n) UNWIND [1] AS x }", "EXISTS { MATCH (n) ORDER BY n.x }",
+    "EXISTS { MATCH (n) WITH n RETURN n }", "EXISTS { FOREACH (x IN [] | REMOVE ct.a) }",
 ])
 def test_check_cypher_refuses_writes_clauses_and_escapes(bad):
     with pytest.raises(gf.FilterError):

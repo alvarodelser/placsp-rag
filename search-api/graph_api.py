@@ -1,5 +1,7 @@
 import atexit
 import os
+import threading
+from contextlib import contextmanager
 
 import json
 from datetime import date
@@ -7,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from neo4j import READ_ACCESS, GraphDatabase, Query as CypherQuery
+from neo4j.exceptions import ClientError
 
 import graph_filter as gf
 import graph_shape as shape
@@ -34,6 +37,32 @@ def read_session():
     """A session whose transactions can only read: a filter's Cypher conditions run in these, so the server
     refuses anything that would write, whatever the text checks in graph_filter let through."""
     return get_driver().session(default_access_mode=READ_ACCESS)
+
+
+def _client_error(e: ClientError) -> HTTPException:
+    """A query the server refused: 504 when it ran out of time (the driver files that as a client error), else
+    422 with the server's reason, for a Cypher condition that does not compile."""
+    if "Transaction" in (e.code or ""):
+        return HTTPException(504, "La consulta no terminó a tiempo: prueba con condiciones más concretas.")
+    return HTTPException(422, f"La consulta no es válida: {(e.message or '').splitlines()[0][:200]}")
+
+
+# Queries with Cypher conditions at once, for the whole API: one that runs on past its timeout (the server
+# only checks it between rows) holds its slot until it ends, so a few such requests cannot fill Neo4j.
+CYPHER_SLOTS = threading.BoundedSemaphore(int(os.getenv("GRAPH_CYPHER_CONCURRENCY", "3")))
+
+
+@contextmanager
+def cypher_slot(spec: dict):
+    if not spec.get("cypher"):
+        yield
+        return
+    if not CYPHER_SLOTS.acquire(timeout=10):
+        raise HTTPException(429, "Hay demasiadas consultas con condiciones Cypher en curso; inténtalo en unos segundos.")
+    try:
+        yield
+    finally:
+        CYPHER_SLOTS.release()
 
 
 @atexit.register
@@ -212,6 +241,20 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     where, fp = gf.contract_where(spec)
     g = shape.Graph()
     meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec)}
+    try:
+        with cypher_slot(spec):
+            center = _draw(g, meta, kind, id, limit, bidders, where, fp)
+    except HTTPException:
+        raise
+    except ClientError as e:                          # a condition the server refuses: say why
+        raise _client_error(e) from e
+    except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
+        raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
+    meta["truncated"] = meta["total"] > meta["shown"]
+    return g.out(center, **meta)
+
+
+def _draw(g, meta, kind, id, limit, bidders, where, fp):
     with read_session() as s:
         if kind == "contract":
             r = s.run(_CONTRACT, id=id).single()
@@ -254,14 +297,13 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
             rows = _participants(s, [row["ct"]["syndication_id"] for row in r["rows"]])
             shape.add_participation(g, [x for x in rows if bidders or x["outcome"] == "won" or x["nif"] == id])
             meta.update(total=r["total"], shown=len(r["rows"]))
-    meta["truncated"] = meta["total"] > meta["shown"]
-    return g.out(center, **meta)
+    return center
 
 
 
 def run_find(spec: dict, limit: int = 50) -> list[dict]:
     q, p = gf.find_query(spec, limit)
-    with read_session() as s:
+    with cypher_slot(spec), read_session() as s:
         return [dict(r) for r in s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), p)]
 
 
@@ -277,6 +319,8 @@ def find(body: dict = Body(...)):
         rows = run_find(spec, limit)
     except HTTPException:
         raise
+    except ClientError as e:
+        raise _client_error(e) from e
     except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
         raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
     return {"filter": spec, "description": gf.describe(spec), "cypher": gf.find_query(spec, limit)[0], "results": rows}

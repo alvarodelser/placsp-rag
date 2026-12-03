@@ -41,7 +41,9 @@ export default function CypherConditions({ value, onChange }) {
       <p className="ws-help">
         Para lo que no cabe en las otras pestañas: condiciones en <b>Cypher</b> sobre el contrato <code>ct</code>.
         Un contrato entra en la red si cumple todas. Para llegar a su órgano, sus lotes o sus empresas,
-        usa <code>EXISTS {'{ MATCH … }'}</code> o <code>COUNT {'{ … }'}</code> desde <code>ct</code>. Solo se puede leer.
+        usa <code>EXISTS {'{ MATCH … }'}</code> o <code>COUNT {'{ … }'}</code> desde <code>ct</code>. Solo se puede leer,
+        con funciones de texto, números y fechas (<code>toLower</code>, <code>substring</code>, <code>date</code>, <code>any</code>…);
+        sin <code>reduce</code>, <code>range</code>, <code>replace</code> ni listas por comprensión.
       </p>
       {list.map((c, i) => {
         const st = checks[c.where]

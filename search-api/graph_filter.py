@@ -116,19 +116,42 @@ def _words(text: str) -> list[str]:
     return [w for w in text.lower().split() if w][:8]
 
 
-# What a condition may not contain, outside its strings: clauses that write, call procedures, return or
-# chain queries, administration, and the namespaces of procedures and functions that reach outside the data.
+# A condition is checked as text before it reaches a query, on its code (strings blanked out):
+# - no clause that writes, calls a procedure, returns, chains queries, loads files or administers;
+# - no function but those listed (an allowlist: plugins such as GDS or APOC add functions, and a name in
+#   backquotes would get past any list of forbidden namespaces), and none that loops or multiplies text
+#   (range, reduce, replace), so one row's expression stays small: the server's timeout is only checked
+#   between rows, and an expression that builds a huge list or string runs on, past it, eating the heap;
+# - no backquotes, parameters ($), comprehensions (|), comments or ";"; brackets balanced, never closing one
+#   opened outside the condition, and nested at most MAX_CYPHER_DEPTH deep;
+# and the queries run in read-only sessions (graph_api.read_session), which the server enforces.
 _CYPHER_FORBIDDEN = re.compile(
-    r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|CALL|FOREACH|RETURN|UNION|WITH|USE|FINISH|YIELD|SHOW|"
-    r"GRANT|DENY|REVOKE|ALTER|RENAME|START|STOP|TERMINATE|ENABLE|IMPORT|PERIODIC|TRANSACTIONS)\b"
-    r"|\b(db|dbms|apoc|gds|tx|genai)\s*\.", re.IGNORECASE)
+    r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|CSV|CALL|FOREACH|RETURN|UNION|WITH|USE|FINISH|YIELD|SHOW|"
+    r"GRANT|DENY|REVOKE|ALTER|RENAME|START|STOP|TERMINATE|ENABLE|IMPORT|PERIODIC|TRANSACTIONS|INSERT|ORDER|LIMIT|SKIP|UNWIND)\b"
+    r"|\b(db|dbms|apoc|gds|tx|genai|n10s)\s*\.", re.IGNORECASE)
+_STARTS_ENDS_WITH = re.compile(r"\b(STARTS|ENDS)\s+WITH\b", re.IGNORECASE)
+_CALL = re.compile(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\(")
+# Words a "(" may follow that are not function calls.
+_BEFORE_PAREN = {"match", "optional", "where", "and", "or", "xor", "not", "in", "is", "case", "when", "then", "else", "exists"}
+CYPHER_FUNCTIONS = {
+    "coalesce", "tolower", "toupper", "trim", "ltrim", "rtrim", "btrim", "substring", "left", "right", "split",
+    "size", "length", "char_length", "character_length", "normalize", "isempty", "isnan",
+    "tostring", "tostringornull", "tointeger", "tointegerornull", "tofloat", "tofloatornull", "toboolean", "tobooleanornull",
+    "abs", "ceil", "floor", "round", "sign", "head", "last", "labels", "type", "keys", "elementid", "id",
+    "startnode", "endnode", "nodes", "relationships",
+    "date", "datetime", "localdatetime", "time", "localtime", "duration", "date.truncate", "datetime.truncate",
+    "duration.between", "duration.inmonths", "duration.indays", "duration.inseconds",
+    "point", "point.distance", "point.withinbbox", "any", "all", "none", "single",
+}
+QUANTIFIERS = {"any", "all", "none", "single"}
+MAX_CYPHER_DEPTH = 12     # nested brackets
+MAX_QUANTIFIERS = 3       # any/all/none/single: nested over literal lists, they multiply
 _PAIRS = {")": "(", "}": "{", "]": "["}
 
 
 def check_cypher(where) -> str:
-    """A condition in Cypher, trimmed, if it is a boolean expression that can only read; raises FilterError
-    (saying why) otherwise. Strings and backquoted names are skipped when looking for forbidden words, and
-    the brackets must balance without ever closing one opened outside the condition."""
+    """A condition in Cypher, trimmed, if it is one boolean expression that can only read and stays small;
+    raises FilterError (saying why) otherwise. See the rules above."""
     s = str(where or "").strip()
     if not s:
         raise FilterError("La condición Cypher está vacía")
@@ -137,21 +160,23 @@ def check_cypher(where) -> str:
     code, stack, i = [], [], 0
     while i < len(s):
         c = s[i]
-        if c in "'\"`":                              # a string or a quoted name, to its closing quote
+        if c in "'\"":                               # a string, to its closing quote
             j = i + 1
             while j < len(s) and s[j] != c:
-                j += 2 if s[j] == "\\" and c != "`" else 1
+                j += 2 if s[j] == "\\" else 1
             if j >= len(s):
                 raise FilterError("La condición Cypher tiene una cadena sin cerrar")
-            code.append(" x ")
+            code.append(" 'x' ")
             i = j + 1
             continue
         if s.startswith("//", i) or s.startswith("/*", i):
             raise FilterError("La condición Cypher no puede llevar comentarios")
-        if c == ";":
-            raise FilterError("La condición Cypher no puede llevar «;»")
+        if c in ";`$|":
+            raise FilterError(f"La condición Cypher no puede llevar «{c}»")
         if c in "({[":
             stack.append(c)
+            if len(stack) > MAX_CYPHER_DEPTH:
+                raise FilterError(f"La condición Cypher anida demasiado (máximo {MAX_CYPHER_DEPTH} niveles)")
         elif c in ")}]":
             if not stack or stack.pop() != _PAIRS[c]:
                 raise FilterError("La condición Cypher tiene paréntesis o llaves sin pareja")
@@ -159,9 +184,16 @@ def check_cypher(where) -> str:
         i += 1
     if stack:
         raise FilterError("La condición Cypher tiene paréntesis o llaves sin cerrar")
-    bad = _CYPHER_FORBIDDEN.search("".join(code))
+    text = _STARTS_ENDS_WITH.sub(r"\1 _", "".join(code))
+    bad = _CYPHER_FORBIDDEN.search(text)
     if bad:
         raise FilterError(f"La condición Cypher solo puede leer: «{bad.group(0).strip()}» no está permitido")
+    names = [re.sub(r"\s+", "", m.group(1)).lower() for m in _CALL.finditer(text)]
+    for n in names:
+        if n not in _BEFORE_PAREN and n not in CYPHER_FUNCTIONS:
+            raise FilterError(f"La función «{n}» no está permitida en una condición Cypher")
+    if sum(n in QUANTIFIERS for n in names) > MAX_QUANTIFIERS:
+        raise FilterError(f"Como mucho {MAX_QUANTIFIERS} any/all/none/single en una condición Cypher")
     return s
 
 

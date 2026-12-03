@@ -104,8 +104,11 @@ Claves del filtro (todas opcionales; usa solo las que la petición pida):
 - sort: "contracts" (más contratos), "amount" (más importe), "date" (más recientes).
 - cypher: SOLO para lo que ninguna clave anterior puede expresar: lista de {{"label": "<la condición en pocas
   palabras>", "where": "<expresión booleana Cypher sobre el contrato ct>"}}. Un contrato pasa si cumple todas.
-  "where" es UNA expresión (sin MATCH suelto, RETURN, WITH, CALL, ni escrituras); para llegar a otros nodos usa
-  EXISTS {{ MATCH ... WHERE ... }} o COUNT {{ ... }} partiendo de ct. Ejemplos de where:
+  "where" es UNA expresión (sin MATCH suelto, RETURN, WITH, CALL, UNWIND ni escrituras); para llegar a otros
+  nodos usa EXISTS {{ MATCH ... WHERE ... }} o COUNT {{ ... }} partiendo de ct. Solo estas funciones: coalesce,
+  toLower, toUpper, trim, substring, left, right, split, size, toString, toInteger, toFloat, abs, round, date,
+  datetime, duration.between, any, all, none, single. Sin comillas invertidas, sin $ y sin "|" (nada de reduce,
+  range, replace ni listas por comprensión). Ejemplos de where:
   · un solo licitador: EXISTS {{ MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }}
   · al menos 10 ofertas: EXISTS {{ MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids >= 10 }}
   · lo ganó una UTE: EXISTS {{ MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) WHERE co.is_ute }}
