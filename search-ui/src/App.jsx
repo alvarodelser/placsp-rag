@@ -8,6 +8,7 @@ import SearchBar from './components/SearchBar.jsx'
 import FilterWorkspace from './components/FilterWorkspace.jsx'
 import ActiveFilters from './components/ActiveFilters.jsx'
 import ResultCard from './components/ResultCard.jsx'
+import Pager from './components/Pager.jsx'
 import AuthPage from './components/AuthPage.jsx'
 import UserMenu from './components/UserMenu.jsx'
 import AccountApp from './components/account/AccountApp.jsx'
@@ -23,6 +24,38 @@ const K = 15
 const NEW_TERM = { text: '', target: 'all' }
 
 const resultId = (r) => r._id || r.syndication_id
+
+const n = (x) => x.toLocaleString('es-ES')
+
+/** The filters without the condiciones left with no criteria (one empty one stays if all are). */
+export function pruneEmpty(f) {
+  const groups = f.groups.filter((g) => activeFilterList(g).length > 0)
+  return { ...f, groups: groups.length ? groups : [EMPTY_GROUP] }
+}
+
+/** The page bar's inputs from a /api/search answer. */
+export function paging(data, shown, k) {
+  const offset = data.offset || 0
+  const page = Math.floor(offset / k) + 1
+  const reachable = data.total != null ? Math.min(data.total, data.page_limit || Infinity) : null
+  const last = reachable != null ? Math.max(1, Math.ceil(reachable / k)) : null
+  // Known, exact total: pages up to it. Otherwise (no total, or a ranked search with more
+  // candidates than it scored) there is a next page while pages come back full.
+  const hasNext = reachable != null && data.total_exact !== false
+    ? offset + k < reachable
+    : shown === k
+  return { page, last, hasNext }
+}
+
+/** "1.234 contratos", "Más de 200 contratos", … with the range shown. */
+export function countText(data, shown, k) {
+  const offset = data.offset || 0
+  const range = shown ? ` · ${n(offset + 1)}–${n(offset + shown)}` : ''
+  if (data.total == null) return shown ? `Resultados ${n(offset + 1)}–${n(offset + shown)}` : 'Sin resultados'
+  if (data.total_exact === false) return `Más de ${n(data.total)} contratos${range}`
+  if (data.total_kind === 'scope') return `${n(data.total)} contratos con estos filtros, por relevancia${range}`
+  return `${n(data.total)} contrato${data.total === 1 ? '' : 's'}${range}`
+}
 
 export default function App() {
   const [term, setTerm] = useState(NEW_TERM)  // the API takes a list; the UI sends one for now
@@ -84,6 +117,9 @@ export default function App() {
     setFilters(next); setGroupIndex(0); run(0, next)
   }
   function addGroup() {
+    // Never a second empty condición: with one already empty (no filters yet), open that one.
+    const emptyAt = filters.groups.findIndex((g) => activeFilterList(g).length === 0)
+    if (emptyAt >= 0) { setGroupIndex(emptyAt); setFiltersOpen('cpv'); return }
     setGroups((gs) => [...gs, { ...EMPTY_GROUP }])
     setGroupIndex(filters.groups.length)
     setFiltersOpen('cpv')
@@ -162,7 +198,8 @@ export default function App() {
             <ActiveFilters
               state={filters}
               onRemove={(gi, field, value) => {
-                const next = { ...filters, groups: filters.groups.map((g, i) => (i === gi ? removeFromGroup(g, field, value) : g)) }
+                const next = pruneEmpty({ ...filters, groups: filters.groups.map((g, i) => (i === gi ? removeFromGroup(g, field, value) : g)) })
+                if (next.groups.length !== filters.groups.length) setGroupIndex(0)
                 setFilters(next); run(0, next)
               }}
               onEditGroup={editGroup}
@@ -185,8 +222,7 @@ export default function App() {
               <>
                 <div className="meta">
                   <span>
-                  {data.total != null ? `${data.total.toLocaleString('es-ES')} contratos` : `${results.length} resultado(s)`}
-                  {data.mode && data.mode !== 'browse' ? ` · ${data.mode}` : ''}
+                  {countText(data, results.length, K)}
                   {data.ranked && (
                     <span className="meta-ranked" title={`Se toman los ${data.pool} mejores candidatos de cada consulta y se reordenan`}>
                       {' '}· ordenados por puntuación combinada
@@ -211,11 +247,8 @@ export default function App() {
                         onToggleSave={() => toggleSave(r)}
                       />
                     ))}
-                    {((data.total != null
-                      ? (data.offset || 0) + results.length < data.total
-                      : results.length === K)) && (
-                      <button className="more" onClick={() => run((data.offset || 0) + K)}>Cargar más</button>
-                    )}
+                    <Pager {...paging(data, results.length, K)} busy={state.status === 'loading'}
+                      onPage={(p) => { window.scrollTo({ top: 0, behavior: 'smooth' }); run((p - 1) * K) }} />
                   </>
                 ) : <div className="empty">Sin resultados.</div>}
               </>
@@ -233,7 +266,12 @@ export default function App() {
               state={filters} setState={setFilters}
               groupIndex={groupIndex} setGroupIndex={setGroupIndex}
               facetsData={facetsData}
-              onClose={() => { setFiltersOpen(null); run(0) }}
+              onClose={() => {
+                // A condición left blank is dropped, not kept as "Sin criterios".
+                const next = pruneEmpty(filters)
+                if (next.groups.length !== filters.groups.length) { setFilters(next); setGroupIndex(0) }
+                setFiltersOpen(null); run(0, next)
+              }}
               onClear={() => { setFilters(EMPTY); setGroupIndex(0) }}
             />
           )}

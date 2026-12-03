@@ -118,3 +118,37 @@ export function nodeSummary(n, graph) {
 const LIST_ONLY = new Set(['entity', 'name', 'is_ute', 'include_bids', 'min_contracts', 'sort'])
 export const contractTerms = (f) => Object.fromEntries(Object.entries(f || {}).filter(([k, v]) => !LIST_ONLY.has(k) && v !== '' && v != null && !(Array.isArray(v) && !v.length)))
 export const hasTerms = (f) => Object.keys(contractTerms(f)).length > 0
+
+// ── The network's filter is the search's filter (filters.js, one group, mode "graph") ──
+// group fields → graph_filter keys (search-api/graph_filter.py), and back for a sentence the model read.
+const B_LO = 1000, B_HI = 100000000           // the budget slider's ends: there, no limit
+const nonEmpty = (v) => v !== '' && v != null && !(Array.isArray(v) && !v.length)
+
+export function groupToGraphFilter(g = {}) {
+  const num = (v) => (nonEmpty(v) ? Number(v) : undefined)
+  const lo = num(g.budget_min), hi = num(g.budget_max)
+  const f = {
+    cpv: g.cpv, nuts: g.nuts, contract_type: g.contract_type, procedure: g.procedure,
+    authority_ids: g.authority, company_nifs: g.company,
+    role: g.company?.length ? g.company_role || 'any' : undefined,
+    date_from: g.pub_from, date_to: g.pub_to,
+    amount_min: lo > B_LO ? lo : undefined, amount_max: hi != null && hi < B_HI ? hi : undefined,
+    max_bids: num(g.max_bids), min_bids: num(g.min_bids),
+  }
+  return Object.fromEntries(Object.entries(f).filter(([, v]) => nonEmpty(v)))
+}
+
+// A filter from the model → {group fields, listing: what to list, extra: terms the panel has no place for}.
+const LISTING = ['entity', 'name', 'min_contracts', 'sort', 'include_bids', 'is_ute']
+const EXTRA = ['authority_name', 'company_name']
+export function graphFilterToGroup(f = {}) {
+  const s = (v) => (v == null ? '' : String(v))
+  const group = {
+    cpv: f.cpv || [], nuts: f.nuts || [], contract_type: f.contract_type || [], procedure: f.procedure || [],
+    authority: f.authority_ids || [], company: f.company_nifs || [], company_role: f.role || 'any',
+    pub_from: s(f.date_from), pub_to: s(f.date_to), budget_min: s(f.amount_min), budget_max: s(f.amount_max),
+    max_bids: s(f.max_bids), min_bids: s(f.min_bids),
+  }
+  const pick = (keys) => Object.fromEntries(keys.filter((k) => nonEmpty(f[k])).map((k) => [k, f[k]]))
+  return { group, listing: pick(LISTING), extra: pick(EXTRA) }
+}

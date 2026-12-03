@@ -33,10 +33,15 @@ export const CRITERIA = {
   pub: ['pub_from', 'pub_to'], deadline: ['deadline_from', 'deadline_to'],
   budget: ['budget_min', 'budget_max'],
 }
+// Criteria only the contracting network (red/) understands: kept in the same group, never sent to the
+// search API (cleanGroup and groupParams read CRITERIA only).
+export const GRAPH_CRITERIA = { company: ['company'], competition: ['max_bids', 'min_bids'] }
+export const COMPANY_ROLES = [['any', 'Ganó o licitó'], ['won', 'Ganó'], ['bid', 'Licitó']]
 export const CRITERION_LABELS = {
   cpv: 'CPV', nuts: 'Ubicación', status: 'Estado', result: 'Resultado',
   contract_type: 'Tipo', procedure: 'Procedimiento', authority: 'Órgano',
   pub: 'Publicación', deadline: 'Presentación', budget: 'Presupuesto',
+  company: 'Empresa', competition: 'Competencia',
 }
 export const DEFAULT_PENALTY = 0.3
 
@@ -48,7 +53,7 @@ export const groupName = (i) => `Filtro ${i + 1}`
 const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0)
 
 export function hasCriterion(group, key) {
-  return CRITERIA[key].some((f) => !empty(group[f]))
+  return (CRITERIA[key] || GRAPH_CRITERIA[key] || []).some((f) => !empty(group[f]))
 }
 
 export function todayISO(date = new Date()) {
@@ -205,6 +210,13 @@ export function activeFilterList(group) {
   if (!empty(group.budget_min) || !empty(group.budget_max)) {
     out.push({ field: 'budget', value: `${group.budget_min || '0'} – ${group.budget_max || '∞'}` })
   }
+  const role = COMPANY_ROLES.find(([k]) => k === (group.company_role || 'any'))[1].toLowerCase()
+  for (const v of group.company || []) out.push({ field: 'company', value: v, label: `${group.labels?.[v] || v} (${role})` })
+  if (!empty(group.max_bids) || !empty(group.min_bids)) {
+    const v = Number(group.max_bids) === 1 ? 'un único licitador'
+      : [!empty(group.min_bids) && `≥ ${group.min_bids}`, !empty(group.max_bids) && `≤ ${group.max_bids}`].filter(Boolean).join(' y ') + ' ofertas'
+    out.push({ field: 'competition', value: v })
+  }
   return out
 }
 
@@ -214,12 +226,12 @@ export function countActive(state) {
 
 /** The group without one chip's value (or a whole criterion for ranges). */
 export function removeFromGroup(group, field, value) {
-  if (LIST_FIELDS.includes(field)) {
+  if (LIST_FIELDS.includes(field) || field === 'company') {
     const next = { ...group, [field]: removeValues(group[field], value) }
     if (next[field].length === 0) next.soft = withoutKey(group.soft, field)
     return next
   }
-  const blank = Object.fromEntries(CRITERIA[field].map((f) => [f, '']))
+  const blank = Object.fromEntries((CRITERIA[field] || GRAPH_CRITERIA[field]).map((f) => [f, '']))
   return { ...group, ...blank, soft: withoutKey(group.soft, field) }
 }
 

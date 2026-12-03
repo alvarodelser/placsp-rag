@@ -250,8 +250,10 @@ def _count(where: dict | None) -> int | None:
         return None  # degrade: client uses the page-size heuristic
 
 
-# How many candidates each (term, where) query contributes when results are re-ranked.
+# How many candidates each (term, where) query contributes when results are re-ranked. Paging
+# further than that asks for more (up to Weaviate's QUERY_MAXIMUM_RESULTS, 10000 by default).
 RANK_POOL = int(os.getenv("RANK_POOL", "200"))
+MAX_RESULTS = int(os.getenv("WEAVIATE_MAX_RESULTS", "10000"))
 
 
 def _in_order(hits: list[dict], sort: str | None) -> list[dict]:
@@ -284,12 +286,17 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
     docs: dict[str, dict] = {}
     rel: dict[str, list[float]] = {}
     errors = []
+    # The pool grows with the page asked for (one page beyond it, to know whether there is a
+    # next one), so paging never runs into the first RANK_POOL candidates.
+    pool = min(MAX_RESULTS, max(RANK_POOL, offset + 2 * k))
+    more = False  # some query filled its pool: there are candidates beyond what was scored
     for ti, term in enumerate(terms or [None]):
         clause = _term_clause(term, alpha) if term else None
         for w in wheres:
-            hits, errs = _get(clause, w, RANK_POOL, sort=sort)
+            hits, errs = _get(clause, w, pool, sort=sort)
             if errs:
                 errors += errs
+            more = more or len(hits) >= pool
             top = max((h["_score"] or 0.0 for h in hits), default=0.0) or 1.0
             for h in hits:
                 docs.setdefault(h["_id"], h)
@@ -310,8 +317,10 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
         ranked.append(h)
     ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
     ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
-    return {"total": len(ranked), "offset": offset, "results": ranked[offset:offset + k],
-            "ranked": True, "pool": RANK_POOL, "errors": errors or None, "terms": terms}
+    # total: the candidates scored; when a pool was full there are more, so it is a lower bound.
+    return {"total": len(ranked), "total_exact": not more, "page_limit": MAX_RESULTS, "offset": offset,
+            "results": ranked[offset:offset + k], "ranked": True, "pool": pool,
+            "errors": errors or None, "terms": terms}
 
 
 @app.get("/api/search")
@@ -355,11 +364,20 @@ def search(
             m = filt.score_doc(h, spec)
             if m:
                 h["_match"] = {"group": m[1], "penalized": [], "multiplier": 1.0, "terms": []}
-    # Aggregate cannot honor hybrid/vector ranking, so an exact match total is
-    # only meaningful for browse/filter mode (no free-text query). With a query,
-    # return total=None and let the client fall back to a page-size heuristic.
-    total = _count(where) if not term else None
-    return {"total": total, "offset": offset, "results": hits, "errors": errors,
+    # Browsing (no term): the total is the number of contracts the filters let through.
+    # A hybrid or vector term over everything ranks all of those same contracts, so that count
+    # is the total too ("scope": ordered by relevance, the last ones barely relevant). BM25-only
+    # terms (keyword mode, company, authority) match an unknown subset: no total, the client
+    # pages while pages come back full.
+    if not term:
+        total, kind = _count(where), "exact"
+    elif term["target"] == "all" and mode != "keyword":
+        total, kind = _count(where), "scope"
+    else:
+        total, kind = None, None
+    # page_limit: Weaviate pages no further than this, whatever the total.
+    return {"total": total, "total_kind": kind, "page_limit": MAX_RESULTS,
+            "offset": offset, "results": hits, "errors": errors,
             "mode": "browse" if not term else mode, "terms": term_list}
 
 
@@ -666,20 +684,17 @@ def refresh(request: Request):
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
-    """Clear auth cookies and invalidate all refresh tokens."""
-    user_id = None
-    access_tok = request.cookies.get("access_token", "")
-    try:
-        payload = auth.decode_access_token(access_tok)
-        user_id = payload["sub"]
-    except Exception:
-        pass  # best-effort: clear cookies even if token is invalid/expired
-
-    if user_id:
+    """Sign out this device: clear its cookies and revoke its refresh token. Other devices stay
+    signed in (before, every refresh token of the user was revoked, so signing out on one device
+    sent the others to the sign-in page once their access token expired); "Cerrar sesión en todos
+    los dispositivos" is /api/users/me/logout-all."""
+    raw = request.cookies.get("refresh_token")
+    if raw:
         conn = _users_conn()
         try:
-            users.delete_user_refresh_tokens(conn, user_id)
-            users.log_event(conn, user_id=user_id, event_type="logout")
+            user_id = users.delete_refresh_token(conn, auth.hash_refresh_token(raw))
+            if user_id:
+                users.log_event(conn, user_id=user_id, event_type="logout")
         finally:
             conn.close()
 

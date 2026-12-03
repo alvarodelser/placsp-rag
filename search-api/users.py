@@ -277,6 +277,14 @@ def refresh_token_user(conn: sqlite3.Connection, token_hash: str) -> str | None:
     return row["user_id"] if row else None
 
 
+def delete_refresh_token(conn: sqlite3.Connection, token_hash: str) -> str | None:
+    """Remove one refresh token (one device's sign-out); returns its user_id, if it existed."""
+    row = conn.execute("SELECT user_id FROM refresh_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+    conn.execute("DELETE FROM refresh_tokens WHERE token_hash = ?", (token_hash,))
+    conn.commit()
+    return row["user_id"] if row else None
+
+
 def delete_user_refresh_tokens(conn: sqlite3.Connection, user_id: str) -> None:
     """Remove all refresh tokens for a user (logout-all)."""
     conn.execute("DELETE FROM refresh_tokens WHERE user_id = ?", (user_id,))

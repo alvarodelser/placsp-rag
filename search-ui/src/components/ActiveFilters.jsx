@@ -10,7 +10,9 @@ import { X, Plus, History } from '../icons.js'
 // group, not by per-code codelists — see facetGroups.js.
 const MAPS = { cpv: cpvMap, nuts: nutsMap, status: statusMap }
 
-export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget']
+export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'company', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget', 'competition']
+// The network (mode="graph") calls two criteria by its own words.
+const GRAPH_LABELS = { pub: 'Adjudicación', budget: 'Importe' }
 
 export function labelFor({ field, value, label }) {
   if (label != null) return label
@@ -21,7 +23,7 @@ export function labelFor({ field, value, label }) {
 
 const LIMIT = 3
 
-function CategoryGroup({ field, items, penalty, onRemove }) {
+function CategoryGroup({ field, items, penalty, onRemove, label }) {
   const [expanded, setExpanded] = useState(false)
   const visible = expanded ? items : items.slice(0, LIMIT)
   const extra = items.length - LIMIT
@@ -30,7 +32,7 @@ function CategoryGroup({ field, items, penalty, onRemove }) {
   return (
     <div className="af-group">
       <span className="af-cat">
-        {CRITERION_LABELS[field]}
+        {label || CRITERION_LABELS[field]}
         {soft && <span className="af-soft" title={`Flexible: si no se cumple, la puntuación baja un ${Math.round(penalty * 100)}%`}>
           ≈ −{Math.round(penalty * 100)}%</span>}
       </span>
@@ -78,14 +80,18 @@ export function groupItems(group) {
  */
 export default function ActiveFilters({
   state, onRemove, onEditGroup = () => {}, onRemoveGroup = () => {}, onAddGroup = () => {},
-  onFreshness = () => {}, onClearFreshness = () => {},
+  onFreshness = () => {}, onClearFreshness = () => {}, mode = 'search',
 }) {
+  const graph = mode === 'graph'
   const multi = state.groups.length > 1
   const m = state.updated_months
+  // No criteria at all: no empty "Sin criterios" box on the search page, just the button.
+  const noFilters = state.groups.every((g) => activeFilterList(g).length === 0)
+  const shown = !graph && noFilters ? [] : state.groups
   return (
     <div className="active-filters">
       <div className="af-conds">
-        {state.groups.map((g, gi) => {
+        {shown.map((g, gi) => {
           const items = groupItems(g)
           const cats = CAT_ORDER.filter((c) => items[c]?.length > 0)
           return (
@@ -102,20 +108,22 @@ export default function ActiveFilters({
                 )}
                 {cats.length === 0 && (
                   <button type="button" className="af-empty" onClick={() => onEditGroup(gi)}>
-                    Sin criterios: incluye todos los contratos
+                    {graph ? 'Sin filtros: la red muestra todos los contratos' : 'Sin criterios: incluye todos los contratos'}
                   </button>
                 )}
                 {cats.map((cat) => (
-                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.soft?.[cat]}
+                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.soft?.[cat]} label={graph ? GRAPH_LABELS[cat] : undefined}
                     onRemove={(field, value) => onRemove(gi, field, value)} />
                 ))}
               </div>
             </div>
           )
         })}
+        {!graph && <>
         <button type="button" className="af-add" onClick={onAddGroup}
-          title="Busca también los contratos que cumplan otro conjunto de criterios">
-          <Plus size={13} /> Otro filtro
+          title={noFilters ? 'Filtra los contratos por categoría, lugar, estado, importe…'
+            : 'Busca también los contratos que cumplan otro conjunto de criterios'}>
+          <Plus size={13} /> {noFilters ? 'Filtrar' : 'Otro filtro'}
         </button>
         <div className="af-cond af-fresh-block">
           <div className="af-group">
@@ -134,6 +142,7 @@ export default function ActiveFilters({
             </div>
           </div>
         </div>
+        </>}
       </div>
     </div>
   )

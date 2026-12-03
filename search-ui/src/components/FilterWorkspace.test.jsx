@@ -50,7 +50,8 @@ describe('FilterWorkspace', () => {
 
   it('adds an OR filtro as a new coloured tab in the header and edits it', () => {
     let last
-    render(<Host spy={(s, gi) => { last = { s, gi } }} />)
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }] }
+    render(<Host initial={initial} spy={(s, gi) => { last = { s, gi } }} />)
     fireEvent.click(screen.getByRole('button', { name: /otro filtro/i }))
     expect(last.s.groups).toHaveLength(2)
     expect(last.gi).toBe(1)
@@ -58,6 +59,15 @@ describe('FilterWorkspace', () => {
     expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1 o Filtro 2')
     fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
     expect(last.s.groups).toHaveLength(1)
+  })
+
+  it('does not add another filtro while one is empty', () => {
+    let last
+    render(<Host spy={(s) => { last = s }} />)  // EMPTY: one condición, no criteria
+    const add = screen.getByRole('button', { name: /otro filtro/i })
+    expect(add).toBeDisabled()
+    fireEvent.click(add)
+    expect(last.groups).toHaveLength(1)
   })
 
   it('makes a criterion flexible with a penalty, only once it has values', () => {

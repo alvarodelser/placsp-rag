@@ -15,11 +15,12 @@ import {
   budgetToPos, posToBudget, presetRange, presetDeadlineRange, groupParams, monthSpan,
   PUB_PRESETS, DEADLINE_PRESETS, OPEN_STATUSES, isOpenOnly, EMPTY_GROUP, CRITERION_LABELS,
   DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, UPDATED_PRESETS,
-  freshnessLabel,
+  freshnessLabel, COMPANY_ROLES,
 } from '../filters.js'
 import { money } from '../format.js'
 import {
   Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, Scale, Gavel, X, Trophy, Check, Plus, History,
+  Building2, Users,
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
@@ -37,8 +38,22 @@ const CATS = [
   { id: 'procedure',     label: 'Procedimiento', Icon: Gavel },
 ]
 
+// The same workspace filters the contracting network (mode="graph", red/RedApp): its criteria are what the
+// graph holds — awarded contracts, so no state, result or deadline — plus who took part and how many bid.
+const GRAPH_CATS = [
+  { id: 'cpv',           label: 'CPV',           Icon: Layers },
+  { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
+  { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
+  { id: 'company',       label: 'Empresa',       Icon: Building2 },
+  { id: 'pub',           label: 'Adjudicación',  Icon: Calendar },
+  { id: 'budget',        label: 'Importe',       Icon: Euro },
+  { id: 'contract_type', label: 'Tipo',          Icon: Scale },
+  { id: 'procedure',     label: 'Procedimiento', Icon: Gavel },
+  { id: 'competition',   label: 'Competencia',   Icon: Users },
+]
+
 function catCount(id, g) {
-  if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority'].includes(id)) return (g[id] || []).length
+  if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority', 'company'].includes(id)) return (g[id] || []).length
   return hasCriterion(g, id) ? 1 : 0
 }
 
@@ -52,6 +67,7 @@ function fmtTotal(n) {
 // Fixed timelines, so the slider never rescales when the counts arrive or other filters change.
 const PUB_MONTHS = monthSpan(-35, 36)
 const DEADLINE_MONTHS = monthSpan(0, 18)
+const AWARD_MONTHS = monthSpan(-71, 72)          // the network: awards of the last six years
 
 const monthCounts = (series) => Object.fromEntries((series || []).map((s) => [s.month, s.count]))
 
@@ -62,14 +78,14 @@ const BUDGET_TICKS = [
   { pos: budgetToPos(10_000_000), label: '10M' },
 ]
 
-function useLazyTab(active, tabId, params, fetcher) {
+function useLazyTab(active, tabId, params, fetcher, enabled = true) {
   const tabIds = Array.isArray(tabId) ? tabId : [tabId]
   const [data, setData]       = useState(null)
   const [loading, setLoading] = useState(false)
   const keyRef = useRef(null)
   const key = JSON.stringify(params)
   useEffect(() => {
-    if (!tabIds.includes(active)) return
+    if (!enabled || !tabIds.includes(active)) return
     if (key === keyRef.current) return
     let cancelled = false
     setLoading(true)
@@ -155,7 +171,16 @@ function Freshness({ months, onChange, counts, loading, multi }) {
   )
 }
 
-export default function FilterWorkspace({ state, setState, groupIndex, setGroupIndex, facetsData, onClose, onClear, initialTab = 'cpv' }) {
+/**
+ * mode "search" (the tender search) or "graph" (the network: its own criteria, one filter, no counts).
+ * `intro` sits under the header; `footer`, when given, replaces the count and the buttons at the bottom.
+ */
+export default function FilterWorkspace({
+  state, setState, groupIndex, setGroupIndex, facetsData, onClose, onClear, initialTab = 'cpv',
+  mode = 'search', intro, footer, title = 'Filtros',
+}) {
+  const graph = mode === 'graph'
+  const cats = graph ? GRAPH_CATS : CATS
   const [active, setActive] = useState(initialTab)
   const gi = Math.min(groupIndex, state.groups.length - 1)
   const group = state.groups[gi]
@@ -177,7 +202,10 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
     const { [id]: _, ...rest } = group.soft || {}
     patch({ soft: pen == null ? rest : { ...rest, [id]: pen } })
   }
+  // A new condición only once every existing one has a criterion: an empty one is gone to instead.
+  const emptyAt = state.groups.findIndex((g) => activeFilterList(g).length === 0)
   function addGroup() {
+    if (emptyAt >= 0) { setGroupIndex(emptyAt); return }
     setState((s) => ({ ...s, groups: [...s.groups, { ...EMPTY_GROUP }] }))
     setGroupIndex(state.groups.length)
   }
@@ -186,19 +214,19 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
     setGroupIndex(Math.max(0, gi > i ? gi - 1 : Math.min(gi, state.groups.length - 2)))
   }
 
-  const { data: locationData,  loading: locationLoading }  = useLazyTab(active, 'nuts',          params, locationDist)
-  const { data: statusData,    loading: statusLoading }    = useLazyTab(active, 'status',        params, statusDist)
-  const { data: resultData,    loading: resultLoading }    = useLazyTab(active, 'result',        params, resultDist)
-  const { data: typeData,      loading: typeLoading }      = useLazyTab(active, 'contract_type', params, typeDist)
-  const { data: procedureData, loading: procedureLoading } = useLazyTab(active, 'procedure',     params, procedureDist)
-  const { data: budgetData,    loading: budgetLoading }    = useLazyTab(active, 'budget',        params, budgetDist)
-  const { data: datesData,     loading: datesLoading }     = useLazyTab(active, ['pub', 'deadline'], params, datesDist)
-  const { data: updatedData,   loading: updatedLoading }   = useLazyTab(active, 'updated',       params, updatedDist)
+  const { data: locationData,  loading: locationLoading }  = useLazyTab(active, 'nuts',          params, locationDist, !graph)
+  const { data: statusData,    loading: statusLoading }    = useLazyTab(active, 'status',        params, statusDist, !graph)
+  const { data: resultData,    loading: resultLoading }    = useLazyTab(active, 'result',        params, resultDist, !graph)
+  const { data: typeData,      loading: typeLoading }      = useLazyTab(active, 'contract_type', params, typeDist, !graph)
+  const { data: procedureData, loading: procedureLoading } = useLazyTab(active, 'procedure',     params, procedureDist, !graph)
+  const { data: budgetData,    loading: budgetLoading }    = useLazyTab(active, 'budget',        params, budgetDist, !graph)
+  const { data: datesData,     loading: datesLoading }     = useLazyTab(active, ['pub', 'deadline'], params, datesDist, !graph)
+  const { data: updatedData,   loading: updatedLoading }   = useLazyTab(active, 'updated',       params, updatedDist, !graph)
 
   const center = () => {
     switch (active) {
       case 'cpv':
-        return <CpvMiller value={group.cpv} onChange={(v) => setList('cpv', v)} filterParams={params} />
+        return <CpvMiller value={group.cpv} onChange={(v) => setList('cpv', v)} filterParams={params} counts={!graph} />
 
       case 'nuts':
         return <SpainMap value={group.nuts} counts={locationData || {}} loading={locationLoading}
@@ -219,6 +247,48 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
             <p className="ws-help">Añade uno o varios órganos: se muestran los contratos de <b>cualquiera</b> de ellos.</p>
           </div>
         )
+
+      case 'company': {
+        const role = group.company_role || 'any'
+        return (
+          <div className="authority-filter">
+            <OrgPicker kind="company" label="Empresas"
+              placeholder="Escribe el nombre o el NIF de la empresa…"
+              value={(group.company || []).map((id) => ({ kind: 'company', id, name: group.labels?.[id] || id }))}
+              onChange={(list) => {
+                const labels = { ...(group.labels || {}) }
+                for (const o of list) labels[o.id] = o.name
+                patch({ company: list.map((o) => o.id), labels })
+              }} />
+            <div className="ws-axis" role="group" aria-label="Qué hizo la empresa">
+              {COMPANY_ROLES.map(([k, l]) => (
+                <button key={k} type="button" className={role === k ? 'on' : ''} aria-pressed={role === k}
+                  onClick={() => patch({ company_role: k })}>{l}</button>
+              ))}
+            </div>
+            <p className="ws-help">Contratos en que participó <b>cualquiera</b> de ellas: los que ganó, aquellos a los que presentó oferta, o ambos.</p>
+          </div>
+        )
+      }
+
+      case 'competition': {
+        const single = Number(group.max_bids) === 1
+        return (
+          <div className="dates-filter">
+            <button type="button" className={`cond-toggle${single ? ' on' : ''}`} aria-pressed={single}
+              onClick={() => patch({ max_bids: single ? '' : '1', min_bids: '' })}>
+              <Check size={14} /> Solo contratos con <b>un único licitador</b>
+            </button>
+            <label className="fresh-custom">
+              Al menos
+              <input type="number" min={1} max={500} value={group.min_bids || ''} disabled={single}
+                onChange={(e) => patch({ min_bids: e.target.value ? String(Math.max(1, Number(e.target.value))) : '' })} />
+              ofertas en algún lote
+            </label>
+            <p className="ws-help">Según el número de ofertas que publica la adjudicación de cada lote.</p>
+          </div>
+        )
+      }
 
       case 'status':
         return <StatusDiagram value={group.status} counts={statusData || {}} loading={statusLoading}
@@ -274,7 +344,7 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
 
       case 'pub':
         return (
-          <DateRange label="Publicación" months={PUB_MONTHS} counts={monthCounts(datesData?.dates?.publication)}
+          <DateRange label={graph ? 'Adjudicación' : 'Publicación'} months={graph ? AWARD_MONTHS : PUB_MONTHS} counts={monthCounts(datesData?.dates?.publication)}
             loading={datesLoading} from={group.pub_from} to={group.pub_to}
             onChange={({ from, to }) => patch({ pub_from: from, pub_to: to })}
             presets={PUB_PRESETS}
@@ -309,9 +379,10 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
 
   const multi = state.groups.length > 1
   return (
-    <div className="ws-overlay" role="dialog" aria-label="Filtros">
+    <div className="ws-overlay" role="dialog" aria-label={title}>
       <div className="ws-panel" style={{ '--g': color }}>
         <div className="ws-head">
+          {graph ? <h2 className="ws-title">{title}</h2> : (
           <div className="ws-tabs" role="tablist" aria-label="Filtros">
             {state.groups.map((g, i) => {
               const n = activeFilterList(g).length
@@ -331,13 +402,16 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
                 </span>
               )
             })}
-            <button type="button" className="ws-gadd" onClick={addGroup}
-              title="Busca también los contratos que cumplan otro conjunto de criterios">
+            <button type="button" className="ws-gadd" onClick={addGroup} disabled={emptyAt >= 0}
+              title={emptyAt >= 0 ? `Pon algún criterio en ${groupName(emptyAt)} antes de añadir otro filtro`
+                : 'Busca también los contratos que cumplan otro conjunto de criterios'}>
               <Plus size={14} /> Otro filtro
             </button>
           </div>
+          )}
           <button type="button" className="ws-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </div>
+        {intro}
         {multi && (
           <p className="ws-explain">
             Se muestran los contratos que cumplen {state.groups.map((_, i) => (
@@ -348,7 +422,7 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
         )}
         <div className="ws-body">
           <nav className="ws-cats">
-            {CATS.map((c) => {
+            {cats.map((c) => {
               const n = catCount(c.id, group)
               const soft = group.soft?.[c.id] != null
               return (
@@ -360,20 +434,20 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
                 </button>
               )
             })}
-            <button type="button" className={`ws-cat${active === 'updated' ? ' on' : ''}`}
+            {!graph && <button type="button" className={`ws-cat${active === 'updated' ? ' on' : ''}`}
               onClick={() => setActive('updated')}>
               <History size={18} /> <span>Última actualización</span>
               {state.updated_months > 0 && (
                 <span className="ws-badge" title={`Últimos ${freshnessLabel(state.updated_months)}`}>{state.updated_months}m</span>
               )}
-            </button>
+            </button>}
           </nav>
           <section className="ws-view">
             {center()}
-            {active !== 'updated' && <Strictness id={active} group={group} onSoft={setSoft} />}
+            {active !== 'updated' && !graph && <Strictness id={active} group={group} onSoft={setSoft} />}
           </section>
         </div>
-        <div className="ws-foot">
+        {footer || <div className="ws-foot">
           <div className="ws-foot-count">
             {facetsData?.total != null
               ? <>{fmtTotal(facetsData.total)} <span>contratos</span></>
@@ -381,7 +455,7 @@ export default function FilterWorkspace({ state, setState, groupIndex, setGroupI
           </div>
           <button type="button" className="ws-clear" onClick={onClear}>Limpiar</button>
           <button type="button" className="ws-apply" onClick={onClose}>Ver resultados</button>
-        </div>
+        </div>}
       </div>
     </div>
   )

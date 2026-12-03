@@ -8,12 +8,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHash } from '../pilot/route.js'
 import { money } from '../format.js'
-import { Network, LoaderCircle, Plus, Trash2, Funnel } from '../icons.js'
+import { Network, LoaderCircle, Plus, Trash2, Funnel, X } from '../icons.js'
 import OrgSearch from './OrgSearch.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
-import GraphFilters from './GraphFilters.jsx'
-import { neighbourhood } from './redApi.js'
-import { CACHE_MAX, KIND, OUTCOME, LINK, edgeText, explorable, hasTerms, isRed, neighbours, nodeId, nodeSummary, parseRed, redHref, remember, touch } from './model.js'
+import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
+import ActiveFilters from '../components/ActiveFilters.jsx'
+import { activeFilterList, removeFromGroup } from '../filters.js'
+import { find, neighbourhood } from './redApi.js'
+import { CACHE_MAX, KIND, OUTCOME, LINK, contractTerms, edgeText, explorable, graphFilterToGroup, groupToGraphFilter, hasTerms, isRed, neighbours, nodeId, nodeSummary, parseRed, redHref, remember, touch } from './model.js'
 import './red.css'
 
 const LIMITS = [20, 40, 100, 200]
@@ -28,8 +30,16 @@ export default function RedApp() {
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState(null)            // {type: 'error'|'note', text}
   const [limit, setLimit] = useState(40)
-  const [filter, setFilter] = useState({})
-  const [showFilters, setShowFilters] = useState(false)
+  // The filter, as the search's (filters.js, one group): `draft` while the filter screen is open,
+  // `applied` what the network is drawn with; `extra` holds terms from a sentence the screen has no tab for.
+  const [draft, setDraft] = useState(EMPTY_GRAPH_FILTER)
+  const [applied, setApplied] = useState(EMPTY_GRAPH_FILTER)
+  const [extra, setExtra] = useState({})
+  const [listing, setListing] = useState({})
+  const [found, setFound] = useState(null)
+  const [showFilters, setShowFilters] = useState(null)        // the tab it opens on, or null
+  const filterKey = JSON.stringify(contractTerms({ ...groupToGraphFilter(applied.groups[0]), ...extra }))
+  const filter = useMemo(() => JSON.parse(filterKey), [filterKey])
   const tick = useRef(0)
   const graphRef = useRef(null)
   graphRef.current = graph
@@ -56,31 +66,55 @@ export default function RedApp() {
     } finally { setBusy(null) }
   }, [loaded, limit, filter])
 
-  // The route adds its node (a search, a link from a result card, the browser's back button).
-  useEffect(() => { if (route.kind) load({ kind: route.kind, key: route.id }) }, [route.kind, route.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The route adds its node (a search, a link from a result card, the browser's back button). Arriving from
+  // outside the network (a result card, the account pages), the filters are cleared first, as Limpiar does,
+  // so a filter left from before cannot hide the node linked to; moving within the network keeps them.
+  const prevHash = useRef(hash)
+  const arriving = useRef(null)
+  useEffect(() => {
+    if (!route.kind) return
+    const outside = !isRed(prevHash.current)
+    if (outside && filterKey !== '{}') {
+      arriving.current = { kind: route.kind, key: route.id }
+      setSelected(nodeId(route.kind, route.id))
+      resetFilters()                           // the redraw below loads it, without the old filters
+      return
+    }
+    load({ kind: route.kind, key: route.id })
+  }, [route.kind, route.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { prevHash.current = hash }, [hash])     // after the effect above, which reads the previous one
 
   // A new filter redraws what was loaded, with it.
   const first = useRef(true)
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    const again = loads.slice(-REPLAY)
+    const come = arriving.current
+    arriving.current = null
+    const again = come
+      ? [...loads.filter((l) => l.id !== nodeId(come.kind, come.key)).slice(-(REPLAY - 1)), { id: nodeId(come.kind, come.key), ...come, limit }]
+      : loads.slice(-REPLAY)
     if (!again.length) return
     let live = true
     ;(async () => {
       setBusy('all'); setMsg(null)
       let g = null
+      const done = []
       for (const l of again) {
         try {
           const d = await neighbourhood({ kind: l.kind, id: l.key, limit: l.limit, filter })
           g = remember(g, d, { tick: ++tick.current })
+          const c = d.nodes.find((n) => n.id === d.center)
+          done.push({ ...l, name: c?.name || l.name || l.key, total: d.total, shown: d.shown })
         } catch { /* one that fails is left out; the others are drawn */ }
       }
       if (!live) return
-      setGraph(g); setLoads(again); setBusy(null)
-      setMsg(hasTerms(filter) ? { type: 'note', text: 'Red redibujada con los filtros.' } : null)
+      setGraph(g); setLoads(done); setBusy(null)
+      if (come && !done.some((l) => l.kind === come.kind && l.key === come.key)) {
+        setMsg({ type: 'error', text: `${come.key}: no se pudieron cargar sus vecinos (puede que todavía no esté en el grafo).` })
+      } else setMsg(hasTerms(filter) ? { type: 'note', text: 'Red redibujada con los filtros.' } : null)
     })()
     return () => { live = false }
-  }, [filter]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isRed()) return                      // kept mounted behind the search page: its title is not ours
@@ -95,6 +129,30 @@ export default function RedApp() {
   async function addMany(rows) {
     for (const r of rows) await load({ kind: r.kind, key: r.id, name: r.name })
   }
+  async function list(spec, more = {}) {
+    setFound({ status: 'loading' })
+    try { setFound({ status: 'done', ...(await find(spec, 50)), ...more }) } catch (e) { setFound({ status: 'error', message: e.message }) }
+  }
+  // The filter screen's button: the network is drawn with the filter; listing also lists what it describes.
+  function apply(target) {
+    setApplied(draft); setShowFilters(null)
+    if (target !== 'red') {
+      const spec = { ...groupToGraphFilter(draft.groups[0]), ...extra, entity: target, name: listing.name, min_contracts: listing.min_contracts }
+      list(Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined && v !== '')))
+    }
+  }
+  // A sentence the model read: its criteria go to the filter (and draw the network), what it found is listed.
+  function words(r) {
+    const { group, listing: l, extra: x } = graphFilterToGroup(r.filter)
+    const next = { ...EMPTY_GRAPH_FILTER, groups: [{ ...EMPTY_GRAPH_FILTER.groups[0], ...group }] }
+    setDraft(next); setApplied(next); setExtra(x); setListing({ entity: l.entity, name: l.name, min_contracts: l.min_contracts })
+    setShowFilters(null)
+    setFound({ status: r.error ? 'error' : 'done', results: r.results || [], description: r.description, message: r.error, fromWords: true })
+  }
+  function resetFilters() {
+    setDraft(EMPTY_GRAPH_FILTER); setApplied(EMPTY_GRAPH_FILTER); setExtra({}); setListing({})
+  }
+  const openFilters = (tab = 'cpv') => { setDraft(applied); setShowFilters(tab) }
 
   const counts = useMemo(() => {
     const c = {}
@@ -104,7 +162,8 @@ export default function RedApp() {
   const summary = graph ? Object.entries(KIND).filter(([k]) => counts[k])
     .map(([k, v]) => `${counts[k]} ${(counts[k] === 1 ? v.es : v.plural).toLowerCase()}`).join(', ') : ''
   const last = loads[loads.length - 1]
-  const nFilters = Object.keys(filter).length
+  const nFilters = activeFilterList(applied.groups[0]).length + Object.keys(extra).length
+  const extraChips = Object.entries(extra).map(([k, v]) => [k, `${k === 'authority_name' ? 'Órgano' : 'Empresa'} «${v}»`])
 
   return (
     <div className="red">
@@ -118,8 +177,8 @@ export default function RedApp() {
             <div className="sub">Quién adjudica, quién gana y quién licita</div>
           </div>
           <OrgSearch onPick={(o) => load({ kind: o.kind, key: o.id, name: o.name })} autoFocus={!route.kind}>
-            <button type="button" className={`btn ghost red-tool ${nFilters ? 'on' : ''}`} aria-expanded={showFilters} aria-controls="red-filters"
-              onClick={() => setShowFilters((v) => !v)}>
+            <button type="button" className={`btn ghost red-tool ${nFilters ? 'on' : ''}`} aria-haspopup="dialog"
+              onClick={() => openFilters()}>
               <Funnel size={15} aria-hidden="true" /> Filtros{nFilters ? <span className="red-badge" aria-label={`${nFilters} activos`}>{nFilters}</span> : null}
             </button>
             <button type="button" className="btn ghost red-tool" onClick={clear} disabled={!graph && !loads.length}>
@@ -144,11 +203,23 @@ export default function RedApp() {
         <p className="sr-only" role="status" aria-live="polite">
           {busy ? 'Cargando…' : graph ? `Red: ${summary}.` : ''}
         </p>
-        {showFilters && (
-          <div id="red-filters">
-            <GraphFilters applied={filter} onApply={(t) => setFilter(t)} onAdd={addMany} onClose={() => setShowFilters(false)} />
+        {nFilters > 0 && (
+          <div className="red-active">
+            <ActiveFilters mode="graph" state={applied}
+              onRemove={(gi, field, value) => setApplied((st) => ({ ...st, groups: [removeFromGroup(st.groups[0], field, value)] }))}
+              onEditGroup={() => openFilters()} />
+            {extraChips.map(([k, label]) => (
+              <span key={k} className="af-chip">{label}
+                <button type="button" aria-label={`Quitar ${label}`} onClick={() => setExtra(({ [k]: _, ...rest }) => rest)}><X size={12} /></button>
+              </span>
+            ))}
           </div>
         )}
+        {showFilters && (
+          <GraphFilters state={draft} setState={setDraft} listing={listing} setListing={setListing} initialTab={showFilters}
+            onApply={apply} onWords={words} onClose={() => setShowFilters(null)} />
+        )}
+        <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
         {msg && <div className={msg.type === 'error' ? 'err' : 'red-note'} role={msg.type === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
         {!graph && !busy && <Landing />}
         {!graph && busy && <div className="red-loading"><LoaderCircle size={28} className="spinner" aria-hidden="true" /> Cargando la red…</div>}
@@ -188,7 +259,7 @@ function Landing() {
       <ul>
         <li>Busca una <b>empresa</b> o un <b>órgano de contratación</b> arriba: se añade a la red con sus contratos.</li>
         <li><b>Pulsa un nodo</b> para cargar sus vecinos. La red crece y recuerda hasta {CACHE_MAX} entidades; cada búsqueda nueva se suma a lo que hay y <b>Limpiar</b> empieza de cero.</li>
-        <li>En <b>Filtros</b> puedes restringir los contratos (fechas, importe, tipo, procedimiento, CPV, comunidad, competencia), listar órganos, empresas o contratos que los cumplan, o escribir el filtro con palabras.</li>
+        <li>En <b>Filtros</b>, los mismos que en la búsqueda de licitaciones más Empresa y Competencia: restringen los contratos que dibuja la red, o listan órganos, empresas o contratos para añadirlos. También puedes escribir el filtro con palabras.</li>
       </ul>
       <p className="sub">Las ofertas no adjudicatarias proceden de las resoluciones de adjudicación y aún se están incorporando: no todos los contratos las tienen.</p>
     </section>
