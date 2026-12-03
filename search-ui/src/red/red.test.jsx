@@ -1,11 +1,14 @@
 // search-ui/src/red/red.test.jsx — the network's routes, memory, wording, search bars, filters and page.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import React from 'react'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
 import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim } from './model.js'
 import OrgPicker from './OrgPicker.jsx'
-import OrgSearch from './OrgSearch.jsx'
+import { rings } from './GraphCanvas.jsx'
+import OrgListPicker from './OrgListPicker.jsx'
+import SearchBar from '../components/SearchBar.jsx'
 
 vi.mock('./redApi.js', () => ({
   lookup: vi.fn(async () => ({ results: [
@@ -15,7 +18,11 @@ vi.mock('./redApi.js', () => ({
   neighbourhood: vi.fn(),
   find: vi.fn(),
   nl: vi.fn(),
+  check: vi.fn(),
 }))
+
+const SOLO = 'EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }'
+const SOLO_F = { cypher: [{ label: 'Un solo licitador', where: SOLO }] }
 
 describe('routes', () => {
   it('reads and writes #/red/<kind>/<id>', () => {
@@ -84,14 +91,14 @@ describe('graph model', () => {
 
 describe('the network filter is the search filter', () => {
   const g = { ...EMPTY_GRAPH_FILTER.groups[0], cpv: ['45000000'], nuts: ['ES30'], authority: ['L1'], company: ['B1'], company_role: 'won',
-    pub_from: '2025-01-01', pub_to: '', budget_min: '1000', budget_max: '500000', contract_type: ['3'], max_bids: '1', labels: { B1: 'LIMPIEZAS SL' } }
+    pub_from: '2025-01-01', pub_to: '', budget_min: '1000', budget_max: '500000', contract_type: ['3'], cypher: [{ label: 'Un solo licitador', where: SOLO }, { label: '', where: ' ' }], labels: { B1: 'LIMPIEZAS SL' } }
 
   it('turns a group into graph_filter keys and back', () => {
     const f = groupToGraphFilter(g)
     expect(f).toEqual({ cpv: ['45000000'], nuts: ['ES30'], authority_ids: ['L1'], company_nifs: ['B1'], role: 'won',
-      date_from: '2025-01-01', amount_max: 500000, contract_type: ['3'], max_bids: 1 })       // 1000 is the slider's end: no limit
+      date_from: '2025-01-01', amount_max: 500000, contract_type: ['3'], ...SOLO_F })       // 1000 is the slider's end: no limit
     const back = graphFilterToGroup({ ...f, entity: 'authority', name: 'ayto', authority_name: 'madrid' })
-    expect(back.group).toMatchObject({ company: ['B1'], company_role: 'won', pub_from: '2025-01-01', budget_max: '500000', max_bids: '1' })
+    expect(back.group).toMatchObject({ company: ['B1'], company_role: 'won', pub_from: '2025-01-01', budget_max: '500000', ...SOLO_F })
     expect(back.listing).toEqual({ entity: 'authority', name: 'ayto' })
     expect(back.extra).toEqual({ authority_name: 'madrid' })
   })
@@ -99,12 +106,13 @@ describe('the network filter is the search filter', () => {
   it('shows the network-only criteria as chips and never sends them to the search', () => {
     const chips = activeFilterList(g)
     expect(chips).toContainEqual({ field: 'company', value: 'B1', label: 'LIMPIEZAS SL (ganó)' })
-    expect(chips).toContainEqual({ field: 'competition', value: 'un único licitador' })
-    expect(removeFromGroup(g, 'competition').max_bids).toBe('')
+    expect(chips).toContainEqual({ field: 'cypher', value: SOLO, label: 'Un solo licitador' })
+    expect(chips.filter((c) => c.field === 'cypher')).toHaveLength(1)                 // a blank condition is no filter
+    expect(removeFromGroup(g, 'cypher', SOLO).cypher).toEqual([{ label: '', where: ' ' }])
     expect(removeFromGroup(g, 'company', 'B1').company).toEqual([])
     const sent = cleanGroup(g)
     expect(sent).not.toHaveProperty('company')
-    expect(sent).not.toHaveProperty('max_bids')
+    expect(sent).not.toHaveProperty('cypher')
   })
 })
 
@@ -138,14 +146,36 @@ describe('OrgPicker', () => {
   })
 })
 
-describe('OrgSearch', () => {
+describe('OrgListPicker', () => {
+  beforeEach(() => vi.useRealTimers())
+
+  it('adds with the plus button, keeps the results open and lists the chosen ones apart', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<OrgListPicker label="Órganos" value={[]} onChange={onChange} kind="authority" />)
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Órganos' }), { target: { value: 'madrid' } })
+    const add = await screen.findAllByRole('button', { name: /^Añadir / })
+    fireEvent.click(add[0])
+    const picked = onChange.mock.calls[0][0]
+    expect(picked).toHaveLength(1)
+    rerender(<OrgListPicker label="Órganos" value={picked} onChange={onChange} kind="authority" />)
+    expect(screen.getByRole('searchbox')).toHaveValue('madrid')        // the search stays
+    expect(screen.getAllByRole('button', { name: `Quitar ${picked[0].name}` })).toHaveLength(2)  // in results and in the list
+  })
+})
+
+describe('SearchBar on companies and authorities', () => {
   it('narrows to a scope that becomes the button, and the button takes the highlighted suggestion', async () => {
     const { lookup } = await import('./redApi.js')
     const onPick = vi.fn()
-    render(<OrgSearch onPick={onPick}><button type="button">Extra</button></OrgSearch>)
+    function Bar() {
+      const [scope, setScope] = React.useState('all')
+      return <SearchBar scope={scope} onScope={setScope} onPick={onPick}><button type="button">Extra</button></SearchBar>
+    }
+    render(<Bar />)
     expect(screen.getByRole('button', { name: 'Extra' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Licitaciones/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Órganos/ }))
-    expect(screen.getByRole('button', { name: /En todo/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Empresas y órganos/ })).toBeInTheDocument()
     const box = screen.getByRole('combobox', { name: /solo órganos/ })
     fireEvent.change(box, { target: { value: 'madrid' } })
     await screen.findAllByRole('option')
@@ -210,7 +240,7 @@ describe('RedApp', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Limpiar/ })) })
     expect(screen.queryByRole('navigation', { name: 'Lo cargado en la red' })).toBeNull()
-    expect(screen.getByRole('heading', { level: 2, name: /Explora la red/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull()                 // no graph, and no explanation
     expect(window.location.hash).toBe('#/red')
   })
 
@@ -227,7 +257,7 @@ describe('RedApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Filtros/ }))
     const dialog = screen.getByRole('dialog', { name: 'Filtros de la red' })
-    for (const tab of ['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Adjudicación', 'Importe', 'Tipo', 'Procedimiento', 'Competencia']) {
+    for (const tab of ['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Adjudicación', 'Importe', 'Tipo', 'Procedimiento', 'Avanzado']) {
       expect(within(dialog).getByRole('button', { name: new RegExp(`^${tab}`) })).toBeInTheDocument()
     }
     expect(within(dialog).queryByRole('button', { name: /^Estado/ })).toBeNull()       // the graph only holds awarded contracts
@@ -249,16 +279,18 @@ describe('RedApp', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Añadir SERVICIOS SA a la red' })) })
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: { date_from: '2025-01-01', authority_name: 'madrid' } }))
 
-    // By hand: single bidder, list authorities.
+    expect(within(dialog).queryByRole('button', { name: /^Competencia/ })).toBeNull()
+
+    // By hand: single bidder (a Cypher condition in Avanzado), list authorities.
     fireEvent.click(screen.getByRole('button', { name: /Filtros/ }))
     const d2 = screen.getByRole('dialog', { name: 'Filtros de la red' })
-    fireEvent.click(within(d2).getByRole('button', { name: /^Competencia/ }))
-    fireEvent.click(within(d2).getByRole('button', { name: /un único licitador/ }))
+    fireEvent.click(within(d2).getByRole('button', { name: /^Avanzado/ }))
+    fireEvent.click(within(d2).getByRole('button', { name: 'Un solo licitador' }))
     fireEvent.click(within(d2).getByRole('radio', { name: /Órganos/ }))
     await act(async () => { fireEvent.click(within(d2).getByRole('button', { name: 'Listar órganos' })) })
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ entity: 'authority', max_bids: 1, date_from: '2025-01-01', authority_name: 'madrid' }), 50)
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ entity: 'authority', ...SOLO_F, date_from: '2025-01-01', authority_name: 'madrid' }), 50)
     expect(await screen.findByText('Ayuntamiento de Madrid')).toBeInTheDocument()
-    expect(screen.getByText('un único licitador')).toBeInTheDocument()
+    expect(screen.getAllByText('Un solo licitador').length).toBeGreaterThan(0)
   })
   it('clears leftover filters when arriving from outside the network, and keeps them within it', async () => {
     const { neighbourhood } = await import('./redApi.js')
@@ -267,15 +299,15 @@ describe('RedApp', () => {
     await act(async () => { render(<RedApp />) })
     fireEvent.click(screen.getByRole('button', { name: /Filtros/ }))
     const d = screen.getByRole('dialog', { name: 'Filtros de la red' })
-    fireEvent.click(within(d).getByRole('button', { name: /^Competencia/ }))
-    fireEvent.click(within(d).getByRole('button', { name: /un único licitador/ }))
+    fireEvent.click(within(d).getByRole('button', { name: /^Avanzado/ }))
+    fireEvent.click(within(d).getByRole('button', { name: 'Un solo licitador' }))
     await act(async () => { fireEvent.click(within(d).getByRole('button', { name: 'Aplicar a la red' })) })
-    expect(screen.getByText('un único licitador')).toBeInTheDocument()
+    expect(screen.getByText('Un solo licitador')).toBeInTheDocument()
 
     // Within the network: the filter stays and goes with the load.
     await act(async () => { window.location.hash = redHref('contract', 'c1'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Limpieza de colegios' })).toBeInTheDocument())
-    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: { max_bids: 1 } }))
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: SOLO_F }))
 
     // Off to the search, then a link back to a company: the filter is cleared before it is loaded.
     await act(async () => { window.location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
@@ -283,10 +315,78 @@ describe('RedApp', () => {
     await act(async () => { window.location.hash = redHref('company', 'A2'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'SERVICIOS SA' })).toBeInTheDocument())
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: {} }))
-    expect(neighbourhood).not.toHaveBeenCalledWith(expect.objectContaining({ filter: { max_bids: 1 } }))
-    expect(screen.queryByText('un único licitador')).toBeNull()
+    expect(neighbourhood).not.toHaveBeenCalledWith(expect.objectContaining({ filter: SOLO_F }))
+    expect(screen.queryByText('Un solo licitador')).toBeNull()
     const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
+  })
+})
+
+describe('the Avanzado tab', () => {
+  it('writes Cypher conditions, adds the examples and checks them on the server', async () => {
+    const { check } = await import('./redApi.js')
+    const { default: CypherConditions } = await import('./CypherConditions.jsx')
+    function Host() {
+      const [v, setV] = React.useState([])
+      return <><CypherConditions value={v} onChange={setV} /><output data-testid="v">{JSON.stringify(v)}</output></>
+    }
+    render(<Host />)
+    const value = () => JSON.parse(screen.getByTestId('v').textContent)
+    fireEvent.click(screen.getByRole('button', { name: /^Su órgano tuvo contratos en/ }))
+    expect(value()[0].where).toMatch(/\(a\)-\[:TENDERED\]->\(c2:Contract\)/)
+    expect(screen.getByRole('button', { name: /^Su órgano tuvo contratos en/ })).toBeDisabled()     // once is enough
+
+    fireEvent.click(screen.getByRole('button', { name: /Añadir condición/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Nombre de la condición 2' }), { target: { value: 'Raro' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Cypher de la condición 2' }), { target: { value: 'ct.x = = 1' } })
+    expect(value()[1]).toEqual({ label: 'Raro', where: 'ct.x = = 1' })
+    check.mockResolvedValueOnce({ ok: false, message: "Invalid input '='" })
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Comprobar/ })[1]) })
+    expect(check).toHaveBeenCalledWith('ct.x = = 1')
+    expect(screen.getByText("Invalid input '='")).toBeInTheDocument()
+    check.mockResolvedValueOnce({ ok: true, where: value()[0].where })
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /Comprobar/ })[0]) })
+    expect(screen.getByText('Condición válida.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la condición 2' }))
+    expect(value()).toHaveLength(1)
+  })
+})
+
+describe('rings around the expanded node', () => {
+  const build = (center, ns, es) => {
+    const nodes = ns.map(([id, kind]) => ({ id, kind, r: 6, deg: 1 }))
+    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
+    const links = es.map(([src, dst, outcome]) => ({ src, dst, outcome }))
+    const c = byId[center]; c.x = 0; c.y = 0
+    return { c, nodes, links, byId }
+  }
+  const dist = (n) => Math.hypot(n.tx, n.ty)
+
+  it('puts an authority\'s contracts on the first ring and their companies further out', () => {
+    const { c, nodes, links, byId } = build('a', [['a', 'authority'], ['k1', 'contract'], ['k2', 'contract'], ['k3', 'contract'], ['co', 'company']],
+      [['a', 'k1'], ['a', 'k2'], ['a', 'k3'], ['co', 'k1', 'won']])
+    const placed = rings(c, nodes, links, byId)
+    expect([...placed].sort()).toEqual(['a', 'co', 'k1', 'k2', 'k3'])
+    const r1 = dist(byId.k1)
+    expect(dist(byId.k2)).toBeCloseTo(r1); expect(dist(byId.k3)).toBeCloseTo(r1)
+    expect(dist(byId.co)).toBeGreaterThan(r1)
+    // the company faces its contract
+    expect(Math.atan2(byId.co.ty, byId.co.tx)).toBeCloseTo(Math.atan2(byId.k1.ty, byId.k1.tx))
+  })
+
+  it('grows the ring with how many it holds', () => {
+    const many = Array.from({ length: 120 }, (_, i) => [`k${i}`, 'contract'])
+    const { c, nodes, links, byId } = build('a', [['a', 'authority'], ...many], many.map(([id]) => ['a', id]))
+    rings(c, nodes, links, byId)
+    expect(dist(byId.k0)).toBeGreaterThan(200)
+  })
+
+  it('puts a contract\'s authority and companies on one ring', () => {
+    const { c, nodes, links, byId } = build('k', [['k', 'contract'], ['a', 'authority'], ['w', 'company'], ['b', 'company']],
+      [['a', 'k'], ['w', 'k', 'won'], ['b', 'k', 'lost']])
+    rings(c, nodes, links, byId)
+    expect(dist(byId.w)).toBeCloseTo(dist(byId.a)); expect(dist(byId.b)).toBeCloseTo(dist(byId.a))
   })
 })

@@ -149,7 +149,7 @@ def test_find_companies_counts_won_unless_bids_are_asked_for(api):
 
 
 def test_find_single_bidder_works_and_contracts(api):
-    out = api.find({"filter": {"entity": "contract", "max_bids": 1, "contract_type": ["3"], "nuts": ["ES61"]}})
+    out = api.find({"filter": {"entity": "contract", "cypher": [{"label": "solo", "where": "EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }"}], "contract_type": ["3"], "nuts": ["ES61"]}})
     assert [r["id"] for r in out["results"]] == ["c3"]
     assert ids(api.find({"filter": {"entity": "contract", "amount_min": 2000}})["results"]) == {"c3": 1}
 
@@ -180,7 +180,7 @@ def test_find_refuses_a_filter_without_entity_or_wrong(api):
         {"amount_min": 1, "amount_max": 1e9, "sort": "amount"}, {"cpv": ["45", "9091"], "nuts": ["ES"]},
         {"contract_type": ["1", "2", "3"], "procedure": ["1", "3", "6"]}, {"authority_ids": ["L01280796"]},
         {"company_nifs": ["B12345678"], "role": "any"}, {"company_nifs": ["B12345678"], "role": "bid"},
-        {"max_bids": 1, "min_bids": 1}, {"name": "limpieza madrid"}, {"authority_name": "madrid"},
+        {"cypher": ["EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }", "COUNT { (ct)-[:HAS_LOT]->(:Lot) } >= 1"]}, {"name": "limpieza madrid"}, {"authority_name": "madrid"},
         {"company_name": "limpiezas", "role": "won"}, {"company_name": "servicios", "role": "bid"}, {"is_ute": True, "include_bids": True, "min_contracts": 2},
     ]])
 def test_every_filter_runs_on_neo4j(api, spec):
@@ -203,3 +203,21 @@ def test_nl_endpoint_runs_what_the_model_understood(api, monkeypatch):
     assert out["kind"] == "filter" and ids(out["results"]) == {"L01280796": 2}
     monkeypatch.setattr(nl_filter, "ask_model", lambda text, today: {"kind": "reject", "message": "Solo filtro."})
     assert api.natural_language({"text": "borra todo"}) == {"kind": "reject", "message": "Solo filtro."}
+
+
+def test_cypher_conditions_run_read_only_and_are_checked(api):
+    import graph_api
+    active_2025 = ("EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE EXISTS { MATCH (a)-[:TENDERED]->(c2:Contract) "
+                   "WHERE coalesce(c2.award_date, c2.publication_date) >= '2025-01-01' } }")
+    out = api.find({"filter": {"entity": "authority", "cypher": [{"label": "activo", "where": active_2025}]}})
+    assert ids(out["results"]) == {"L01280796": 2} and out["description"][-1] == "activo"
+    nb = api.neighbourhood(kind="authority", id="L01280796", limit=40, bidders=True,
+                           filter='{"cypher": ["COUNT { (ct)-[:HAS_LOT]->(:Lot) } >= 0"]}')
+    assert nb["filtered"] is True
+    assert graph_api.check({"where": active_2025}) == {"ok": True, "where": active_2025}
+    bad = graph_api.check({"where": "ct.x = = 1"})
+    assert bad["ok"] is False and bad["message"]
+    assert graph_api.check({"where": "EXISTS { MATCH (n) DETACH DELETE n }"})["ok"] is False
+    with graph_api.read_session() as s:              # the session itself refuses writes
+        with pytest.raises(Exception):
+            s.run("CREATE (:Probe)").consume()

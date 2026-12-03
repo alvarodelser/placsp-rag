@@ -5,11 +5,15 @@
 // which contracts are drawn and lists entities to add, also from a sentence (search-api/nl_filter.py).
 // Route: #/red/<contract|authority|company>/<id> adds that node. The panel beside the graph says the same
 // as the picture in words and links, so the page works with a keyboard and a screen reader alone.
+// Inside the buscador (App) the page has no header of its own: `host` gives the header's slots, where its
+// tools (Filtros, Limpiar) and the trail of what was loaded go while it is `active`, and `pickRef`, which the
+// buscador's search bar calls with the company or authority picked. Without `host` it draws its own header.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useHash } from '../pilot/route.js'
 import { money } from '../format.js'
 import { Network, LoaderCircle, Plus, Trash2, Funnel, X } from '../icons.js'
-import OrgSearch from './OrgSearch.jsx'
+import SearchBar from '../components/SearchBar.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import ActiveFilters from '../components/ActiveFilters.jsx'
@@ -21,8 +25,9 @@ import './red.css'
 const LIMITS = [20, 40, 100, 200]
 const REPLAY = 12          // loads redone when the filter changes, latest first
 
-export default function RedApp() {
+export default function RedApp({ host }) {
   const hash = useHash()
+  const [scope, setScope] = useState('all')        // the bar's scope, when the page draws its own
   const route = parseRed(hash)
   const [graph, setGraph] = useState(null)
   const [selected, setSelected] = useState(null)
@@ -164,40 +169,55 @@ export default function RedApp() {
   const last = loads[loads.length - 1]
   const nFilters = activeFilterList(applied.groups[0]).length + Object.keys(extra).length
   const extraChips = Object.entries(extra).map(([k, v]) => [k, `${k === 'authority_name' ? 'Órgano' : 'Empresa'} «${v}»`])
+  const pick = (o) => load({ kind: o.kind, key: o.id, name: o.name })
+  if (host?.pickRef) host.pickRef.current = pick
+
+  const tools = (
+    <>
+      <button type="button" className="filtros-btn" aria-haspopup="dialog" onClick={() => openFilters()}>
+        <Funnel size={18} aria-hidden="true" /> Filtros{nFilters ? <span className="filtros-badge" aria-label={`${nFilters} activos`}>{nFilters}</span> : null}
+      </button>
+      <button type="button" className="filtros-btn" onClick={clear} disabled={!graph && !loads.length}>
+        <Trash2 size={18} aria-hidden="true" /> Limpiar
+      </button>
+    </>
+  )
+  const trail = loads.length > 0 && (
+    <nav className={`red-trail ${host ? '' : 'red-wrap'}`} aria-label="Lo cargado en la red">
+      <ol>{loads.slice(-10).map((t) => (
+        <li key={t.id}>
+          <button type="button" className={t.id === selected ? 'on' : ''} aria-current={t.id === selected ? 'true' : undefined}
+            onClick={() => setSelected(t.id)}><i className={`kind-mark k-${t.kind}`} aria-hidden="true" />{t.name}</button>
+        </li>
+      ))}</ol>
+      <span className="red-mem">{graph?.nodes.length || 0} de {CACHE_MAX} entidades en memoria</span>
+    </nav>
+  )
 
   return (
     <div className="red">
       <a className="skip" href="#red-panel" onClick={(e) => { e.preventDefault(); document.getElementById('red-panel')?.focus() }}>
         Saltar al listado
       </a>
-      <header>
-        <div className="red-wrap red-head">
-          <div className="brand">
-            <h1><Network size={18} aria-hidden="true" /> Red de contratación</h1>
-            <div className="sub">Quién adjudica, quién gana y quién licita</div>
+      {host ? (
+        host.active && <>
+          {host.toolsEl && createPortal(tools, host.toolsEl)}
+          {host.trailEl && trail && createPortal(trail, host.trailEl)}
+        </>
+      ) : (
+        <header>
+          <div className="red-wrap red-head">
+            <div className="brand">
+              <h1><Network size={18} aria-hidden="true" /> Red de contratación</h1>
+              <div className="sub">Quién adjudica, quién gana y quién licita</div>
+            </div>
+            <SearchBar scope={scope} onScope={(k) => k !== 'contract' && setScope(k)} onPick={pick} autoFocus={!route.kind}>
+              {tools}
+            </SearchBar>
           </div>
-          <OrgSearch onPick={(o) => load({ kind: o.kind, key: o.id, name: o.name })} autoFocus={!route.kind}>
-            <button type="button" className={`btn ghost red-tool ${nFilters ? 'on' : ''}`} aria-haspopup="dialog"
-              onClick={() => openFilters()}>
-              <Funnel size={15} aria-hidden="true" /> Filtros{nFilters ? <span className="red-badge" aria-label={`${nFilters} activos`}>{nFilters}</span> : null}
-            </button>
-            <button type="button" className="btn ghost red-tool" onClick={clear} disabled={!graph && !loads.length}>
-              <Trash2 size={15} aria-hidden="true" /> Limpiar
-            </button>
-          </OrgSearch>
-        </div>
-        {loads.length > 0 && (
-          <nav className="red-wrap red-trail" aria-label="Lo cargado en la red">
-            <ol>{loads.slice(-10).map((t) => (
-              <li key={t.id}>
-                <button type="button" className={t.id === selected ? 'on' : ''} aria-current={t.id === selected ? 'true' : undefined}
-                  onClick={() => setSelected(t.id)}><i className={`kind-mark k-${t.kind}`} aria-hidden="true" />{t.name}</button>
-              </li>
-            ))}</ol>
-            <span className="red-mem">{graph?.nodes.length || 0} de {CACHE_MAX} entidades en memoria</span>
-          </nav>
-        )}
-      </header>
+          {trail}
+        </header>
+      )}
 
       <main className="red-wrap">
         <p className="sr-only" role="status" aria-live="polite">
@@ -221,7 +241,6 @@ export default function RedApp() {
         )}
         <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
         {msg && <div className={msg.type === 'error' ? 'err' : 'red-note'} role={msg.type === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
-        {!graph && !busy && <Landing />}
         {!graph && busy && <div className="red-loading"><LoaderCircle size={28} className="spinner" aria-hidden="true" /> Cargando la red…</div>}
         {graph && (
           <div className="red-layout">
@@ -249,20 +268,6 @@ export default function RedApp() {
         )}
       </main>
     </div>
-  )
-}
-
-function Landing() {
-  return (
-    <section className="red-landing">
-      <h2>Explora la red de una empresa, un órgano o un contrato</h2>
-      <ul>
-        <li>Busca una <b>empresa</b> o un <b>órgano de contratación</b> arriba: se añade a la red con sus contratos.</li>
-        <li><b>Pulsa un nodo</b> para cargar sus vecinos. La red crece y recuerda hasta {CACHE_MAX} entidades; cada búsqueda nueva se suma a lo que hay y <b>Limpiar</b> empieza de cero.</li>
-        <li>En <b>Filtros</b>, los mismos que en la búsqueda de licitaciones más Empresa y Competencia: restringen los contratos que dibuja la red, o listan órganos, empresas o contratos para añadirlos. También puedes escribir el filtro con palabras.</li>
-      </ul>
-      <p className="sub">Las ofertas no adjudicatarias proceden de las resoluciones de adjudicación y aún se están incorporando: no todos los contratos las tienen.</p>
-    </section>
   )
 }
 

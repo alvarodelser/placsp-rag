@@ -1,5 +1,5 @@
 // search-ui/src/red/useOrgLookup.js — suggestions of companies and authorities as the reader types, for
-// the comboboxes that pick them (OrgPicker in the filters, OrgSearch on the network page): debounced,
+// the comboboxes that pick them (OrgPicker in the filters, the buscador's SearchBar on companies and authorities): debounced,
 // cancelled when the text changes, with ↑/↓/Enter/Esc and the words a screen reader announces.
 import { useEffect, useState } from 'react'
 import { lookup } from './redApi.js'

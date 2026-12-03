@@ -1,7 +1,7 @@
 // search-ui/src/icons.js — central Lucide icon re-exports (one place to swap the icon set)
 export {
   Search, SlidersHorizontal, ThumbsUp, X, ChevronRight, ChevronDown, LoaderCircle,
-  MapPin, Calendar, Euro, Layers, ListChecks, Scale, Gavel, Building2, Landmark,
+  MapPin, Calendar, Euro, Layers, ListChecks, Scale, Gavel, Hammer, FileSignature, Building2, Landmark,
   // Status lifecycle icons
   Megaphone, Hourglass, CircleCheck, CircleX, Ban, Archive,
   // Category / procedure icons
@@ -16,5 +16,5 @@ export {
   Check, ChevronLeft, Plus,
   // User space
   Bell, BellOff, BellPlus, KeyRound, Trash2, Download, Send, Pencil, Clock, ShieldCheck, ExternalLink, UserRound, Monitor,
-  History, House, Sparkles, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
+  History, House, Sparkles, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
 } from 'lucide-react'

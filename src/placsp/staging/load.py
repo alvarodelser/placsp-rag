@@ -84,10 +84,13 @@ def to_record(t: dict, rows: dict, L: Labels) -> ProcurementRecord:
     cpv = list(dict.fromkeys((t["cpv"] or []) + [c for l in lots for c in (l["cpv"] or [])]))
     w0 = winners[0] if winners else {}
     parents = [n for n in (t["auth_parent_names"] or []) if n]
+    # Encargos a medios propios have no bidding stage: the feed leaves every one at PUB ("en plazo")
+    # even once formalised, so they read as Resuelta instead of open.
+    status = "RES" if t["channel"] == "propios" and t["status_code"] == "PUB" else t["status_code"]
     rec = ProcurementRecord(
         syndication_id=t["entry_id"], category=t["channel"], updated=t["updated"],
         expediente=t["folder_id"], title=t["name"],
-        status_code=t["status_code"], status_label=L(LISTS["status"], t["status_code"]),
+        status_code=status, status_label=L(LISTS["status"], status),
         status_history=[StatusEvent(h["status_code"], _date(h["first_seen"]))
                         for h in sorted(rows["status_history"], key=lambda h: h["first_seen"] or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc))],
         result_code=_first(results, "result_code"),

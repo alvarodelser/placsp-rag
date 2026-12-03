@@ -3,7 +3,7 @@
 // suggestions is announced. Two uses (keep these props stable: the search filters use the multi one):
 //   single: <OrgPicker onPick={(org) => …} />
 //   multi:  <OrgPicker value={[{kind, id, name}]} onChange={…} kind="company" />   (a filter: chosen ones are chips)
-// The network page's own search bar is OrgSearch, on the same suggestions (useOrgLookup).
+// The buscador's search bar (components/SearchBar) picks them too, on the same suggestions (useOrgLookup).
 import { useId, useRef } from 'react'
 import { KIND } from './model.js'
 import useOrgLookup, { orgFacts } from './useOrgLookup.js'

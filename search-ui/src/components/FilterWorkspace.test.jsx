@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { useState } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import FilterWorkspace from './FilterWorkspace.jsx'
-import { EMPTY, EMPTY_GROUP } from '../filters.js'
+import { EMPTY, EMPTY_GROUP, fmtDay } from '../filters.js'
 
 const base = {
   state: EMPTY, setState: () => {}, groupIndex: 0, setGroupIndex: () => {},
@@ -103,17 +103,18 @@ describe('FilterWorkspace', () => {
     const g = last.groups[0]
     expect((Date.parse(g.pub_to) - Date.parse(g.pub_from)) / 86400000).toBe(7)
     expect(screen.getByRole('button', { name: 'Última semana' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByLabelText('Publicación: desde')).toHaveValue(g.pub_from)
+    expect(screen.getByRole('button', { name: /^Inicio:/ })).toHaveTextContent(fmtDay(g.pub_from))
     fireEvent.click(screen.getByRole('button', { name: 'Último día' }))
     expect((Date.parse(last.groups[0].pub_to) - Date.parse(last.groups[0].pub_from)) / 86400000).toBe(1)
     expect(screen.getByRole('button', { name: 'Última semana' })).toHaveAttribute('aria-pressed', 'false')
   })
 
-  it('publicación dates can be typed, to the day', () => {
+  it('publicación dates can be typed in the calendar, to the day', () => {
     let last
     render(<Host spy={(s) => { last = s }} />)
     fireEvent.click(screen.getByRole('button', { name: /^Publicación/ }))
-    fireEvent.change(screen.getByLabelText('Publicación: desde'), { target: { value: '2026-03-17' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Inicio:/ }))
+    fireEvent.change(screen.getByLabelText('Inicio, escribe la fecha'), { target: { value: '17032026' } })
     expect(last.groups[0].pub_from).toBe('2026-03-17')
     expect(last.groups[0].pub_to).toBe('')
   })

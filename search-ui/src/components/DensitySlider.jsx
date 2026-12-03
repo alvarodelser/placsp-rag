@@ -1,5 +1,6 @@
 import { useId, useRef, useState, useEffect, useCallback } from 'react'
 import { densityPath } from '../density.js'
+import useLoadingDensity from './useLoadingDensity.js'
 
 const W = 1000, H = 48
 
@@ -14,6 +15,8 @@ const W = 1000, H = 48
  *   toPos          — (rawValue, min, max) => 0..1  (defaults to linear)
  *   toValue        — (pos 0..1, min, max) => rawValue (defaults to linear)
  *   onChange       — ({ low, high }) called on each pointer move
+ *   loading        — counts are being fetched: a random volume sweeps the sparkline until they arrive
+ *   renderValue    — optional (side 'low'|'high', raw, text) => node, to replace the value pills
  */
 export default function DensitySlider({
   min, max, low, high, density = [], onChange,
@@ -22,6 +25,7 @@ export default function DensitySlider({
   toValue = (p, lo, hi) => lo + Math.max(0, Math.min(1, p)) * (hi - lo),
   ticks = [],
   loading = false,
+  renderValue,
 }) {
   const uid = useId()
   const trackRef = useRef(null)
@@ -29,7 +33,7 @@ export default function DensitySlider({
 
   const lowPos  = toPos(low,  min, max)
   const highPos = toPos(high, min, max)
-  const d = densityPath(density, W, H)
+  const d = densityPath(useLoadingDensity(density, loading), W, H)
 
   // Compute position fraction from pointer event
   const fracFromEvent = useCallback((e) => {
@@ -70,8 +74,7 @@ export default function DensitySlider({
   }
 
   return (
-    <div className="density-slider">
-      {loading && <span className="ds-loading-dot" aria-hidden="true" />}
+    <div className={`density-slider${loading ? ' ds-loading' : ''}`} aria-busy={loading || undefined}>
       {/* Sparkline */}
       <svg className="density-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
         {/* Unselected dimmed area */}
@@ -133,8 +136,8 @@ export default function DensitySlider({
       )}
 
       <div className="ds-labels">
-        <span className="ds-val">{format(low)}</span>
-        <span className="ds-val">{format(high)}</span>
+        {renderValue ? renderValue('low', low, format(low)) : <span className="ds-val">{format(low)}</span>}
+        {renderValue ? renderValue('high', high, format(high)) : <span className="ds-val">{format(high)}</span>}
       </div>
     </div>
   )

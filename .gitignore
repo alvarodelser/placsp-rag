@@ -21,3 +21,6 @@ __pycache__/
 # Local Python env / build artifacts
 .venv/
 *.egg-info/
+
+# Playwright MCP session logs
+.playwright-mcp/

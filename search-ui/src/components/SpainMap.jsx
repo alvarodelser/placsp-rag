@@ -6,6 +6,14 @@ import { aggregateByLevel } from '../geo/nuts.js'
 import { X } from '../icons.js'
 
 const W = 460, H = 360
+const PAD = 8 // keeps the Ceuta/Melilla dots inside the viewBox
+// Canary Islands are drawn at mainland scale in an inset in the empty sea
+// south of Valencia/Murcia, not at their real position off Morocco.
+const INSET = { x0: 282, y0: 282, x1: W - 4, y1: H - 4 }
+const DOT_R = 6
+
+const isCanary = (f) => f.id.startsWith('ES7')
+const isCity = (f) => f.id.startsWith('ES63') || f.id.startsWith('ES64') // Ceuta, Melilla
 
 function shade(n, max) {
   if (!n) return 'var(--bg)'
@@ -26,14 +34,27 @@ export default function SpainMap({ value, counts, onChange }) {
   const byLevel = useMemo(() => aggregateByLevel(counts || {}, level), [counts, level])
   const max = Math.max(1, ...Object.values(byLevel))
 
-  const { pathFn, centroids } = useMemo(() => {
-    const proj = geoMercator().fitSize([W, H], fc)
-    const pathFn = geoPath(proj)
+  const { pathOf, centroids } = useMemo(() => {
+    const mainland = { type: 'FeatureCollection', features: fc.features.filter((f) => !isCanary(f)) }
+    const canary = { type: 'FeatureCollection', features: fc.features.filter(isCanary) }
+    const mainProj = geoMercator().fitExtent([[PAD, PAD], [W - PAD, H - PAD]], mainland)
+
+    // Same scale as the mainland, translated so the islands sit centred in the inset
+    const canProj = geoMercator().scale(mainProj.scale()).translate([0, 0])
+    const [[bx0, by0], [bx1, by1]] = geoPath(canProj).bounds(canary)
+    canProj.translate([
+      (INSET.x0 + INSET.x1) / 2 - (bx0 + bx1) / 2,
+      (INSET.y0 + INSET.y1) / 2 - (by0 + by1) / 2,
+    ])
+
+    const mainPath = geoPath(mainProj)
+    const canPath = geoPath(canProj)
+    const projOf = (f) => (isCanary(f) ? canProj : mainProj)
     const centroids = {}
     fc.features.forEach((f) => {
-      centroids[f.id] = proj(geoCentroid(f))
+      centroids[f.id] = projOf(f)(geoCentroid(f))
     })
-    return { pathFn, centroids }
+    return { pathOf: (f) => (isCanary(f) ? canPath : mainPath)(f), centroids }
   }, [fc])
 
   const toggle = (id) =>
@@ -50,28 +71,37 @@ export default function SpainMap({ value, counts, onChange }) {
         <button type="button" className={level === 3 ? 'on' : ''} onClick={() => setLevel(3)}>Provincias</button>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="sm-svg">
+        <rect
+          className="sm-inset"
+          x={INSET.x0} y={INSET.y0}
+          width={INSET.x1 - INSET.x0} height={INSET.y1 - INSET.y0}
+          rx={6}
+        />
         {fc.features.map((f) => {
-          const d = pathFn(f)
-          if (!d) return null
           const n = byLevel[f.id]
           const c = centroids[f.id]
           const label = fmtCount(n)
+          const city = isCity(f)
+          const d = city ? null : pathOf(f)
+          if (!city && !d) return null
+          if (city && !c) return null
+          const regionProps = {
+            className: `sm-region${city ? ' sm-city' : ''}${value.includes(f.id) ? ' sel' : ''}`,
+            fill: shade(n, max),
+            onClick: () => toggle(f.id),
+          }
+          const title = <title>{f.properties.name} · {n || 0} contratos</title>
           return (
             <g key={f.id}>
-              <path
-                d={d}
-                className={`sm-region${value.includes(f.id) ? ' sel' : ''}`}
-                fill={shade(n, max)}
-                onClick={() => toggle(f.id)}
-              >
-                <title>{f.properties.name} · {n || 0} contratos</title>
-              </path>
+              {city
+                ? <circle cx={c[0]} cy={c[1]} r={DOT_R} {...regionProps}>{title}</circle>
+                : <path d={d} {...regionProps}>{title}</path>}
               {label && c && n > labelThreshold && (
                 <text
-                  x={c[0]} y={c[1]}
-                  textAnchor="middle" dominantBaseline="middle"
+                  x={city ? c[0] + DOT_R + 3 : c[0]} y={c[1]}
+                  textAnchor={city ? 'start' : 'middle'} dominantBaseline="middle"
                   className="sm-region-label"
-                  style={{ pointerEvents: 'none', fontSize: labelSize, fill: n > max * 0.5 ? '#fff' : '#334155', fontWeight: 700 }}
+                  style={{ pointerEvents: 'none', fontSize: labelSize, fill: !city && n > max * 0.5 ? '#fff' : '#334155', fontWeight: 700 }}
                 >
                   {label}
                 </text>

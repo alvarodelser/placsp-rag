@@ -28,4 +28,6 @@ export const neighbourhood = ({ kind, id, limit = 40, filter }, signal) =>
 // {filter, description, cypher, results: [{kind, id, name, contracts, amount, last}]}
 export const find = (filter, limit = 50, signal) => req('/find', { body: { filter, limit }, signal })
 // {kind: 'filter', filter, description, message, cypher, results} | {kind: 'reject', message}
+// Whether a Cypher condition can go in a filter: {ok: true, where} | {ok: false, message}
+export const check = (where, signal) => req('/check', { body: { where }, signal })
 export const nl = (text, signal) => req('/nl', { body: { text, run: true, limit: 50 }, signal })

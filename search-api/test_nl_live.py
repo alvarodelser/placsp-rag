@@ -55,6 +55,13 @@ class Words:
     def __repr__(self): return f"Words({self.w})"
 
 
+class Cypher:
+    """Cypher conditions, one of which mentions all these fragments."""
+    def __init__(self, *frags): self.frags = frags
+    def __eq__(self, v): return isinstance(v, list) and any(all(f in c.get("where", "") for f in self.frags) for c in v)
+    def __repr__(self): return f"Cypher{self.frags}"
+
+
 CASES = [
     # entity + dates
     ("órganos que tuvieron contratos el año pasado", {"entity": "authority", "date_from": f"{LY}-01-01", "date_to": f"{LY}-12-31"}),
@@ -80,9 +87,10 @@ CASES = [
     ("empresas que ganaron obras en Andalucía", {"entity": "company", "contract_type": Has("3"), "nuts": Prefix("ES61")}),
     ("contratos en Cataluña de más de 2 millones", {"entity": "contract", "nuts": Prefix("ES51"), "amount_min": 2_000_000}),
     # competition, joint ventures, names, counts, order
-    ("contratos con un solo licitador", {"entity": "contract", "max_bids": 1}),
-    ("ayuntamientos con más contratos sin competencia", {"entity": "authority", "name": Words("ayuntamiento"), "max_bids": 1}),
-    ("contratos con al menos 10 ofertas", {"entity": "contract", "min_bids": 10}),
+    ("contratos con un solo licitador", {"entity": "contract", "cypher": Cypher("n_bids", "1")}),
+    ("ayuntamientos con más contratos sin competencia", {"entity": "authority", "name": Words("ayuntamiento"), "cypher": Cypher("n_bids")}),
+    ("contratos con al menos 10 ofertas", {"entity": "contract", "cypher": Cypher("n_bids", "10")}),
+    ("solo órganos que tuvieron contratos el año pasado, con todos sus contratos", {"entity": "authority", "cypher": Cypher("TENDERED", "-01-01")}),
     ("UTEs que ganaron contratos de obras", {"entity": "company", "is_ute": True, "contract_type": Has("3")}),
     ("hospitales con más de 50 contratos", {"entity": "authority", "name": Words("hospital"), "min_contracts": Between(50, 51)}),
     ("empresas que más dinero han ganado", {"entity": "company", "sort": "amount"}),
@@ -121,7 +129,11 @@ def _check(expect, out):
 @pytest.mark.parametrize("text,expect", CASES, ids=[c[0][:50] for c in CASES])
 def test_sentence(text, expect, record_property):
     t0 = time.monotonic()
-    out = nl.interpret(text, today=TODAY)
+    check = None
+    if os.getenv("NEO4J_PASSWORD"):                   # conditions the model writes are compiled, as the API does
+        import graph_api
+        check = graph_api.explain_cypher
+    out = nl.interpret(text, today=TODAY, check=check)
     record_property("seconds", round(time.monotonic() - t0, 2))
     print(f"\n{text!r}\n  → {out}")
     _check(expect, out)

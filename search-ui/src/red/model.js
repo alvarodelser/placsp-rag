@@ -133,7 +133,7 @@ export function groupToGraphFilter(g = {}) {
     role: g.company?.length ? g.company_role || 'any' : undefined,
     date_from: g.pub_from, date_to: g.pub_to,
     amount_min: lo > B_LO ? lo : undefined, amount_max: hi != null && hi < B_HI ? hi : undefined,
-    max_bids: num(g.max_bids), min_bids: num(g.min_bids),
+    cypher: (g.cypher || []).filter((c) => c.where?.trim()).map(({ label, where }) => ({ label, where })),
   }
   return Object.fromEntries(Object.entries(f).filter(([, v]) => nonEmpty(v)))
 }
@@ -147,7 +147,7 @@ export function graphFilterToGroup(f = {}) {
     cpv: f.cpv || [], nuts: f.nuts || [], contract_type: f.contract_type || [], procedure: f.procedure || [],
     authority: f.authority_ids || [], company: f.company_nifs || [], company_role: f.role || 'any',
     pub_from: s(f.date_from), pub_to: s(f.date_to), budget_min: s(f.amount_min), budget_max: s(f.amount_max),
-    max_bids: s(f.max_bids), min_bids: s(f.min_bids),
+    cypher: f.cypher || [],
   }
   const pick = (keys) => Object.fromEntries(keys.filter((k) => nonEmpty(f[k])).map((k) => [k, f[k]]))
   return { group, listing: pick(LISTING), extra: pick(EXTRA) }

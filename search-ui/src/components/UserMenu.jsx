@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useAuth } from '../AuthContext.jsx'
 import { LogOut, Network, UserRound, Bell, Bookmark } from '../icons.js'
 import { goAccount } from './account/route.js'
+import Avatar from './Avatar.jsx'
 
 export default function UserMenu() {
   const { user, logout } = useAuth()
@@ -20,7 +21,6 @@ export default function UserMenu() {
 
   if (!user) return null
 
-  const initial = (user.display_name || user.email || '?')[0].toUpperCase()
   const go = (tab) => () => { setOpen(false); goAccount(tab) }
 
   return (
@@ -32,7 +32,7 @@ export default function UserMenu() {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span className="user-avatar">{initial}</span>
+        <Avatar name={user.display_name || user.email} size={32} />
         <span className="user-name">{user.display_name || user.email}</span>
       </button>
 

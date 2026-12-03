@@ -18,6 +18,8 @@ import { useAuth } from './AuthContext.jsx'
 import { SlidersHorizontal, LoaderCircle, BellPlus } from './icons.js'
 import PilotApp from './pilot/PilotApp.jsx'
 import { isPilot, useHash } from './pilot/route.js'
+import RedApp from './red/RedApp.jsx'
+import { isRed } from './red/model.js'
 
 const K = 15
 
@@ -68,6 +70,24 @@ export default function App() {
   const [saveSearchOpen, setSaveSearchOpen] = useState(false)
   const didRun = useRef(false)
   const hash = useHash()
+
+  // The contracting network (#/red) is a scope of the same search bar: picking "Empresas" or "Órganos" above
+  // it keeps the header and the bar, and the page below becomes the network. The network stays mounted once
+  // seen, hidden on the other pages, so its graph is still there when the reader comes back; the contract
+  // results stay too, hidden while the network is open.
+  const red = isRed(hash)
+  const [orgScope, setOrgScope] = useState('all')
+  const [seenRed, setSeenRed] = useState(red)
+  const lastRed = useRef('#/red')
+  const pickRef = useRef(null)
+  const [toolsEl, setToolsEl] = useState(null)
+  const [trailEl, setTrailEl] = useState(null)
+  useEffect(() => { if (red) { lastRed.current = hash; setSeenRed(true) } }, [hash, red])
+  function changeScope(k) {
+    if (k === 'contract') { if (red) goSearch(); return }
+    setOrgScope(k)
+    if (!red) window.location.hash = lastRed.current
+  }
 
   // Only the latest search may show its results: a slower earlier one (the default search at
   // sign-in, say) must not overwrite a saved search opened from an email link.
@@ -143,9 +163,15 @@ export default function App() {
   if (user === null) {
     return <AuthPage />
   }
-  if (isPilot(hash)) return <PilotApp />
-  if (isAccount(hash)) {
-    return (
+  const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
+  const network = seenRed && (
+    <div hidden={!red || page !== 'search'}>
+      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef }} />
+    </div>
+  )
+  if (page === 'pilot') return <><PilotApp />{network}</>
+  if (page === 'account') {
+    return <>
       <AccountApp
         tab={accountTab(hash)}
         onOpenSearch={(sub) => {
@@ -156,7 +182,8 @@ export default function App() {
           goSearch(); run(0, f, t)
         }}
       />
-    )
+      {network}
+    </>
   }
 
   const nActive = countActive(filters)
@@ -166,17 +193,21 @@ export default function App() {
 
   return (
     <>
+      <>
       <header>
         <div className="wrap">
           <div className="header-top">
             <div className="brand">
-              <h1>Búsqueda de licitaciones · PLACSP</h1>
-              <div className="sub">Contratación del sector público — búsqueda y filtros</div>
+              <h1>{red ? 'Red de contratación · PLACSP' : 'Búsqueda de licitaciones · PLACSP'}</h1>
+              <div className="sub">{red ? 'Quién adjudica, quién gana y quién licita' : 'Contratación del sector público — búsqueda y filtros'}</div>
             </div>
             <UserMenu />
           </div>
-          <SearchBar value={term.text} onSearch={searchFor} busy={state.status === 'loading'}>
-            <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')}
+          <SearchBar scope={red ? orgScope : 'contract'} onScope={changeScope}
+            value={term.text} onSearch={searchFor} busy={state.status === 'loading'}
+            onPick={(o) => pickRef.current?.(o)}>
+            <span ref={setToolsEl} className="ss-tools" />
+            {!red && <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')}
               title={multiGroup
                 ? filters.groups.map((g, i) => `${groupName(i)}: ${activeFilterList(g).length} criterio(s)`).join(' · ')
                 : 'Filtros'}>
@@ -187,12 +218,13 @@ export default function App() {
                     aria-label={`${groupName(i)}: ${activeFilterList(g).length} criterios`}>{activeFilterList(g).length}</span>
                 ))
                 : nActive > 0 && <span className="filtros-badge">{nActive}</span>}
-            </button>
+            </button>}
           </SearchBar>
+          <div ref={setTrailEl} />
         </div>
       </header>
 
-      <main>
+      <main hidden={red}>
         <div className="wrap layout">
           <section className="results">
             <ActiveFilters
@@ -281,6 +313,8 @@ export default function App() {
           )}
         </div>
       </main>
+      </>
+      {network}
     </>
   )
 }

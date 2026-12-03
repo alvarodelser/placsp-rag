@@ -40,3 +40,9 @@ def test_unparseable_date_is_dropped():
     rec.submission_deadline = "no-es-fecha"
     _, props = render(rec)
     assert "submission_deadline" not in props
+
+
+def test_encargos_a_medios_propios_read_as_resuelta_not_en_plazo(staged):
+    recs = [r for r, _ in staged_records(staged).values() if r.category == "propios"]
+    assert recs and all(r.status_code == r.status_label == "RES" for r in recs)  # fixtures carry no status labels
+    assert all("EN PLAZO" not in render(r)[0] for r in recs)

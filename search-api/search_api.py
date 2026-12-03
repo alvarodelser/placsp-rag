@@ -20,7 +20,11 @@ import subprocess
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+import threading
+import time
 
 log = logging.getLogger(__name__)
 
@@ -425,15 +429,48 @@ def get_pliegos(syndication_id: str):
     return hit
 
 
+# Aggregates are full scans of the matching contracts (the groupBy histograms most of all) and
+# the data only changes when the pipeline loads, so answers are kept for a few minutes: the
+# same filter state, from any user, is then answered without asking Weaviate again.
+AGG_CACHE_TTL = float(os.environ.get("AGG_CACHE_TTL", "600"))
+AGG_CACHE_MAX = 2000
+_agg_cache: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
+_agg_lock = threading.Lock()
+
+
 def _aggregate(fields: list[str]) -> dict:
     gql = fac.wrap_aggregate(fields)
+    now = time.monotonic()
+    with _agg_lock:
+        hit = _agg_cache.get(gql)
+        if hit and now - hit[0] < AGG_CACHE_TTL:
+            _agg_cache.move_to_end(gql)
+            return hit[1]
     try:
         r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
                        headers=_wv_headers(), timeout=30)
         r.raise_for_status()
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"weaviate error: {exc}")
-    return r.json()
+    data = r.json()
+    if AGG_CACHE_TTL > 0 and not data.get("errors"):
+        with _agg_lock:
+            _agg_cache[gql] = (now, data)
+            _agg_cache.move_to_end(gql)
+            while len(_agg_cache) > AGG_CACHE_MAX:
+                _agg_cache.popitem(last=False)
+    return data
+
+
+def _aggregate_parallel(field_lists: list[list[str]]) -> dict:
+    """Several aggregates as concurrent requests, merged into one response, so that their scans
+    overlap instead of following each other."""
+    with ThreadPoolExecutor(max_workers=len(field_lists)) as pool:
+        parts = list(pool.map(_aggregate, field_lists))
+    merged: dict = {}
+    for part in parts:
+        merged.update((part.get("data") or {}).get("Aggregate") or {})
+    return {"data": {"Aggregate": merged}}
 
 
 @app.get("/api/facets")
@@ -469,12 +506,12 @@ def facets_budget(flat: dict = Depends(flat_filters)):
 
 @app.get("/api/facets/dates")
 def facets_dates(flat: dict = Depends(flat_filters)):
-    """Date histograms — 2 groupBy queries. Excludes date filters so the full timeline is visible."""
+    """Date histograms — 2 groupBy queries, run concurrently. Excludes date filters so the full timeline is visible."""
     where = filt.build_where(**{**flat, "pub_from": None, "pub_to": None,
                                 "deadline_from": None, "deadline_to": None})
-    res = _aggregate([
-        fac.agg_dist_groupby(CLASS, where, "pub_month", "pub_month"),
-        fac.agg_dist_groupby(CLASS, where, "deadline_month", "deadline_month"),
+    res = _aggregate_parallel([
+        [fac.agg_dist_groupby(CLASS, where, "pub_month", "pub_month")],
+        [fac.agg_dist_groupby(CLASS, where, "deadline_month", "deadline_month")],
     ])
     return fac.parse_distributions(res, fac.budget_buckets())
 

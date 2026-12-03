@@ -103,3 +103,31 @@ def test_nifs_are_read_from_the_sentence():
     out = nl.interpret("contratos ganados por b12345678 y A87654321", today=TODAY, ask=ask)
     assert out["filter"]["company_nifs"] == ["B12345678", "A87654321"] and "name" not in out["filter"]
     assert out["filter"]["role"] == "won"
+
+
+ACTIVE_2025 = ("EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE EXISTS { MATCH (a)-[:TENDERED]->(c2:Contract) "
+               "WHERE c2.award_date >= '2025-01-01' AND c2.award_date < '2026-01-01' } }")
+
+
+def test_what_no_key_says_comes_as_cypher_and_is_compiled():
+    ask = fake({"kind": "filter", "filter": {"entity": "authority", "cypher": [{"label": "Activo en 2025", "where": ACTIVE_2025}]}})
+    seen = []
+    out = nl.interpret("solo órganos con contratos el año pasado", today=TODAY, ask=ask,
+                       check=lambda w: seen.append(w))
+    assert out["kind"] == "filter" and seen == [ACTIVE_2025]
+    assert out["filter"]["cypher"] == [{"label": "Activo en 2025", "where": ACTIVE_2025}]
+    assert out["description"] == ["Órganos de contratación", "Activo en 2025"]
+
+
+def test_cypher_that_does_not_compile_or_writes_is_refused():
+    ask = fake({"kind": "filter", "filter": {"cypher": [{"label": "x", "where": "ct.n_bids = = 1"}]}})
+    out = nl.interpret("algo raro", today=TODAY, ask=ask, check=lambda w: "Invalid input '='")
+    assert out["kind"] == "reject" and "Invalid input" in out["message"] and "Avanzado" in out["message"]
+    ask = fake({"kind": "filter", "filter": {"cypher": [{"label": "x", "where": "EXISTS { MATCH (n) DETACH DELETE n }"}]}})
+    out = nl.interpret("borra todo", today=TODAY, ask=ask, check=lambda w: None)
+    assert out["kind"] == "reject" and "solo puede leer" in out["message"]
+
+
+def test_prompt_has_cypher_examples_with_this_year():
+    p = nl._prompt(TODAY)
+    assert "'2025-01-01'" in p and "'2026-01-01'" in p and "{this_year}" not in p and "{last_year}" not in p

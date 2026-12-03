@@ -10,7 +10,7 @@ import { X, Plus, History } from '../icons.js'
 // group, not by per-code codelists — see facetGroups.js.
 const MAPS = { cpv: cpvMap, nuts: nutsMap, status: statusMap }
 
-export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'company', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget', 'competition']
+export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'company', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget', 'cypher']
 // The network (mode="graph") calls two criteria by its own words.
 const GRAPH_LABELS = { pub: 'Adjudicación', budget: 'Importe' }
 

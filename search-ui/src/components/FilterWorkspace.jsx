@@ -8,6 +8,8 @@ import SpainMap from './SpainMap.jsx'
 import DensitySlider from './DensitySlider.jsx'
 import DateRange from './DateRange.jsx'
 import OrgPicker from '../red/OrgPicker.jsx'
+import OrgListPicker from '../red/OrgListPicker.jsx'
+import CypherConditions from '../red/CypherConditions.jsx'
 import StatusDiagram from './StatusLifecycle.jsx'
 import GroupedFacet from './GroupedFacet.jsx'
 import ProcedureAxis from './ProcedureAxis.jsx'
@@ -19,8 +21,8 @@ import {
 } from '../filters.js'
 import { money } from '../format.js'
 import {
-  Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, Scale, Gavel, X, Trophy, Check, Plus, History,
-  Building2, Users,
+  Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, FileSignature, Hammer, X, Trophy, Check, Plus, History,
+  Building2, Braces,
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
@@ -34,12 +36,13 @@ const CATS = [
   { id: 'budget',        label: 'Presupuesto',   Icon: Euro },
   { id: 'status',        label: 'Estado',        Icon: ListChecks },
   { id: 'result',        label: 'Resultado',     Icon: Trophy },
-  { id: 'contract_type', label: 'Tipo',          Icon: Scale },
-  { id: 'procedure',     label: 'Procedimiento', Icon: Gavel },
+  { id: 'contract_type', label: 'Tipo',          Icon: FileSignature },
+  { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
 ]
 
 // The same workspace filters the contracting network (mode="graph", red/RedApp): its criteria are what the
-// graph holds — awarded contracts, so no state, result or deadline — plus who took part and how many bid.
+// graph holds — awarded contracts, so no state, result or deadline — plus who took part, and Avanzado:
+// conditions in Cypher for whatever the other tabs cannot say.
 const GRAPH_CATS = [
   { id: 'cpv',           label: 'CPV',           Icon: Layers },
   { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
@@ -47,13 +50,14 @@ const GRAPH_CATS = [
   { id: 'company',       label: 'Empresa',       Icon: Building2 },
   { id: 'pub',           label: 'Adjudicación',  Icon: Calendar },
   { id: 'budget',        label: 'Importe',       Icon: Euro },
-  { id: 'contract_type', label: 'Tipo',          Icon: Scale },
-  { id: 'procedure',     label: 'Procedimiento', Icon: Gavel },
-  { id: 'competition',   label: 'Competencia',   Icon: Users },
+  { id: 'contract_type', label: 'Tipo',          Icon: FileSignature },
+  { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
+  { id: 'cypher',        label: 'Avanzado',      Icon: Braces },
 ]
 
 function catCount(id, g) {
   if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority', 'company'].includes(id)) return (g[id] || []).length
+  if (id === 'cypher') return (g.cypher || []).filter((c) => c.where?.trim()).length
   return hasCriterion(g, id) ? 1 : 0
 }
 
@@ -65,8 +69,8 @@ function fmtTotal(n) {
 }
 
 // Fixed timelines, so the slider never rescales when the counts arrive or other filters change.
-const PUB_MONTHS = monthSpan(-35, 36)
-const DEADLINE_MONTHS = monthSpan(0, 18)
+const PUB_MONTHS = monthSpan(-5, 6)              // the last six months, to the day
+const DEADLINE_MONTHS = monthSpan(0, 6)         // the next six months, to the day
 const AWARD_MONTHS = monthSpan(-71, 72)          // the network: awards of the last six years
 
 const monthCounts = (series) => Object.fromEntries((series || []).map((s) => [s.month, s.count]))
@@ -78,8 +82,28 @@ const BUDGET_TICKS = [
   { pos: budgetToPos(10_000_000), label: '10M' },
 ]
 
-function useLazyTab(active, tabId, params, fetcher, enabled = true) {
+// Counts already fetched, per endpoint and filter state: going back to a state shows them at once.
+const tabCache = new Map()
+const TAB_CACHE_MAX = 200
+function remember(cacheKey, data) {
+  tabCache.delete(cacheKey)
+  tabCache.set(cacheKey, data)
+  if (tabCache.size > TAB_CACHE_MAX) tabCache.delete(tabCache.keys().next().value)
+}
+
+// The params each tab's endpoint leaves out of its own counts (so the whole range stays visible).
+// They are dropped before fetching: moving a tab's own filter never refetches its counts.
+const TAB_IGNORES = {
+  nuts: ['nuts'], status: ['status'], result: ['result'], contract_type: ['contract_type'],
+  procedure: ['procedure'], budget: ['budget_min', 'budget_max'],
+  'pub+deadline': ['pub_from', 'pub_to', 'deadline_from', 'deadline_to'], updated: ['updated_from'],
+}
+const without = (params, keys = []) =>
+  Object.fromEntries(Object.entries(params).filter(([k]) => !keys.includes(k)))
+
+function useLazyTab(active, tabId, allParams, fetcher, enabled = true) {
   const tabIds = Array.isArray(tabId) ? tabId : [tabId]
+  const params = without(allParams, TAB_IGNORES[tabIds.join('+')])
   const [data, setData]       = useState(null)
   const [loading, setLoading] = useState(false)
   const keyRef = useRef(null)
@@ -87,10 +111,15 @@ function useLazyTab(active, tabId, params, fetcher, enabled = true) {
   useEffect(() => {
     if (!enabled || !tabIds.includes(active)) return
     if (key === keyRef.current) return
+    const cacheKey = `${tabIds.join('+')}|${key}`
+    if (tabCache.has(cacheKey)) {
+      setData(tabCache.get(cacheKey)); keyRef.current = key; setLoading(false)
+      return
+    }
     let cancelled = false
     setLoading(true)
     fetcher(params)
-      .then(d  => { if (!cancelled) { setData(d); keyRef.current = key } })
+      .then(d  => { remember(cacheKey, d); if (!cancelled) { setData(d); keyRef.current = key } })
       .catch(() => {})
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
@@ -235,7 +264,7 @@ export default function FilterWorkspace({
       case 'authority':
         return (
           <div className="authority-filter">
-            <OrgPicker kind="authority" label="Órganos de contratación"
+            <OrgListPicker kind="authority" label="Órganos de contratación" chosenLabel="Órganos añadidos"
               placeholder="Escribe el nombre o el identificador del órgano…"
               value={(group.authority || []).map((id) => ({ kind: 'authority', id, name: group.labels?.[id] || id }))}
               onChange={(list) => {
@@ -271,24 +300,8 @@ export default function FilterWorkspace({
         )
       }
 
-      case 'competition': {
-        const single = Number(group.max_bids) === 1
-        return (
-          <div className="dates-filter">
-            <button type="button" className={`cond-toggle${single ? ' on' : ''}`} aria-pressed={single}
-              onClick={() => patch({ max_bids: single ? '' : '1', min_bids: '' })}>
-              <Check size={14} /> Solo contratos con <b>un único licitador</b>
-            </button>
-            <label className="fresh-custom">
-              Al menos
-              <input type="number" min={1} max={500} value={group.min_bids || ''} disabled={single}
-                onChange={(e) => patch({ min_bids: e.target.value ? String(Math.max(1, Number(e.target.value))) : '' })} />
-              ofertas en algún lote
-            </label>
-            <p className="ws-help">Según el número de ofertas que publica la adjudicación de cada lote.</p>
-          </div>
-        )
-      }
+      case 'cypher':
+        return <CypherConditions value={group.cypher || []} onChange={(v) => patch({ cypher: v })} />
 
       case 'status':
         return <StatusDiagram value={group.status} counts={statusData || {}} loading={statusLoading}
@@ -326,25 +339,23 @@ export default function FilterWorkspace({
         const lo = Number(group.budget_min) || 1000
         const hi = Number(group.budget_max) || 100000000
         return (
-          <div className={budgetLoading ? 'dist-loading' : ''}>
-            <DensitySlider
-              min={1000} max={100000000}
-              low={lo} high={hi}
-              density={(budgetData?.budget || []).map((b) => b.count)}
-              toPos={budgetToPos}
-              toValue={posToBudget}
-              format={(v) => money(v)}
-              ticks={BUDGET_TICKS}
-              loading={budgetLoading}
-              onChange={({ low, high }) => patch({ budget_min: String(low), budget_max: String(high) })}
-            />
-          </div>
+          <DensitySlider
+            min={1000} max={100000000}
+            low={lo} high={hi}
+            density={(budgetData?.budget || []).map((b) => b.count)}
+            toPos={budgetToPos}
+            toValue={posToBudget}
+            format={(v) => money(v)}
+            ticks={BUDGET_TICKS}
+            loading={budgetLoading}
+            onChange={({ low, high }) => patch({ budget_min: String(low), budget_max: String(high) })}
+          />
         )
       }
 
       case 'pub':
         return (
-          <DateRange label={graph ? 'Adjudicación' : 'Publicación'} months={graph ? AWARD_MONTHS : PUB_MONTHS} counts={monthCounts(datesData?.dates?.publication)}
+          <DateRange months={graph ? AWARD_MONTHS : PUB_MONTHS} counts={monthCounts(datesData?.dates?.publication)}
             loading={datesLoading} from={group.pub_from} to={group.pub_to}
             onChange={({ from, to }) => patch({ pub_from: from, pub_to: to })}
             presets={PUB_PRESETS}
@@ -364,7 +375,7 @@ export default function FilterWorkspace({
                 ? 'Activado: Estado = En plazo o Anuncio previo. Las ya cerradas no se muestran.'
                 : 'Pulsa para limitar a licitaciones que todavía aceptan ofertas (fija el filtro de Estado).'}
             </p>
-            <DateRange label="Presentación" months={DEADLINE_MONTHS} counts={monthCounts(datesData?.dates?.plazo)}
+            <DateRange months={DEADLINE_MONTHS} counts={monthCounts(datesData?.dates?.plazo)}
               loading={datesLoading} from={group.deadline_from} to={group.deadline_to}
               onChange={({ from, to }) => patch({ deadline_from: from, deadline_to: to })}
               presets={DEADLINE_PRESETS}
@@ -381,31 +392,29 @@ export default function FilterWorkspace({
   return (
     <div className="ws-overlay" role="dialog" aria-label={title}>
       <div className="ws-panel" style={{ '--g': color }}>
-        <div className="ws-head">
+        <div className={`ws-head${graph ? '' : ' has-tabs'}`}>
           {graph ? <h2 className="ws-title">{title}</h2> : (
           <div className="ws-tabs" role="tablist" aria-label="Filtros">
             {state.groups.map((g, i) => {
               const n = activeFilterList(g).length
               return (
-                <span key={i} className="ws-gwrap">
-                  {i > 0 && <span className="ws-or">o</span>}
-                  <span className={`ws-gtab${i === gi ? ' on' : ''}`} style={{ '--g': groupColor(i) }}>
-                    <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}>
-                      <span className="ws-dot" /> {groupName(i)}
-                      {n > 0 && <span className="ws-badge">{n}</span>}
-                    </button>
-                    {multi && (
-                      <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
-                        onClick={() => removeGroup(i)}><X size={12} /></button>
-                    )}
-                  </span>
+                <span key={i} className={`ws-gtab${i === gi ? ' on' : ''}${multi ? ' multi' : ''}`} style={{ '--g': groupColor(i) }}>
+                  <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}>
+                    <span className="ws-dot" /> {groupName(i)}
+                    {n > 0 && <span className="ws-badge">{n}</span>}
+                  </button>
+                  {multi && (
+                    <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
+                      onClick={() => removeGroup(i)}><X size={12} /></button>
+                  )}
                 </span>
               )
             })}
             <button type="button" className="ws-gadd" onClick={addGroup} disabled={emptyAt >= 0}
               title={emptyAt >= 0 ? `Pon algún criterio en ${groupName(emptyAt)} antes de añadir otro filtro`
-                : 'Busca también los contratos que cumplan otro conjunto de criterios'}>
-              <Plus size={14} /> Otro filtro
+                : 'Añadir otro filtro: busca también los contratos que cumplan otro conjunto de criterios'}
+              aria-label="Añadir otro filtro">
+              <Plus size={18} />
             </button>
           </div>
           )}

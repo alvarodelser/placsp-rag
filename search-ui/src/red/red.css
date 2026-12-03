@@ -2,7 +2,7 @@
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* The pilot's colours (pilot/labels.js): authorities blue, companies green, contracts graphite, lots amber. */
-.red, .orgpick, .osearch, .netlinks { --k-authority: #2563eb; --k-contract: #374151; --k-company: #16a34a; --k-lot: #c47d0e; }
+:root, .red, .orgpick, .osearch, .netlinks { --k-authority: #2563eb; --k-contract: #374151; --k-company: #16a34a; --k-lot: #c47d0e; }
 .red *:focus-visible, .orgpick *:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; box-shadow: none; }
 .red-wrap { max-width: 1440px; margin: 0 auto; padding: 0 20px; }
 .red .skip { position: absolute; left: -999px; top: 8px; z-index: 20; background: #fff; color: var(--ink); padding: 8px 12px; border-radius: 8px; }
@@ -118,7 +118,7 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 .red .err { margin: 0 0 12px; }
 .red > main > .red-note { margin: 0 0 12px; border: 1px solid #fde68a; border-radius: 8px; }
 
-/* The network's search bar (OrgSearch): the pilot's scopes above the contract search bar's box. */
+/* The search bar's scopes (components/SearchBar): the pilot's, above the box. */
 .osearch-scopes { display: flex; gap: 2px; align-items: center; height: 22px; }
 .osearch-scopes button { background: none; border: none; color: var(--muted); font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 4px; display: inline-flex; gap: 5px; align-items: center; animation: os-in .24s ease both; }
 .osearch-scopes .osearch-scope svg { color: var(--k); }
@@ -130,12 +130,9 @@ form.osearch-bar { position: relative; }
 .osearch *:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 form.osearch-bar input:focus-visible { outline: none; }
 
-/* Tabs over the whole app: tenders | network. */
-.apptabs { display: flex; gap: 2px; padding: 0 20px; background: #f3f4f6; border-bottom: 1px solid var(--line, #e5e7eb); font-size: 13.5px; }
-.apptabs a { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px 7px; color: #374151; text-decoration: none; font-weight: 500; border-bottom: 2.5px solid transparent; }
-.apptabs a:hover { color: var(--ink, #111827); background: #e9ebef; }
-.apptabs a.on { color: var(--ink, #111827); font-weight: 650; border-bottom-color: var(--accent, #4338ca); background: #fff; }
-.apptabs a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: -3px; }
+/* The buscador's header holds the network's tools and trail while it shows the network (App). */
+.ss-tools { display: contents; }
+header .red-trail ol { margin-top: 8px; }
 
 /* The network's filters: the search's FilterWorkspace (mode "graph") with these additions. */
 .ws-title { margin: 0; font-size: 15px; font-weight: 650; }
@@ -171,3 +168,36 @@ form.osearch-bar input:focus-visible { outline: none; }
 .rf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rf-meta { color: #4b5563; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .red .btn.sm { padding: 2px 6px; }
+
+/* OrgListPicker: matches and chosen ones in panels that stay open below the search bar */
+.orglist-icon { color: #6b7280; flex: none; }
+.orglist-panel { margin: 6px 0 0; padding: 4px; list-style: none; background: #fff; border: 1px solid #d1d5db; border-radius: 10px; overflow-y: auto; }
+.orglist-results { height: 260px; }
+.orglist-chosen { max-height: 200px; min-height: 48px; }
+.orglist-row { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 10px; border-radius: 7px; }
+.orglist-row.on { background: var(--accent-soft); }
+.orglist-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.orglist-text .orgpick-name { overflow-wrap: anywhere; }
+.orglist-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 1.5px solid #d1d5db; border-radius: 8px; background: #fff; color: var(--accent-ink); cursor: pointer; }
+.orglist-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.orglist-row.added .orglist-btn { background: var(--accent); border-color: var(--accent); color: #fff; }
+.orglist-btn.remove { color: #374151; }
+.orglist-btn.remove:hover { border-color: #b91c1c; color: #b91c1c; background: #fef2f2; }
+.orglist-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 12px; font-size: 13px; font-weight: 600; color: #1f2937; }
+.orglist-clear { background: none; border: 0; padding: 2px 4px; font-size: 12.5px; color: var(--accent-ink); cursor: pointer; }
+.orglist-clear:hover { text-decoration: underline; }
+
+/* The filter's Avanzado tab: conditions in Cypher */
+.cy-tab { display: flex; flex-direction: column; gap: 12px; }
+.cy-tab code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f3f4f6; padding: 0 4px; border-radius: 4px; }
+.cy-cond { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+.cy-row { display: flex; gap: 6px; align-items: center; }
+.cy-label { flex: 1; font-size: 13.5px; font-weight: 500; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+.cy-where { width: 100%; box-sizing: border-box; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: #fafafa; }
+.cy-where:focus, .cy-label:focus { outline: 2px solid #c7d2fe; border-color: #818cf8; }
+.cy-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cy-examples { font-size: 12.5px; color: var(--muted); margin-left: 6px; }
+.cy-example { cursor: pointer; border: none; }
+.cy-example:disabled { opacity: .45; cursor: default; }
+.rws-msg.ok { color: #166534; }

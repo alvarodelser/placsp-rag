@@ -1,6 +1,6 @@
 // search-ui/src/red/GraphFilters.jsx — the network's filters, on the tender search's own filter screen
 // (components/FilterWorkspace, mode "graph": the same tabs, map, CPV columns, date and amount sliders, plus
-// Empresa and Competencia) so both read the same. On top, a box where the filter is written in words and a
+// Empresa, and Avanzado for conditions in Cypher that no other tab can say) so both read the same. On top, a box where the filter is written in words and a
 // model turns it into these same criteria (search-api/nl_filter.py), or says why it cannot. At the bottom,
 // what the filter is for: the network (which contracts it draws) or a list of authorities, companies or
 // contracts to add to it.
@@ -12,7 +12,7 @@ import { Sparkles, Plus, LoaderCircle, X, Network } from '../icons.js'
 import { nl } from './redApi.js'
 import { KIND } from './model.js'
 
-export const EMPTY_GRAPH_FILTER = { groups: [{ ...EMPTY_GROUP, company: [], company_role: 'any', max_bids: '', min_bids: '' }], updated_months: 0, sort: '' }
+export const EMPTY_GRAPH_FILTER = { groups: [{ ...EMPTY_GROUP, company: [], company_role: 'any', cypher: [] }], updated_months: 0, sort: '' }
 
 export const TARGETS = [['red', 'La red', null], ['authority', 'Órganos', 'authority'], ['company', 'Empresas', 'company'], ['contract', 'Contratos', 'contract']]
 

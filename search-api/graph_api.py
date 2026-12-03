@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, HTTPException, Query
-from neo4j import GraphDatabase, Query as CypherQuery
+from neo4j import READ_ACCESS, GraphDatabase, Query as CypherQuery
 
 import graph_filter as gf
 import graph_shape as shape
@@ -28,6 +28,12 @@ def get_driver():
             raise HTTPException(503, "Neo4j not configured — set NEO4J_PASSWORD to enable graph endpoints")
         _driver = GraphDatabase.driver(NEO4J_URL, auth=(NEO4J_USER, NEO4J_PASSWORD))
     return _driver
+
+
+def read_session():
+    """A session whose transactions can only read: a filter's Cypher conditions run in these, so the server
+    refuses anything that would write, whatever the text checks in graph_filter let through."""
+    return get_driver().session(default_access_mode=READ_ACCESS)
 
 
 @atexit.register
@@ -206,7 +212,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     where, fp = gf.contract_where(spec)
     g = shape.Graph()
     meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec)}
-    with get_driver().session() as s:
+    with read_session() as s:
         if kind == "contract":
             r = s.run(_CONTRACT, id=id).single()
             if not r or r["ct"] is None:
@@ -225,7 +231,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
                                     lots_as_nodes=len(lots) > 1)
             meta.update(total=1, shown=1)
         elif kind == "authority":
-            r = s.run(_AUTHORITY % {"where": where}, id=id, limit=limit, **fp).single()
+            r = s.run(CypherQuery(_AUTHORITY % {"where": where}, timeout=QUERY_TIMEOUT_S), id=id, limit=limit, **fp).single()
             if not r or r["au"] is None:
                 raise HTTPException(404, "Authority not in the graph")
             center = g.node("authority", id, name=r["au"].get("name"), org_top_level=r["au"].get("org_top_level"))
@@ -235,7 +241,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
             shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"])
             meta.update(total=r["total"], shown=len(r["cts"]))
         else:
-            r = s.run(_COMPANY % {"where": where}, id=id, limit=limit, **fp).single()
+            r = s.run(CypherQuery(_COMPANY % {"where": where}, timeout=QUERY_TIMEOUT_S), id=id, limit=limit, **fp).single()
             if not r or r["co"] is None:
                 raise HTTPException(404, "Company not in the graph")
             center = g.node("company", id, name=r["co"].get("canonical_name") or id, is_ute=r["co"].get("is_ute"))
@@ -255,7 +261,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
 
 def run_find(spec: dict, limit: int = 50) -> list[dict]:
     q, p = gf.find_query(spec, limit)
-    with get_driver().session() as s:
+    with read_session() as s:
         return [dict(r) for r in s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), p)]
 
 
@@ -276,13 +282,40 @@ def find(body: dict = Body(...)):
     return {"filter": spec, "description": gf.describe(spec), "cypher": gf.find_query(spec, limit)[0], "results": rows}
 
 
+def explain_cypher(where: str) -> str | None:
+    """None when a Cypher condition compiles in a filter, else the server's reason (first line). Only plans
+    the query (EXPLAIN): nothing is read."""
+    q = f"EXPLAIN MATCH (ct:Contract) WHERE ({gf.check_cypher(where)}) RETURN count(ct)"
+    try:
+        with read_session() as s:
+            s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S)).consume()
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 — a syntax or semantic error: its message is the answer
+        msg = getattr(e, "message", None) or str(e)
+        return msg.strip().splitlines()[0][:300] if msg.strip() else type(e).__name__
+    return None
+
+
+@router.post("/check")
+def check(body: dict = Body(...)):
+    """Whether a Cypher condition can go in a filter: {ok: true, where} | {ok: false, message}. For the
+    filter screen's advanced tab, before the condition is used."""
+    try:
+        where = gf.check_cypher(body.get("where"))
+    except gf.FilterError as e:
+        return {"ok": False, "message": str(e)}
+    err = explain_cypher(where)
+    return {"ok": False, "message": err} if err else {"ok": True, "where": where}
+
+
 @router.post("/nl")
 def natural_language(body: dict = Body(...)):
     """A sentence → a filter (and, with run, what it finds), or a refusal with a message for the user:
     {kind: "filter", filter, description, message, cypher, results?} | {kind: "reject", message}."""
     text = str(body.get("text") or "")
     try:
-        out = nl_filter.interpret(text, today=date.today())
+        out = nl_filter.interpret(text, today=date.today(), check=explain_cypher)
     except nl_filter.NLUnavailable as e:
         raise HTTPException(503, str(e)) from e
     if out["kind"] == "filter":

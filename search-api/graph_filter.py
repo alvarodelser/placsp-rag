@@ -1,7 +1,9 @@
 """A filter on the contracting graph, as data: what the explorer's filter panel sends and what the model
-turns a sentence into (nl_filter.py). It never carries Cypher: `normalize` keeps only the keys and values it
-knows, and `contract_where` / `find_query` write the Cypher themselves with every value as a parameter, so
-nothing a user or a model writes reaches the query text.
+turns a sentence into (nl_filter.py). `normalize` keeps only the keys and values it knows, and
+`contract_where` / `find_query` write the Cypher themselves with every value as a parameter. The one
+exception is `cypher`: conditions written in Cypher, for what no other key can say. Each is a boolean
+expression on the contract `ct`, checked by `check_cypher` (no writes, procedures, clauses or comments, and
+it cannot close the parentheses it is put in) and the queries run in read-only transactions (graph_api).
 
 A filter (every key optional):
   entity          what to list: "authority" | "company" | "contract"        (find only)
@@ -15,8 +17,8 @@ A filter (every key optional):
   company_nifs    contracts these companies took part in, as `role`: "won" | "bid" | "any"
   authority_name  contracts of authorities whose name contains these words
   company_name    contracts a company whose name contains these words took part in, as `role`
-  max_bids        some lot received at most this many offers (1: a single bidder)
-  min_bids        some lot received at least this many offers
+  cypher          conditions in Cypher on the contract `ct`, all of which must hold:
+                  [{"label": "Un solo licitador", "where": "EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }"}]
   name            the listed entity's name contains these words
   is_ute          companies that are (or are not) joint ventures (UTE)
   include_bids    list companies for the contracts they bid on, not only those they won
@@ -41,9 +43,11 @@ PROCEDURES = {"1": "Abierto", "2": "Restringido", "3": "Negociado sin publicidad
               "9": "Abierto simplificado", "10": "Asociación para la innovación", "12": "Sistema dinámico de adquisición",
               "13": "Licitación con negociación", "100": "Normas internas", "999": "Otros"}
 CONTRACT_KEYS = ("date_from", "date_to", "amount_min", "amount_max", "cpv", "nuts", "contract_type", "procedure",
-                 "authority_ids", "company_nifs", "authority_name", "company_name", "role", "max_bids", "min_bids")
+                 "authority_ids", "company_nifs", "authority_name", "company_name", "role", "cypher")
 KEYS = ("entity", *CONTRACT_KEYS, "name", "is_ute", "include_bids", "min_contracts", "sort")
 MAX_LIST = 50
+MAX_CYPHER = 5            # conditions in one filter
+MAX_CYPHER_CHARS = 1500   # characters in one condition
 
 
 class FilterError(ValueError):
@@ -112,6 +116,75 @@ def _words(text: str) -> list[str]:
     return [w for w in text.lower().split() if w][:8]
 
 
+# What a condition may not contain, outside its strings: clauses that write, call procedures, return or
+# chain queries, administration, and the namespaces of procedures and functions that reach outside the data.
+_CYPHER_FORBIDDEN = re.compile(
+    r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|CALL|FOREACH|RETURN|UNION|WITH|USE|FINISH|YIELD|SHOW|"
+    r"GRANT|DENY|REVOKE|ALTER|RENAME|START|STOP|TERMINATE|ENABLE|IMPORT|PERIODIC|TRANSACTIONS)\b"
+    r"|\b(db|dbms|apoc|gds|tx|genai)\s*\.", re.IGNORECASE)
+_PAIRS = {")": "(", "}": "{", "]": "["}
+
+
+def check_cypher(where) -> str:
+    """A condition in Cypher, trimmed, if it is a boolean expression that can only read; raises FilterError
+    (saying why) otherwise. Strings and backquoted names are skipped when looking for forbidden words, and
+    the brackets must balance without ever closing one opened outside the condition."""
+    s = str(where or "").strip()
+    if not s:
+        raise FilterError("La condición Cypher está vacía")
+    if len(s) > MAX_CYPHER_CHARS:
+        raise FilterError(f"La condición Cypher es demasiado larga (máximo {MAX_CYPHER_CHARS} caracteres)")
+    code, stack, i = [], [], 0
+    while i < len(s):
+        c = s[i]
+        if c in "'\"`":                              # a string or a quoted name, to its closing quote
+            j = i + 1
+            while j < len(s) and s[j] != c:
+                j += 2 if s[j] == "\\" and c != "`" else 1
+            if j >= len(s):
+                raise FilterError("La condición Cypher tiene una cadena sin cerrar")
+            code.append(" x ")
+            i = j + 1
+            continue
+        if s.startswith("//", i) or s.startswith("/*", i):
+            raise FilterError("La condición Cypher no puede llevar comentarios")
+        if c == ";":
+            raise FilterError("La condición Cypher no puede llevar «;»")
+        if c in "({[":
+            stack.append(c)
+        elif c in ")}]":
+            if not stack or stack.pop() != _PAIRS[c]:
+                raise FilterError("La condición Cypher tiene paréntesis o llaves sin pareja")
+        code.append(c)
+        i += 1
+    if stack:
+        raise FilterError("La condición Cypher tiene paréntesis o llaves sin cerrar")
+    bad = _CYPHER_FORBIDDEN.search("".join(code))
+    if bad:
+        raise FilterError(f"La condición Cypher solo puede leer: «{bad.group(0).strip()}» no está permitido")
+    return s
+
+
+def _cypher(v) -> list[dict] | None:
+    if v in (None, "", []):
+        return None
+    items = v if isinstance(v, list) else [v]
+    if len(items) > MAX_CYPHER:
+        raise FilterError(f"Como mucho {MAX_CYPHER} condiciones Cypher")
+    out = []
+    for it in items:
+        if isinstance(it, str):
+            it = {"where": it}
+        if not isinstance(it, dict):
+            raise FilterError("Cada condición Cypher es un objeto {label, where}")
+        if not str(it.get("where") or "").strip():
+            continue
+        where = check_cypher(it.get("where"))
+        if all(c["where"] != where for c in out):
+            out.append({"label": _text(it.get("label")) or where[:80], "where": where})
+    return out or None
+
+
 def normalize(spec: dict | None) -> dict:
     """The filter with its values checked and in canonical form; empty values dropped, unknown keys
     ignored. Raises FilterError when a value is wrong (the message says which)."""
@@ -128,8 +201,7 @@ def normalize(spec: dict | None) -> dict:
         out[k] = _date(spec.get(k), k)
     for k in ("amount_min", "amount_max"):
         out[k] = _num(spec.get(k), k)
-    for k in ("max_bids", "min_bids", "min_contracts"):
-        out[k] = _num(spec.get(k), k, integer=True)
+    out["min_contracts"] = _num(spec.get("min_contracts"), "min_contracts", integer=True)
     out["cpv"] = _codes(spec.get("cpv"), "cpv", r"\d{2,8}")
     out["nuts"] = _codes(spec.get("nuts"), "nuts", r"ES[0-9A-Z]{0,3}")
     out["contract_type"] = _codes(spec.get("contract_type"), "contract_type", r"\d{1,3}", CONTRACT_TYPES)
@@ -143,6 +215,7 @@ def normalize(spec: dict | None) -> dict:
         if role not in ROLES:
             raise FilterError(f"Papel desconocido: {role!r}")
         out["role"] = role
+    out["cypher"] = _cypher(spec.get("cypher"))
     out["name"] = _text(spec.get("name"))
     if spec.get("is_ute") is not None:
         out["is_ute"] = spec["is_ute"] in (True, "true", "1", 1)
@@ -157,8 +230,6 @@ def normalize(spec: dict | None) -> dict:
         raise FilterError("La fecha inicial es posterior a la final")
     if out.get("amount_min") is not None and out.get("amount_max") is not None and out["amount_min"] > out["amount_max"]:
         raise FilterError("El importe mínimo es mayor que el máximo")
-    if out.get("min_bids") is not None and out.get("max_bids") is not None and out["min_bids"] > out["max_bids"]:
-        raise FilterError("El mínimo de ofertas es mayor que el máximo")
     return out
 
 
@@ -211,10 +282,10 @@ def contract_where(spec: dict, v: str = "ct") -> tuple[str, dict]:
         conds.append(f"EXISTS {{ MATCH (fau:Authority)-[:TENDERED]->({v}) "
                      "WHERE all(w IN $f_awords WHERE toLower(coalesce(fau.name, '')) CONTAINS w) }")
         p["f_awords"] = _words(spec["authority_name"])
-    if "max_bids" in spec:
-        conds.append(f"EXISTS {{ MATCH ({v})-[:HAS_LOT]->(flo:Lot) WHERE flo.n_bids <= $f_max_bids }}"); p["f_max_bids"] = spec["max_bids"]
-    if "min_bids" in spec:
-        conds.append(f"EXISTS {{ MATCH ({v})-[:HAS_LOT]->(flo:Lot) WHERE flo.n_bids >= $f_min_bids }}"); p["f_min_bids"] = spec["min_bids"]
+    if spec.get("cypher"):                             # written on `ct`: the contract must have that name
+        if v != "ct":
+            raise ValueError("Cypher conditions need the contract bound to ct")
+        conds += [f"({c['where']})" for c in spec["cypher"]]
     return (" AND ".join(conds) or "true"), p
 
 
@@ -304,10 +375,7 @@ def describe(spec: dict) -> list[str]:
         out.append(f"{verb} una empresa «{spec['company_name']}»")
     if "authority_name" in spec:
         out.append(f"del órgano «{spec['authority_name']}»")
-    if "max_bids" in spec:
-        out.append("un solo licitador" if spec["max_bids"] == 1 else f"como mucho {spec['max_bids']} ofertas")
-    if "min_bids" in spec:
-        out.append(f"al menos {spec['min_bids']} ofertas")
+    out += [c["label"] for c in spec.get("cypher", [])]
     if "name" in spec:
         out.append(f"nombre contiene «{spec['name']}»")
     if "is_ute" in spec:
