@@ -394,6 +394,7 @@ def validate_figures(bids: list[Bid], winners: list[tuple[str | None, str | None
         for b in bids:
             b.price = None
     best = max((b.score for b in bids if b.score is not None and not b.excluded), default=None)
-    if len(won) != 1 or won[0].score is None or won[0].score < best:
+    # a winner read as excluded leaves no admitted score to compare with: nothing is confirmed
+    if len(won) != 1 or won[0].score is None or best is None or won[0].score < best:
         for b in bids:
             b.score = b.rank = None

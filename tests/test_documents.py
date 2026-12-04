@@ -104,6 +104,26 @@ def test_check():
     assert check(two, long, [], None) == "unchecked"
 
 
+def test_figures_when_the_winner_is_read_as_excluded():
+    w, b = Bid("ACME", ACME, score=90.0), Bid("BETA", BETA, score=80.0)
+    w.excluded = b.excluded = True
+    validate_figures([w, b], [("Acme", ACME)], [])
+    assert w.score is None and b.score is None
+
+
+def test_a_resolution_the_parser_trips_on_is_marked_and_the_rest_go_on(data, monkeypatch):
+    fetch.run(data, ["award"], delay=0, transport=_serve([], {"award1": AWARD, "award2": AWARD}))
+    real, calls = awards.parse, []
+    def parse(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("boom")
+        return real(*a)
+    monkeypatch.setattr(awards, "parse", parse)
+    out = bids.run(data)["parsed"]
+    assert out.get("error") == 1 and sum(out.values()) == 2
+
+
 def test_winner_with_masked_nif_is_matched_by_name():
     assert is_winner(Bid("INFRAESTRUCTURAS DE ANDALUCIA S.L.", ACME), [("Infraestructuras Andalucia SL", "****7750*")])
 

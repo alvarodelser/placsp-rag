@@ -71,9 +71,13 @@ def parse_new(con, data_dir: str) -> dict:
             auth_nif, system = tenders[e]
             w, res = winners.get(e, []), results.get(e, [])
             received = sum(r[0] or 0 for r in res) or None
-            bids = awards.parse(text, json.loads(tables), known, {clean(auth_nif)} - {None}, w)
-            status = awards.check(bids, text, w, received)
-            awards.validate_figures(bids, w, [r[2] for r in res if r[2]])
+            try:
+                bids = awards.parse(text, json.loads(tables), known, {clean(auth_nif)} - {None}, w)
+                status = awards.check(bids, text, w, received)
+                awards.validate_figures(bids, w, [r[2] for r in res if r[2]])
+            except Exception as exc:  # noqa: BLE001  one resolution the parser trips on must not stop the rest
+                log.warning("bids_parse_error", key=key, error=f"{type(exc).__name__}: {exc}"[:200])
+                bids, status = [], "error"
             lot = (res[0][1] or ["0"])[0] if len(res) == 1 else None
             admitted = sum(not b.excluded for b in bids)
             award_rows.append([key, e, status, received, len(bids), bool(status == "ok" and len(res) == 1 and received and admitted >= received)])
