@@ -1,34 +1,45 @@
-// search-ui/src/red/Legend.jsx — what each mark on the network means, floating in a corner of the canvas
-// and folding away (remembered in localStorage). Each kind of node is also a switch: pressing it hides that kind on the map and in the
-// panel's lists, and pressing it again brings it back. The links are explained as they are drawn; the
-// organizations view's DEALT link only while that view is on.
+// search-ui/src/red/Legend.jsx — the network's menu, floating in a corner of the canvas and folding away
+// (remembered in localStorage): what to draw (contracts, or organizations only), then what each mark means.
+// Only the kinds of node on the map are listed (and those hidden); each is also a switch: pressing it hides
+// that kind on the map and in the panel's lists, and pressing it again brings it back. Links carry no
+// colour, only weight and stroke; the organizations view's DEALT link is explained only while it is on.
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from '../icons.js'
 import { KIND, LINK, OUTCOME, linkStyle } from './model.js'
 
-export default function Legend({ hidden, onToggle, view }) {
+export default function Legend({ hidden, onToggle, view, onView, counts = {} }) {
   const [open, setOpen] = useState(() => { try { return localStorage.getItem('red.legend') !== 'closed' } catch { return true } })
   const flip = () => { setOpen(!open); try { localStorage.setItem('red.legend', open ? 'closed' : 'open') } catch { /* no storage */ } }
+  const kinds = Object.entries(KIND).filter(([k]) => counts[k] || hidden.has(k))
   return (
     <div className={`rg-legend${open ? ' open' : ''}`}>
       <button type="button" className="rg-legend-head" aria-expanded={open} onClick={flip}>
-        {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />} Leyenda
+        {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />} Vista y leyenda
       </button>
       {open && (
         <div className="rg-legend-body">
-          <ul aria-label="Tipos de nodo: pulsa uno para ocultarlo o mostrarlo">
-            {Object.entries(KIND).map(([k, v]) => (
-              <li key={k}>
-                <button type="button" className="rg-kind" aria-pressed={!hidden.has(k)} aria-label={`Mostrar ${v.plural.toLowerCase()}`}
-                  title={hidden.has(k) ? `Mostrar ${v.plural.toLowerCase()}` : `Ocultar ${v.plural.toLowerCase()}`} onClick={() => onToggle(k)}>
-                  <Glyph kind={k} />{v.plural}
-                </button>
-              </li>
-            ))}
-            <li className="rg-legend-note"><Glyph kind="more" />Lo que falta por mostrar: púlsalo para desplegarlo</li>
-          </ul>
+          {onView && (
+            <div className="rg-view" role="group" aria-label="Qué dibujar">
+              <button type="button" aria-pressed={view === 'contracts'} onClick={() => onView('contracts')}>Contratos</button>
+              <button type="button" aria-pressed={view === 'orgs'} onClick={() => onView('orgs')}>Solo organizaciones</button>
+            </div>
+          )}
+          {kinds.length > 0 && (
+            <ul aria-label="Tipos de nodo: pulsa uno para ocultarlo o mostrarlo">
+              {kinds.map(([k, v]) => (
+                <li key={k}>
+                  <button type="button" className="rg-kind" aria-pressed={!hidden.has(k)} aria-label={`Mostrar ${v.plural.toLowerCase()}`}
+                    title={hidden.has(k) ? `Mostrar ${v.plural.toLowerCase()}` : `Ocultar ${v.plural.toLowerCase()}`} onClick={() => onToggle(k)}>
+                    <Glyph kind={k} />{v.plural}{counts[k] ? <span className="n">{counts[k]}</span> : null}
+                  </button>
+                </li>
+              ))}
+              <li className="rg-legend-note"><Glyph kind="more" />Lo que falta: púlsalo para verlo</li>
+            </ul>
+          )}
           <ul aria-label="Tipos de enlace">
-            {view === 'orgs' && <li><Line style={linkStyle({ rel: 'DEALT', won: 1, contracts: 12 })} />Trataron: más grueso cuantos más contratos, verde si ganó alguno</li>}
+            {view === 'orgs' && <li><Line style={linkStyle({ rel: 'DEALT', won: 1, contracts: 12 })} />Trataron: más grueso cuantos más contratos</li>}
+            {view === 'orgs' && <li><Line style={linkStyle({ rel: 'DEALT', won: 0, contracts: 1 })} />Trataron sin ganar ninguno</li>}
             <li><Line style={OUTCOME.won} />Ganó</li>
             <li><Line style={OUTCOME.lost} />Licitó sin ganar</li>
             <li><Line style={LINK} />Órgano y contrato, contrato y lote</li>
@@ -52,7 +63,7 @@ export function Glyph({ kind }) {
   const { color, shape } = KIND[kind]
   return (
     <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-      {shape === 'diamond' ? <path d="M8 3 13 8 8 13 3 8Z" fill={color} /> : <circle cx="8" cy="8" r={kind === 'lot' ? 4 : 6} fill={color} />}
+      {shape === 'diamond' ? <path d={kind === 'lot' ? 'M8 4.5 11.5 8 8 11.5 4.5 8Z' : 'M8 3 13 8 8 13 3 8Z'} fill={color} /> : <circle cx="8" cy="8" r="6" fill={color} />}
     </svg>
   )
 }

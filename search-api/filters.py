@@ -5,6 +5,12 @@ serializes them to GraphQL argument strings. Kept dependency-free so it is
 unit-testable without a running Weaviate.
 """
 import json
+import os
+
+# The property the freshness filter (updated_from) runs on. `updated_at` holds the same value with a
+# range index (indexRangeFilters), so `>=` does not walk every distinct timestamp; set
+# UPDATED_PROP=updated_at once `placsp backfill-updated-at` has filled it (docs/DEPLOYMENT.md).
+UPDATED_PROP = os.getenv("UPDATED_PROP", "updated")
 
 SORT_FIELDS = {
     "publication_date", "submission_deadline", "award_date",
@@ -79,7 +85,7 @@ def build_where(*, cpv=None, status=None, result=None, contract_type=None,
     if budget_max is not None:
         ops.append(_number("budget_amount", budget_max, "LessThanEqual"))
     if updated_from:
-        ops.append(_date("updated", updated_from, "GreaterThanEqual", False))
+        ops.append(_date(UPDATED_PROP, updated_from, "GreaterThanEqual", False))
     if not ops:
         return None
     return ops[0] if len(ops) == 1 else {"operator": "And", "operands": ops}
@@ -133,8 +139,9 @@ def sort_to_gql(sort: list[dict]) -> str:
 # The UI sends one JSON `filter` param:
 #   {"groups": [{"cpv": [...], "pub_from": "2026-01-01", ..., "soft": {"cpv": 0.3}}, ...],
 #    "updated_from": "2026-08-02"}
-# A document matches the expression when it was updated since `updated_from` (applies to
-# every group) and satisfies at least one group. Inside a group a criterion is strict
+# A document matches the expression when it satisfies at least one group (and, if the top-level
+# `updated_from` is set, was updated since then: digests use it for "new since the last run").
+# Each group carries its own freshness as the criterion `updated_from`. Inside a group a criterion is strict
 # (it must hold) unless it is listed in `soft`: then a document that fails it is kept but
 # its score is multiplied by (1 - penalty). Weaviate cannot score that, so soft criteria
 # are left out of the `where` and applied when re-ranking (`score_doc`).
@@ -150,6 +157,7 @@ CRITERIA = {
     "company": ("company",),
     "pub": ("pub_from", "pub_to"), "award": ("award_from", "award_to"), "deadline": ("deadline_from", "deadline_to"),
     "budget": ("budget_min", "budget_max"),
+    "updated": ("updated_from",),  # the filtro's freshness: updated in PLACSP on or after this day
 }
 # company: NIFs of the adjudicataria (the UI's Empresa with role "ganó"; the other roles are the network's).
 _LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure", "authority", "company"}
@@ -305,6 +313,9 @@ def matches(doc: dict, key: str, group: dict) -> bool:
         if group.get(hi) and not (d and d <= group[hi]):
             return False
         return True
+    if key == "updated":
+        d = _day(doc.get("updated"))
+        return not group.get("updated_from") or bool(d and d >= group["updated_from"])
     if key == "budget":
         b = doc.get("budget_amount")
         if group.get("budget_min") is not None and not (b is not None and b >= group["budget_min"]):

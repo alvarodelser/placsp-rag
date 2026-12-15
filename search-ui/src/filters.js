@@ -1,8 +1,9 @@
 // Pure filter helpers (no React).
 //
-// The filter state is an OR of condiciones (groups), each an AND of criteria, plus a
-// freshness limit that applies to all of them:
-//   { groups: [group, ...], updated_months: 4, sort: 'publication_date desc' }
+// The filter state is an OR of filtros (groups, named Filtro A, B, C…), each an AND of condiciones
+// (criteria), the PLACSP freshness limit (`updated_months`) among them:
+//   { groups: [group, ...], sort: 'publication_date desc' }
+// Older saved states carry one top-level `updated_months` for all filtros: groupMonths() falls back to it.
 // A group holds the flat criterion fields (cpv, nuts, ..., budget_max) and `soft`:
 // { criterionKey: penalty } for criteria that only lower the score instead of excluding.
 // A group with `negate: true` is an exclusion: it searches nothing itself, it takes away what it
@@ -17,22 +18,29 @@
 // so switching view keeps everything. Soft criteria exist in the search only (it scores); the network
 // cannot score, so there a flexible criterion is applied as strict (softNote says so).
 
+// Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
+export const DEFAULT_UPDATED_MONTHS = 4
+export const UPDATED_PRESETS = [1, 4, 12, 24, 0]  // 0 = sin límite
+
 export const EMPTY_GROUP = {
   cpv: [], nuts: [], status: [], result: [], contract_type: [], procedure: [], authority: [],
   company: [], company_role: 'any',  // NIFs; what they did: won | bid | any (the search only knows "won")
   pub_from: '', pub_to: '', award_from: '', award_to: '', deadline_from: '', deadline_to: '',
   budget_min: '', budget_max: '',
   cypher: [],  // [{label, where}]: conditions in Cypher on the contract `ct`, the network only
+  updated_months: DEFAULT_UPDATED_MONTHS,  // freshness, 0 = sin límite (never for an exclusion)
   soft: {},
   negate: false,  // an exclusion: subtract what it matches
   labels: {},  // authority id / NIF -> name, for the chips (not sent to the API)
 }
 
-// Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
-export const DEFAULT_UPDATED_MONTHS = 4
-export const UPDATED_PRESETS = [1, 4, 12, 24, 0]  // 0 = sin límite
+export const EMPTY = { groups: [EMPTY_GROUP], sort: '' }
 
-export const EMPTY = { groups: [EMPTY_GROUP], updated_months: DEFAULT_UPDATED_MONTHS, sort: '' }
+/** A filtro's freshness in months (0 = sin límite); an older state's one top-level value, else the default. */
+export function groupMonths(group, state) {
+  if (group?.negate) return 0
+  return group?.updated_months ?? state?.updated_months ?? DEFAULT_UPDATED_MONTHS
+}
 
 export const EXPLORE = {
   ...EMPTY,
@@ -60,7 +68,7 @@ export const CRITERION_LABELS = {
 }
 
 // ── Where each criterion applies ────────────────────────────────────────────
-// view: "search" (licitaciones) | "graph" (la red). `updated` is the freshness limit (state.updated_months).
+// view: "search" (licitaciones) | "graph" (la red). `updated` is a filtro's freshness limit (groupMonths).
 export const VIEW_NAMES = { search: 'licitaciones', graph: 'la red' }
 const ONLY_AWARDED = 'La red solo tiene contratos adjudicados'
 const NOT_IN = {
@@ -103,9 +111,22 @@ export function inapplicable(view, group) {
 export const DEFAULT_PENALTY = 0.3
 
 // One colour per filtro (the user-facing name of a condición), so tabs, pills and result badges can be matched by eye.
-export const GROUP_COLORS = ['#4f46e5', '#9333ea', '#d97706', '#0d9488', '#e11d48', '#475569', '#65a30d', '#0891b2']
-export const groupColor = (i) => GROUP_COLORS[i % GROUP_COLORS.length]
-export const groupName = (i) => `Filtro ${i + 1}`
+// The family says what it does: blues/cyans include, reds/oranges exclude; the shade tells filtros of one kind apart.
+export const INCLUDE_COLORS = ['#2563eb', '#0891b2', '#4f46e5', '#0e7490', '#0284c7', '#1e40af']
+export const EXCLUDE_COLORS = ['#dc2626', '#ea580c', '#be123c', '#c2410c', '#b91c1c', '#d97706']
+export const GROUP_COLORS = INCLUDE_COLORS
+/** Colour of the i-th filtro. With `groups`, by its kind and its rank among those of that kind; without, an include. */
+export function groupColor(i, groups) {
+  const g = groups?.[i]
+  const pal = g?.negate ? EXCLUDE_COLORS : INCLUDE_COLORS
+  const rank = groups ? groups.slice(0, i).filter((x) => !!x.negate === !!g?.negate).length : i
+  return pal[rank % pal.length]
+}
+/** Includes first, exclusions last (to the right of the tabs), each kind keeping its order. */
+export function orderGroups(groups) {
+  return [...groups.filter((g) => !g.negate), ...groups.filter((g) => g.negate)]
+}
+export const groupName = (i) => `Filtro ${String.fromCharCode(65 + (i % 26))}`
 
 /** The word before the k-th shown filtro in a sentence: «o» between includes, «excepto» before an exclusion. */
 export function groupJoin(group, k) {
@@ -203,9 +224,12 @@ export function groupParams(group, months = 0, today = new Date()) {
 
 /** The API params for the whole expression. */
 export function stateToParams(state, today = new Date()) {
-  const filter = { groups: state.groups.map(cleanGroup) }
-  const upd = updatedFrom(state.updated_months, today)
-  if (upd) filter.updated_from = upd
+  // Each filtro carries its own freshness (never an exclusion: groupMonths is 0 for one).
+  const filter = { groups: state.groups.map((g) => {
+    const out = cleanGroup(g)
+    const upd = updatedFrom(groupMonths(g, state), today)
+    return upd ? { ...out, updated_from: upd } : out
+  }) }
   const out = { filter: JSON.stringify(filter) }
   if (state.sort) out.sort = state.sort
   return out
@@ -295,6 +319,12 @@ export function criteriaOf(group) {
   return [...new Set(activeFilterList(group).map((e) => e.field))]
 }
 
+/** What a filtro asks, as the user reads it: its criteria plus its freshness limit when it has one. */
+export function conditionsOf(group, state) {
+  const out = criteriaOf(group)
+  return groupMonths(group, state) > 0 ? [...out, 'updated'] : out
+}
+
 export function countActive(state) {
   return state.groups.reduce((n, g) => n + activeFilterList(g).length, 0)
 }
@@ -354,7 +384,8 @@ export function narrowTo(state, org) {
     return { ...next, company_role: 'won', deadline_from: '', deadline_to: '', soft: withoutKey(next.soft, 'deadline') }
   })
   if (!groups.some((g) => !g.negate)) groups.unshift({ ...EMPTY_GROUP, [field]: [org.id], labels: { [org.id]: org.name || org.id }, ...(company ? { company_role: 'won' } : {}) })
-  return { ...state, groups, updated_months: company ? 0 : state.updated_months }
+  // A company's awards can be years old: no freshness limit for it.
+  return { ...state, groups: company ? groups.map((g) => (g.negate ? g : { ...g, updated_months: 0 })) : groups }
 }
 
 export function freshnessLabel(months) {

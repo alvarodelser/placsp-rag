@@ -4,31 +4,31 @@ import FilterTally from './FilterTally.jsx'
 import { EMPTY, EMPTY_GROUP } from '../filters.js'
 
 describe('FilterTally', () => {
-  it('names the criteria of one filtro and opens the details on click', () => {
-    const state = { ...EMPTY, updated_months: 4,
-      groups: [{ ...EMPTY_GROUP, status: ['PUB', 'PRE'], authority: ['X'], labels: { X: 'Ayto. X' }, soft: { authority: 0.3 } }] }
-    const onEdit = vi.fn()
-    render(<FilterTally state={state} onEdit={onEdit} onFreshness={() => {}} />)
-    const btn = screen.getByRole('button', { name: /filtrado por/i })
-    expect(btn).toHaveTextContent(/Filtrado por Estado y Órgano≈/)
-    expect(btn).toHaveTextContent(/últimos 4 meses/)
-    fireEvent.click(btn)
-    const pop = screen.getByRole('dialog', { name: 'Filtros aplicados' })
-    expect(pop).toHaveTextContent('Ayto. X')
-    expect(pop).toHaveTextContent('≈ −30%')
-    fireEvent.click(screen.getByRole('button', { name: 'Órgano' }))
-    expect(onEdit).toHaveBeenCalledWith(0, 'authority')
-    expect(screen.queryByRole('dialog')).toBeNull()
+  it('counts each filtro’s condiciones, freshness included, joined by o and excepto', () => {
+    const state = { ...EMPTY, groups: [
+      { ...EMPTY_GROUP, status: ['PUB', 'PRE'], authority: ['X'] },          // 2 + freshness
+      { ...EMPTY_GROUP, budget_min: '1000', updated_months: 0 },             // 1
+      { ...EMPTY_GROUP, cpv: ['45'], negate: true },                         // 1, no freshness
+    ] }
+    render(<FilterTally state={state} onEdit={() => {}} />)
+    expect(screen.getByRole('button', { expanded: false }))
+      .toHaveTextContent('Filtro A (3 condiciones) o Filtro B (1 condición) excepto Filtro C (1 condición)')
   })
 
-  it('shows each filtro by name, joined by o, and edits the one chosen', () => {
-    const state = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }, { ...EMPTY_GROUP, budget_min: '1000' }] }
+  it('opens the details; a line opens that filtro on that tab', () => {
+    const state = { ...EMPTY, groups: [
+      { ...EMPTY_GROUP, status: ['ADJ'] },
+      { ...EMPTY_GROUP, authority: ['X'], labels: { X: 'Ayto. X' }, soft: { authority: 0.3 } },
+    ] }
     const onEdit = vi.fn()
-    render(<FilterTally state={state} onEdit={onEdit} onFreshness={() => {}} />)
-    const btn = screen.getByRole('button', { name: /Filtro 1: Estado/ })
-    expect(btn).toHaveTextContent(/Filtro 2: Presupuesto/)
-    fireEvent.click(btn)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[1])
-    expect(onEdit).toHaveBeenCalledWith(1, 'budget')
+    render(<FilterTally state={state} onEdit={onEdit} />)
+    fireEvent.click(screen.getByRole('button', { name: /Filtro A/ }))
+    const pop = screen.getByRole('dialog', { name: 'Filtros aplicados' })
+    expect(pop).toHaveTextContent('Ayto. X')
+    expect(pop).toHaveTextContent('≈−30%')
+    expect(pop).toHaveTextContent('en los últimos 4 meses')
+    fireEvent.click(screen.getByRole('button', { name: /^Órgano/ }))
+    expect(onEdit).toHaveBeenCalledWith(1, 'authority')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

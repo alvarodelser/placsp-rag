@@ -16,9 +16,9 @@ export function buildQuery(params) {
   return parts.join('&')
 }
 
-export async function search(params) {
+export async function search(params, signal) {
   const url = `${BASE}/api/search?${buildQuery(params)}`
-  const r = await fetch(url, { credentials: 'include' })
+  const r = await fetch(url, { credentials: 'include', signal })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || r.statusText || 'request failed')
   return data
@@ -212,3 +212,10 @@ export const deleteSearch = (id) => call('DELETE', `/api/users/me/searches/${id}
 export const previewSearch = (id) => call('GET', `/api/users/me/searches/${id}/preview`)
 export const sendSearchNow = (id) => call('POST', `/api/users/me/searches/${id}/send`)
 export const emailPreviewUrl = (id) => `${BASE}/api/users/me/searches/${id}/email`
+
+/** Searches to suggest to the signed-in user, from their company (search-api/suggestions.py):
+ *  {status: 'ready'|'pending', generic, company, searches: [{text, why}], filter_examples, province}. */
+export const mySuggestions = () => call('GET', '/api/users/me/suggestions')
+// What the user has seen of the guide (tutorials, hints) and its settings: search-ui/src/guide.
+export const getGuide = () => call('GET', '/api/users/me/guide')
+export const putGuide = (state) => call('PUT', '/api/users/me/guide', { state })

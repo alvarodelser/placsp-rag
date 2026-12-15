@@ -17,4 +17,6 @@ export {
   // User space
   Bell, BellOff, BellPlus, KeyRound, Trash2, Download, Send, Pencil, Clock, ShieldCheck, ExternalLink, UserRound, Monitor,
   History, House, Sparkles, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
+  // Guide (tutorials, hints)
+  CircleHelp, Play,
 } from 'lucide-react'

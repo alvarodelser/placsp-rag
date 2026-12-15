@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { activeFilterList, groupColor, groupName, groupJoin, freshnessLabel, CRITERION_LABELS, notApplicable, applyNote, naShort } from '../filters.js'
+import { activeFilterList, groupMonths, groupColor, groupName, groupJoin, freshnessLabel, CRITERION_LABELS, notApplicable, applyNote, naShort } from '../filters.js'
 import { GROUPS_BY_FIELD } from '../facetGroups.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
@@ -89,7 +89,7 @@ export default function ActiveFilters({
   const view = graph ? 'graph' : 'search'
   const freshNa = notApplicable(view, 'updated')
   const multi = state.groups.length > 1
-  const m = state.updated_months
+  const m = groupMonths(state.groups.find((g) => !g.negate), state)  // the network's own screen; the search shows FilterTally
   // No criteria at all: no empty "Sin criterios" box on the search page, just the button.
   const noFilters = state.groups.every((g) => activeFilterList(g).length === 0)
   const shown = !graph && noFilters ? [] : state.groups
@@ -102,7 +102,7 @@ export default function ActiveFilters({
           return (
             <div key={gi} className="af-condwrap">
               {groupJoin(g, gi) && <span className="af-or">{groupJoin(g, gi)}</span>}
-              <div className={`af-cond${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(gi) }}>
+              <div className={`af-cond${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(gi, state.groups) }}>
                 {(multi || g.negate) && (
                   <div className="af-cond-head">
                     <button type="button" className="af-cond-name" onClick={() => onEditGroup(gi)}

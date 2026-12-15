@@ -67,4 +67,24 @@ describe('App', () => {
     expect(screen.getByText(/Sin resultados/)).toBeVisible()
     expect(screen.queryByRole('button', { name: /Limpiar/ })).toBeNull()
   })
+
+  it('prefetches the next page and shows it without asking again', async () => {
+    fetch.mockImplementation((url) => {
+      const u = new URL(String(url), 'http://x')
+      const offset = Number(u.searchParams.get('offset') || 0)
+      const body = u.pathname.includes('/api/facets')
+        ? { total: 0, nuts: {}, dates: { publication: [], plazo: [] } }
+        : { total: 40, total_kind: 'exact', page_limit: 10000, offset, errors: null,
+            results: Array.from({ length: 15 }, (_, i) => ({ _id: `d${offset + i}`, title: `Contrato ${offset + i}` })) }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) })
+    })
+    const pages = () => fetch.mock.calls.filter(([u]) => String(u).includes('/api/search')).map(([u]) => new URL(String(u), 'http://x').searchParams.get('offset'))
+    render(<App />)
+    await screen.findByText('Contrato 0')
+    await waitFor(() => expect(pages()).toEqual(['0', '15']))  // page 2 asked for while page 1 is read
+    window.scrollTo = () => {}
+    fireEvent.click(screen.getByRole('button', { name: /Siguiente/ }))
+    expect(await screen.findByText('Contrato 15')).toBeInTheDocument()
+    await waitFor(() => expect(pages()).toEqual(['0', '15', '30']))  // page 3 prefetched, page 2 not asked again
+  })
 })

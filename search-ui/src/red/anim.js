@@ -1,9 +1,13 @@
 // search-ui/src/red/anim.js — the canvas's motion, short and physical rather than floaty: a node pops in with
 // a small overshoot from where it hangs, its link growing out to it; what goes shrinks and fades toward
 // where it hung; a node swells a little under the pointer, squashes when pressed and springs back when let
-// go. Times in ms; pure, so the timing is tested without a browser. GraphCanvas keeps the per-node state.
+// go. An expansion comes out like a clock hand sweeping round its node: the first item at the start of the
+// dial, the rest after it in order, all within a few hundred ms; the ring beyond follows a beat later. A node
+// that changes place (another order, a bigger ring) glides there. Times in ms; pure, so the timing is tested
+// without a browser. GraphCanvas keeps the per-node state.
 export const ENTER = 160, MOVE = 190, EDGE = 120, EXIT = 110, HOVER = 80, PRESS = 70, RELEASE = 220
 export const STEP = 8, SPREAD = 150         // stagger between new nodes, and the most it may add up to
+export const SWEEP = 340, TIER = 110         // the clock's longest sweep, and the delay of each ring beyond
 
 export const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t)
 export const easeOut = (t) => 1 - (1 - t) ** 3
@@ -27,6 +31,10 @@ export function stagger(nodes, center, now = 0) {
   const step = Math.min(STEP, SPREAD / Math.max(1, order.length))
   return new Map(order.map((n, i) => [n.id, now + i * step]))
 }
+
+// When a node of an expansion starts: `frac` how far round the dial it sits (0 → 1), `tier` its ring (0 the
+// first), `count` how many the first ring holds (few sweep faster: ~18 ms each, at least 80 ms).
+export const clockDelay = (frac, tier, count) => tier * TIER + frac * Math.min(SWEEP, Math.max(80, count * 18))
 
 // A node's scale as it pops in (0 before it starts, overshooting to ~1.1, then 1).
 export const popScale = (b, now) => {
@@ -56,5 +64,5 @@ export function pressScale(n, now) {
   return t >= 1 ? 1 : 0.92 + 0.08 * easeOutBack(t, 3)
 }
 // Whether any of a node's own motions is still running at `now`.
-export const moving = (n, now) => (n._b != null && now < n._b + MOVE) || (n._ht != null && now < n._ht + HOVER)
+export const moving = (n, now) => (n._b != null && now < n._b + MOVE) || (n._m != null && now < n._m + MOVE) || (n._ht != null && now < n._ht + HOVER)
   || (n._pd != null && now < (n._pu == null ? n._pd + PRESS : n._pu + RELEASE))

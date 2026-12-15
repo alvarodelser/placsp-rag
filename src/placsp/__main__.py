@@ -82,6 +82,9 @@ def main(argv=None):
     stage.add_argument("--limit", type=int, help="backlog: one round of at most this many documents")
     stage.add_argument("--minutes", type=float, help="backlog: stop after this long (the next run continues)")
     stage.add_argument("--reload", action="store_true", help="bids: write every bid to the graph again")
+    bf = sub.add_parser("backfill-updated-at", help="fill updated_at (range-indexed updated) on existing objects")
+    bf.add_argument("--workers", type=int, default=8, help="PATCH requests in flight")
+    bf.add_argument("--after", help="resume after this object id (the last one printed)")
     args = parser.parse_args(argv)
     cfg = load_config()
     if args.cmd == "stage":
@@ -97,6 +100,13 @@ def main(argv=None):
         for name, d in ((cfg.weaviate_class, CLASS_DEF), ("Placsp_pliego_criteria", PLIEGO_CRITERIA_CLASS_DEF)):
             created = ensure_class(cfg.weaviate_url, cfg.weaviate_api_key, name, class_def=d, timeout=cfg.request_timeout)
             print(name, "created" if created else "exists")
+        return
+    if args.cmd == "backfill-updated-at":
+        from placsp.storage import backfill_updated_at
+        # The property first (ensure_class adds what the class lacks), then its values.
+        ensure_class(cfg.weaviate_url, cfg.weaviate_api_key, cfg.weaviate_class, timeout=cfg.request_timeout)
+        backfill_updated_at.run(cfg.weaviate_url, cfg.weaviate_api_key, cfg.weaviate_class,
+                                workers=args.workers, after=args.after)
         return
     if args.cmd == "init-graph":
         gs = _graph_sink(cfg)

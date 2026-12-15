@@ -18,7 +18,8 @@ from html import escape as html_escape
 import sqlite3
 import subprocess
 import logging
-from contextlib import asynccontextmanager
+import contextvars
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date, datetime, timezone
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +42,9 @@ import facets as fac
 import filters as filt
 import names
 import nl_filter
+import suggestions
 import users
-from graph_api import lookup as graph_lookup, router as graph_router
+from graph_api import lookup as graph_lookup, read_session as graph_session, router as graph_router
 from pilot_api import router as pilot_router
 
 VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://wiig-embed:8089").rstrip("/")
@@ -113,6 +115,57 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
+# ── Server-Timing: where a request spent its time ─────────────────────────────
+# Every outside call (embedding, Weaviate Get, count, aggregate) adds to its request's tally, which
+# goes back in a Server-Timing header (the browser's network tab shows it) and, for slow requests,
+# to the log: `embed;desc="1x";dur=40.2, wv_get;desc="5x";dur=1830.0, app;dur=1912.4`. A wv_get
+# of 5x 1830 ms in parallel means the slowest of the five took about that long.
+_timings: contextvars.ContextVar[dict | None] = contextvars.ContextVar("timings", default=None)
+_timing_lock = threading.Lock()
+SLOW_REQUEST_MS = float(os.getenv("SLOW_REQUEST_MS", "1500"))
+
+
+@contextmanager
+def _timed(name: str):
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        acc = _timings.get()
+        if acc is not None:
+            ms = (time.perf_counter() - t0) * 1000
+            with _timing_lock:  # parallel calls add to the same request's tally
+                n, total = acc.get(name, (0, 0.0))
+                acc[name] = (n + 1, total + ms)
+
+
+def _concurrently(*calls):
+    """Run zero-argument callables in parallel threads and return their results in order. Each
+    runs in a copy of the caller's context, so its timings count for the request."""
+    if len(calls) == 1:
+        return [calls[0]()]
+    with ThreadPoolExecutor(max_workers=min(8, len(calls))) as ex:
+        futures = [ex.submit(contextvars.copy_context().run, c) for c in calls]
+        return [f.result() for f in futures]
+
+
+@app.middleware("http")
+async def server_timing(request: Request, call_next):
+    acc: dict = {}
+    token = _timings.set(acc)
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+    finally:
+        _timings.reset(token)
+    total = (time.perf_counter() - t0) * 1000
+    parts = [f'{k};desc="{n}x";dur={ms:.1f}' for k, (n, ms) in acc.items()] + [f"app;dur={total:.1f}"]
+    response.headers["Server-Timing"] = ", ".join(parts)
+    if total >= SLOW_REQUEST_MS and request.url.path.startswith("/api/"):
+        log.warning("slow %s %s: %s", request.method, request.url.path, response.headers["Server-Timing"])
+    return response
+
+
 # Added after the login check, so it wraps it: a 401 still carries the CORS headers.
 app.add_middleware(
     CORSMiddleware, allow_origins=CORS_ORIGINS,
@@ -132,7 +185,8 @@ def _wv_headers():
 
 
 def _embed(text: str) -> list[float]:
-    r = httpx.post(f"{VECTORIZER_URL}/embed", json={"texts": [text], "normalize": True}, timeout=120)
+    with _timed("embed"):
+        r = httpx.post(f"{VECTORIZER_URL}/embed", json={"texts": [text], "normalize": True}, timeout=120)
     r.raise_for_status()
     return r.json()["embeddings"][0]
 
@@ -223,18 +277,24 @@ def _with_corrections(terms: list[dict]) -> list[dict]:
 
 
 def _get(clause: str | None, where: dict | None, limit: int, offset: int = 0,
-         sort: str | None = None) -> tuple[list[dict], list | None]:
-    """One Weaviate Get; returns (hits with _id/_score, graphql errors)."""
+         sort: str | None = None, fields: list[str] | None = None) -> tuple[list[dict], list | None]:
+    """One Weaviate Get; returns (hits with _id/_score, graphql errors). `fields`: the properties
+    to fetch, FIELDS (what a result card shows) by default."""
     args = [clause] if clause else [filt.sort_to_gql(filt.build_sort(sort))]
     if where is not None:
         args.append(filt.where_to_gql(where))
     args += [f"limit: {limit}", f"offset: {offset}"]
     extra = "_additional { id score }" if clause else "_additional { id }"
-    gql = f"{{ Get {{ {CLASS}({', '.join(args)}) {{ {' '.join(FIELDS)} {extra} }} }} }}"
+    gql = f"{{ Get {{ {CLASS}({', '.join(args)}) {{ {' '.join(fields or FIELDS)} {extra} }} }} }}"
+    return _run_get(gql)
+
+
+def _run_get(gql: str) -> tuple[list[dict], list | None]:
     try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=120)
-        r.raise_for_status()
+        with _timed("wv_get"):
+            r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
+                           headers=_wv_headers(), timeout=120)
+            r.raise_for_status()
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"weaviate error: {exc}")
     data = r.json()
@@ -247,14 +307,24 @@ def _get(clause: str | None, where: dict | None, limit: int, offset: int = 0,
     return hits, data.get("errors")
 
 
+def _by_id(ids: list[str]) -> dict[str, dict]:
+    """The result-card fields of these documents, by id (one Get)."""
+    if not ids:
+        return {}
+    where = {"operator": "Or", "operands": [{"path": ["id"], "operator": "Equal", "valueText": i} for i in ids]} \
+        if len(ids) > 1 else {"path": ["id"], "operator": "Equal", "valueText": ids[0]}
+    gql = (f"{{ Get {{ {CLASS}({filt.where_to_gql(where)}, limit: {len(ids)}) "
+           f"{{ {' '.join(FIELDS)} _additional {{ id }} }} }} }}")
+    hits, _ = _run_get(gql)
+    return {h["_id"]: h for h in hits}
+
+
 def _count(where: dict | None) -> int | None:
+    """The documents `where` lets through. Through the aggregate cache: paging through results asks
+    for the same count again, and the filter screen's live count has usually asked for it already."""
     try:
-        tg = fac.wrap_aggregate([fac.agg_total(CLASS, where)])
-        tr = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": tg},
-                        headers=_wv_headers(), timeout=120)
-        tr.raise_for_status()
-        return fac.parse_aggregate(tr.json(), [], [])["total"]
-    except httpx.HTTPError:
+        return fac.parse_aggregate(_aggregate([fac.agg_total(CLASS, where)]), [], [])["total"]
+    except HTTPException:
         return None  # degrade: client uses the page-size heuristic
 
 
@@ -262,6 +332,38 @@ def _count(where: dict | None) -> int | None:
 # further than that asks for more (up to Weaviate's QUERY_MAXIMUM_RESULTS, 10000 by default).
 RANK_POOL = int(os.getenv("RANK_POOL", "200"))
 MAX_RESULTS = int(os.getenv("WEAVIATE_MAX_RESULTS", "10000"))
+
+# What the re-ranker reads of a candidate (filters.matches, the sort): candidates are fetched with
+# these only, and the page shown with every result-card field (_by_id).
+SCORE_FIELDS = ["cpv", "nuts", "status_code", "result_code", "contract_type_code", "procedure_code",
+                "contracting_authority_id", "adjudicatario_nif", "publication_date", "award_date",
+                "submission_deadline", "updated", "budget_amount"]
+
+# A ranked search's scored candidates, kept for a few minutes: the next pages of the same search are
+# slices of it instead of every candidate query again. The data only changes when the pipeline loads.
+RANK_CACHE_TTL = float(os.getenv("RANK_CACHE_TTL", "300"))
+RANK_CACHE_MAX = 200
+_rank_cache: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
+_rank_lock = threading.Lock()
+
+
+def _rank_cached(key: str) -> dict | None:
+    with _rank_lock:
+        hit = _rank_cache.get(key)
+        if hit and time.monotonic() - hit[0] < RANK_CACHE_TTL:
+            _rank_cache.move_to_end(key)
+            return hit[1]
+    return None
+
+
+def _rank_store(key: str, entry: dict) -> None:
+    if RANK_CACHE_TTL <= 0:
+        return
+    with _rank_lock:
+        _rank_cache[key] = (time.monotonic(), entry)
+        _rank_cache.move_to_end(key)
+        while len(_rank_cache) > RANK_CACHE_MAX:
+            _rank_cache.popitem(last=False)
 
 
 def _in_order(hits: list[dict], sort: str | None) -> list[dict]:
@@ -272,45 +374,36 @@ def _in_order(hits: list[dict], sort: str | None) -> list[dict]:
     return have + [h for h in hits if h.get(field) is None]
 
 
-def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
-            k: int, offset: int) -> dict:
-    """Re-ranked search, for soft criteria and for several terms.
-
-    Candidates: for every term (or a plain browse when there is none), the top RANK_POOL hits
-    of the expression with soft criteria relaxed; when there are soft criteria, also the top
-    RANK_POOL that meet all of them, and the top RANK_POOL that meet each one, so documents
-    that pass some flexible criteria are never crowded out by better-scored ones that fail
-    them. The relaxed candidates are then scored down for what they fail.
-    Score of a candidate = mean over terms of (its score for the term / best score for the
-    term; 0 when the term did not retrieve it) × product of (1 − penalty) of the soft
-    criteria it fails in its best-matching condición. Without terms the relevance part is 1
-    and ties keep the chosen sort order."""
+def _rank_candidates(spec: dict, terms: list[dict], alpha: float, sort: str | None, pool: int) -> dict:
+    """Every candidate query of a ranked search (see _ranked), in parallel, scored and in order:
+    {"ranked": [slim hits with _score/_match], "more": bool, "pool": int, "errors": list}."""
     wheres = [filt.expression_where(spec)]
     soft = filt.soft_keys(spec)
     if soft:
         wheres.append(filt.expression_where(spec, strict=True))
         if len(soft) > 1:
             wheres += [filt.expression_where(spec, enforce=(k,)) for k in soft]
+    sort_field = filt.build_sort(sort)[0]["path"][0]
+    fields = SCORE_FIELDS + ([sort_field] if sort_field not in SCORE_FIELDS else [])
+    # The clauses first (they embed the terms), then every (term, where) query at once.
+    jobs = [(ti, term, _term_clause(term, alpha) if term else None, w)
+            for ti, term in enumerate(terms or [None]) for w in wheres]
+    answers = _concurrently(*[
+        (lambda c=clause, w=w: _get(c, w, pool, sort=sort, fields=fields)) for _, _, clause, w in jobs])
     docs: dict[str, dict] = {}
     rel: dict[str, list[float]] = {}
     errors = []
-    # The pool grows with the page asked for (one page beyond it, to know whether there is a
-    # next one), so paging never runs into the first RANK_POOL candidates.
-    pool = min(MAX_RESULTS, max(RANK_POOL, offset + 2 * k))
     more = False  # some query filled its pool: there are candidates beyond what was scored
-    for ti, term in enumerate(terms or [None]):
-        clause = _term_clause(term, alpha) if term else None
-        for w in wheres:
-            hits, errs = _get(clause, w, pool, sort=sort)
-            if errs:
-                errors += errs
-            more = more or len(hits) >= pool
-            top = max((h["_score"] or 0.0 for h in hits), default=0.0) or 1.0
-            for h in hits:
-                docs.setdefault(h["_id"], h)
-                if term:
-                    row = rel.setdefault(h["_id"], [0.0] * len(terms))
-                    row[ti] = max(row[ti], (h["_score"] or 0.0) / top)
+    for (ti, term, _, _), (hits, errs) in zip(jobs, answers):
+        if errs:
+            errors += errs
+        more = more or len(hits) >= pool
+        top = max((h["_score"] or 0.0 for h in hits), default=0.0) or 1.0
+        for h in hits:
+            docs.setdefault(h["_id"], h)
+            if term:
+                row = rel.setdefault(h["_id"], [0.0] * len(terms))
+                row[ti] = max(row[ti], (h["_score"] or 0.0) / top)
     ranked = []
     for did, h in docs.items():
         m = filt.score_doc(h, spec)
@@ -325,10 +418,46 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
         ranked.append(h)
     ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
     ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
+    return {"ranked": ranked, "more": more, "pool": pool, "errors": errors}
+
+
+def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
+            k: int, offset: int) -> dict:
+    """Re-ranked search, for soft criteria and for several terms.
+
+    Candidates: for every term (or a plain browse when there is none), the top RANK_POOL hits
+    of the expression with soft criteria relaxed; when there are soft criteria, also the top
+    RANK_POOL that meet all of them, and the top RANK_POOL that meet each one, so documents
+    that pass some flexible criteria are never crowded out by better-scored ones that fail
+    them. The relaxed candidates are then scored down for what they fail.
+    Score of a candidate = mean over terms of (its score for the term / best score for the
+    term; 0 when the term did not retrieve it) × product of (1 − penalty) of the soft
+    criteria it fails in its best-matching condición. Without terms the relevance part is 1
+    and ties keep the chosen sort order.
+    The scored candidates are cached (RANK_CACHE_TTL): another page of the same search is a
+    slice of them, plus one Get for the page's result-card fields."""
+    # The pool grows with the page asked for (one page beyond it, to know whether there is a
+    # next one), so paging never runs into the first RANK_POOL candidates.
+    need = min(MAX_RESULTS, max(RANK_POOL, offset + 2 * k))
+    key = json.dumps([spec, terms, alpha, sort], sort_keys=True, default=str)
+    entry = _rank_cached(key)
+    if entry is not None and entry["more"] and entry["pool"] < need:
+        entry = None  # paged past what was scored: a bigger pool
+    if entry is None:
+        entry = _rank_candidates(spec, terms, alpha, sort, need)
+        if not entry["errors"]:
+            _rank_store(key, entry)
+    else:
+        with _timed("rank_cache"):
+            pass
+    ranked = entry["ranked"]
+    page = ranked[offset:offset + k]
+    full = _by_id([h["_id"] for h in page])
+    results = [{**h, **full.get(h["_id"], {}), "_score": h["_score"], "_match": h["_match"]} for h in page]
     # total: the candidates scored; when a pool was full there are more, so it is a lower bound.
-    return {"total": len(ranked), "total_exact": not more, "page_limit": MAX_RESULTS, "offset": offset,
-            "results": ranked[offset:offset + k], "ranked": True, "pool": pool,
-            "errors": errors or None, "terms": terms}
+    return {"total": len(ranked), "total_exact": not entry["more"], "page_limit": MAX_RESULTS, "offset": offset,
+            "results": results, "ranked": True, "pool": entry["pool"],
+            "errors": entry["errors"] or None, "terms": terms}
 
 
 @app.get("/api/search")
@@ -366,23 +495,21 @@ def search(
                 raise HTTPException(502, f"vectorizer error: {exc}")
     else:
         clause = _term_clause(term, alpha) if term else None
-    hits, errors = _get(clause, where, k, offset, sort)
+    # Browsing (no term): the total is the number of contracts the filters let through.
+    # A hybrid or vector term over everything ranks all of those same contracts, so that count
+    # is the total too ("scope": ordered by relevance, the last ones barely relevant). BM25-only
+    # terms (keyword mode, company, authority) match an unknown subset: no total, the client
+    # pages while pages come back full. The page and the count are asked for at once.
+    kind = "exact" if not term else "scope" if term["target"] == "all" and mode != "keyword" else None
+    if kind:
+        (hits, errors), total = _concurrently(lambda: _get(clause, where, k, offset, sort), lambda: _count(where))
+    else:
+        (hits, errors), total = _get(clause, where, k, offset, sort), None
     if len(filt.positive_groups(spec)) > 1:  # say which condición each result met
         for h in hits:
             m = filt.score_doc(h, spec)
             if m:
                 h["_match"] = {"group": m[1], "penalized": [], "multiplier": 1.0, "terms": []}
-    # Browsing (no term): the total is the number of contracts the filters let through.
-    # A hybrid or vector term over everything ranks all of those same contracts, so that count
-    # is the total too ("scope": ordered by relevance, the last ones barely relevant). BM25-only
-    # terms (keyword mode, company, authority) match an unknown subset: no total, the client
-    # pages while pages come back full.
-    if not term:
-        total, kind = _count(where), "exact"
-    elif term["target"] == "all" and mode != "keyword":
-        total, kind = _count(where), "scope"
-    else:
-        total, kind = None, None
     # page_limit: Weaviate pages no further than this, whatever the total.
     return {"total": total, "total_kind": kind, "page_limit": MAX_RESULTS,
             "offset": offset, "results": hits, "errors": errors,
@@ -496,15 +623,20 @@ _agg_lock = threading.Lock()
 def _aggregate(fields: list[str]) -> dict:
     gql = fac.wrap_aggregate(fields)
     now = time.monotonic()
+    fresh = None
     with _agg_lock:
         hit = _agg_cache.get(gql)
         if hit and now - hit[0] < AGG_CACHE_TTL:
             _agg_cache.move_to_end(gql)
-            return hit[1]
+            fresh = hit[1]
+    if fresh is not None:
+        with _timed("agg_cache"):
+            return fresh
     try:
-        r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
-                       headers=_wv_headers(), timeout=30)
-        r.raise_for_status()
+        with _timed("wv_agg"):
+            r = httpx.post(f"{WEAVIATE_URL}/v1/graphql", json={"query": gql},
+                           headers=_wv_headers(), timeout=30)
+            r.raise_for_status()
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"weaviate error: {exc}")
     data = r.json()
@@ -661,6 +793,7 @@ class RegisterIn(BaseModel):
     email: str
     password: str
     display_name: str
+    code: str | None = None                   # a company code (manage_users.py code new): gives the CIF
 
 
 @app.post("/api/auth/register")
@@ -676,14 +809,18 @@ def register(body: RegisterIn):
 
     conn = _users_conn()
     try:
-        if not users.is_allowed(conn, email):
-            raise HTTPException(403, "Este email no está invitado. Pide acceso al administrador.")
+        # In with a company code, or with an invited email (either is enough).
+        code = (body.code or "").strip() or None
+        if not code and not users.is_allowed(conn, email):
+            raise HTTPException(403, "Este email no está invitado. Si tu empresa te ha dado un código, escríbelo; si no, pide acceso al administrador.")
         hashed = auth.hash_password(body.password)
         try:
             user = users.create_user(
                 conn, email=email, display_name=body.display_name,
-                hashed_password=hashed,
+                hashed_password=hashed, code=code,
             )
+        except users.CodeError as e:
+            raise HTTPException(403, str(e))
         except sqlite3.IntegrityError:
             raise HTTPException(409, "Email already registered")
 
@@ -716,7 +853,7 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
             raise HTTPException(401, "Invalid email or password")
         if not user.get("is_active", True):
             raise HTTPException(403, "Account disabled")
-        if not users.is_allowed(conn, user["email"]):
+        if not users.has_access(conn, user):
             raise HTTPException(403, "Este email ya no tiene acceso. Pide acceso al administrador.")
 
         users.update_last_seen(conn, user["user_id"])
@@ -729,6 +866,7 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
         users.log_event(conn, user_id=user["user_id"], event_type="login")
     finally:
         conn.close()
+    _warm_suggestions(user)
 
     resp = JSONResponse({
         "user_id": user["user_id"],
@@ -757,7 +895,7 @@ def refresh(request: Request):
         user = users.get_user_by_id(conn, user_id)
         if not user:
             raise HTTPException(401, "User not found")
-        if not user.get("is_active", True) or not users.is_allowed(conn, user["email"]):
+        if not users.has_access(conn, user):
             raise HTTPException(403, "Access revoked")
 
         users.update_last_seen(conn, user_id)
@@ -803,6 +941,8 @@ def _profile(conn, user: dict) -> dict:
         "created_at": user["created_at"],
         "last_seen_at": user["last_seen_at"],
         "email_notifications": bool(user.get("email_notifications", 1)),
+        "company_nif": user.get("company_nif"),
+        "company_nif_locked": bool(user.get("signup_code")),   # came with a company code: only the admin changes it
         "stats": users.account_stats(conn, user["user_id"]),
         "email_configured": digest.smtp_configured(),
     }
@@ -827,6 +967,29 @@ def me(current: dict = Depends(auth.get_current_user)):
 class ProfileIn(BaseModel):
     display_name: str | None = None
     email_notifications: bool | None = None
+    company_nif: str | None = None            # "" forgets it
+
+
+def _warm_suggestions(user: dict) -> None:
+    """Start computing the user's search suggestions (never blocks, never fails the caller)."""
+    try:
+        suggestions.get(_users_conn, user, session_factory=graph_session)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("suggestions").exception("warm-up failed")
+
+
+@app.get("/api/users/me/suggestions")
+def my_suggestions(current: dict = Depends(auth.get_current_user)):
+    """Searches to suggest to this user, from what their company has won (suggestions.py). Answers at once: with
+    status "pending" and the generic set while the user's own are being computed."""
+    conn = _users_conn()
+    try:
+        user = users.get_user_by_id(conn, current["user_id"])
+    finally:
+        conn.close()
+    if not user:
+        raise HTTPException(404, "User not found")
+    return suggestions.get(_users_conn, user, session_factory=graph_session)
 
 
 @app.patch("/api/users/me")
@@ -834,12 +997,49 @@ def update_me(body: ProfileIn, current: dict = Depends(auth.get_current_user)):
     """Change the display name or the email preference."""
     if body.display_name is not None and not body.display_name.strip():
         raise HTTPException(400, "El nombre no puede estar vacío")
+    nif = body.company_nif.strip().upper().replace("-", "").replace(" ", "") if body.company_nif is not None else None
+    if nif and not nl_filter.NIF.fullmatch(nif):
+        raise HTTPException(400, "Ese CIF no parece válido (por ejemplo, B12345678)")
     conn = _users_conn()
     try:
+        if nif is not None:
+            me_now = users.get_user_by_id(conn, current["user_id"]) or {}
+            if me_now.get("signup_code") and nif != (me_now.get("company_nif") or ""):
+                raise HTTPException(403, "Tu CIF viene del código de tu empresa: para cambiarlo, pídeselo al administrador.")
         users.update_profile(conn, current["user_id"], display_name=body.display_name,
-                             email_notifications=body.email_notifications)
+                             email_notifications=body.email_notifications, company_nif=nif)
         users.log_event(conn, user_id=current["user_id"], event_type="profile_update")
         return _profile(conn, users.get_user_by_id(conn, current["user_id"]))
+    finally:
+        conn.close()
+
+
+GUIDE_MAX_BYTES = 16_000
+
+
+@app.get("/api/users/me/guide")
+def my_guide(current: dict = Depends(auth.get_current_user)):
+    """What the user has seen of the guide (search-ui/src/guide): welcome, tutorials, hints, settings."""
+    conn = _users_conn()
+    try:
+        return {"state": users.get_guide(conn, current["user_id"])}
+    finally:
+        conn.close()
+
+
+class GuideIn(BaseModel):
+    state: dict
+
+
+@app.put("/api/users/me/guide")
+def put_guide(body: GuideIn, current: dict = Depends(auth.get_current_user)):
+    """Replace the user's guide state. The UI owns its shape; the server only bounds its size."""
+    if len(json.dumps(body.state)) > GUIDE_MAX_BYTES:
+        raise HTTPException(413, "Estado de la guía demasiado grande")
+    conn = _users_conn()
+    try:
+        users.set_guide(conn, current["user_id"], body.state)
+        return {"state": body.state}
     finally:
         conn.close()
 

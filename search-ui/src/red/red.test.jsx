@@ -6,9 +6,9 @@ import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
 import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim,
   afterPage, bloom, clusters, display, explored, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
-import { diff, stagger, popScale, pressScale, fade, moving } from './anim.js'
+import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
-import { rings, petals } from './GraphCanvas.jsx'
+import { arrange } from './GraphCanvas.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
 
@@ -71,20 +71,21 @@ describe('graph model', () => {
     expect(trim(g, 1, new Set(['company:A'])).nodes.map((n) => n.id)).toEqual(['company:A'])
   })
 
-  it('draws an award green and thick, a bid that lost grey and dashed, the structure thin and light', () => {
+  it('draws links without colour: an award dark and solid, a lost bid lighter and dashed, the structure thin and light', () => {
     const won = linkStyle({ rel: 'PARTICIPATED', outcome: 'won' })
-    expect(won).toMatchObject({ color: '#16a34a' }); expect(won.dash).toBeUndefined()
+    expect(won.color).toBe('#475569'); expect(won.dash).toBeUndefined()
     for (const o of ['lost', 'excluded', 'unknown', undefined]) {
       const s = linkStyle({ rel: 'PARTICIPATED', outcome: o })
-      expect(s.color).toBe('#9ca3af'); expect(s.dash?.length).toBe(2); expect(s.width).toBeLessThan(won.width)
+      expect(s.color).toBe('#94a3b8'); expect(s.dash?.length).toBe(2); expect(s.width).toBeLessThan(won.width)
     }
     for (const rel of ['TENDERED', 'HAS_LOT']) expect(linkStyle({ rel })).toMatchObject({ color: '#cbd5e1' })
     expect(linkStyle({ rel: 'TENDERED' }).width).toBeLessThan(linkStyle({ rel: 'PARTICIPATED' }).width)
-    // DEALT: thicker with more contracts (log), green when the company won one
+    // DEALT: thicker with more contracts (log), solid when the company won one, dashed when never
     const few = linkStyle({ rel: 'DEALT', contracts: 1, won: 0 }), many = linkStyle({ rel: 'DEALT', contracts: 200, won: 3 })
-    expect(few.color).toBe('#9ca3af'); expect(many.color).toBe('#16a34a')
+    expect(few.dash).toBeTruthy(); expect(many.dash).toBeUndefined()
     expect(many.width).toBeGreaterThan(few.width); expect(many.width).toBeLessThanOrEqual(6)
-    expect(linkStyle({ rel: 'MORE', of: 'company' }).color).toBe('#16a34a')
+    // no colour on any link: greys only
+    for (const e of [{ rel: 'MORE', of: 'company' }, few, many, won].map((x) => (x.rel ? linkStyle(x) : x))) expect(['#475569', '#94a3b8', '#cbd5e1']).toContain(e.color)
   })
 
   it('keeps only the contract terms of a filter', () => {
@@ -309,7 +310,21 @@ describe('RedApp', () => {
     expect(await screen.findByText('Ayuntamiento de Madrid')).toBeInTheDocument()
     expect(screen.getAllByText('Un solo licitador').length).toBeGreaterThan(0)
   })
-  it('clears leftover filters when arriving from outside the network, and keeps them within it', async () => {
+  it('draws with the filter the host shares, and edits it through the host', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    window.location.hash = '#/red'
+    const { default: RedApp } = await import('./RedApp.jsx')
+    const shared = { ...EMPTY_GRAPH_FILTER, groups: [{ ...EMPTY_GRAPH_FILTER.groups[0], cypher: SOLO_F.cypher }] }
+    const setFilter = vi.fn()
+    const host = { active: false, filter: shared, setFilter }
+    await act(async () => { render(<RedApp host={host} />) })
+    neighbourhood.mockClear()
+    await act(async () => { window.location.hash = redHref('contract', 'c1'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
+    await waitFor(() => expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: SOLO_F })))
+    fireEvent.click(within(screen.getByText('Un solo licitador').closest('.af-chip') || document.body).getAllByRole('button', { name: 'Quitar' })[0])
+    expect(setFilter).toHaveBeenCalled()
+  })
+  it('keeps the filter when arriving from outside the network: it is the one shared with the search', async () => {
     const { neighbourhood } = await import('./redApi.js')
     window.location.hash = '#/red'
     const { default: RedApp } = await import('./RedApp.jsx')
@@ -326,14 +341,13 @@ describe('RedApp', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Limpieza de colegios' })).toBeInTheDocument())
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: SOLO_F }))
 
-    // Off to the search, then a link back to a company: the filter is cleared before it is loaded.
+    // Off to the search, then a link back to a company: the filter stays and goes with that load too.
     await act(async () => { window.location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
     neighbourhood.mockClear()
     await act(async () => { window.location.hash = redHref('company', 'A2'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'SERVICIOS SA' })).toBeInTheDocument())
-    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: {} }))
-    expect(neighbourhood).not.toHaveBeenCalledWith(expect.objectContaining({ filter: SOLO_F }))
-    expect(screen.queryByText('Un solo licitador')).toBeNull()
+    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: SOLO_F }))
+    expect(screen.getByText('Un solo licitador')).toBeInTheDocument()
     const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
@@ -371,40 +385,63 @@ describe('the Avanzado tab', () => {
   })
 })
 
-describe('rings around the expanded node', () => {
+describe('the dial around the expanded node', () => {
   const build = (center, ns, es) => {
-    const nodes = ns.map(([id, kind]) => ({ id, kind, r: 6, deg: 1 }))
+    const nodes = ns.map(([id, kind]) => ({ id, kind, r: 6, deg: 1, ...(kind === 'more' ? { w: 50, parent: center } : {}) }))
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
     const links = es.map(([src, dst, outcome]) => ({ src, dst, outcome }))
     const c = byId[center]; c.x = 0; c.y = 0
     return { c, nodes, links, byId }
   }
-  const dist = (n) => Math.hypot(n.tx, n.ty)
+  const dist = (n, c = { x: 0, y: 0 }) => Math.hypot(n.tx - c.x, n.ty - c.y)
+  const clock = (n) => ((Math.atan2(n.ty, n.tx) + Math.PI / 2) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
 
-  it('puts an authority\'s contracts on the first ring and their companies further out', () => {
-    const { c, nodes, links, byId } = build('a', [['a', 'authority'], ['k1', 'contract'], ['k2', 'contract'], ['k3', 'contract'], ['co', 'company']],
-      [['a', 'k1'], ['a', 'k2'], ['a', 'k3'], ['co', 'k1', 'won']])
-    const placed = rings(c, nodes, links, byId)
-    expect([...placed].sort()).toEqual(['a', 'co', 'k1', 'k2', 'k3'])
+  it('puts an authority\'s contracts on the first ring, clockwise from 12 in the server\'s order, and their companies beyond', () => {
+    const { c, nodes, links, byId } = build('a', [['a', 'authority'], ['k1', 'contract'], ['k2', 'contract'], ['k3', 'contract'], ['co', 'company'], ['more:a', 'more']],
+      [['a', 'k1'], ['a', 'k2'], ['a', 'k3'], ['co', 'k2', 'won'], ['a', 'more:a']])
+    const job = arrange(c, nodes, links, byId, { items: ['k3', 'k1', 'k2'] })
+    expect(job.span).toBeCloseTo(2 * Math.PI)
     const r1 = dist(byId.k1)
-    expect(dist(byId.k2)).toBeCloseTo(r1); expect(dist(byId.k3)).toBeCloseTo(r1)
-    expect(dist(byId.co)).toBeGreaterThan(r1)
-    // the company faces its contract
-    expect(Math.atan2(byId.co.ty, byId.co.tx)).toBeCloseTo(Math.atan2(byId.k1.ty, byId.k1.tx))
+    expect(dist(byId.k2)).toBeCloseTo(r1); expect(dist(byId.k3)).toBeCloseTo(r1); expect(r1).toBeGreaterThanOrEqual(95)
+    // the order of the page, round the clock; the "+N" last
+    expect(clock(byId.k3)).toBeCloseTo(0)
+    expect(clock(byId.k3)).toBeLessThan(clock(byId.k1)); expect(clock(byId.k1)).toBeLessThan(clock(byId.k2))
+    expect(clock(byId.k2)).toBeLessThan(clock(byId['more:a']))
+    expect(job.ids.get('k3').frac).toBe(0); expect(job.ids.get('co').tier).toBe(1)
+    // the company beyond, facing its contract
+    expect(dist(byId.co)).toBeGreaterThan(r1 + 50)
+    expect(Math.atan2(byId.co.ty, byId.co.tx)).toBeCloseTo(Math.atan2(byId.k2.ty, byId.k2.tx))
   })
 
-  it('grows the ring with how many it holds', () => {
-    const many = Array.from({ length: 120 }, (_, i) => [`k${i}`, 'contract'])
+  it('another order moves the same contracts round the dial', () => {
+    const { c, nodes, links, byId } = build('a', [['a', 'authority'], ['k1', 'contract'], ['k2', 'contract']], [['a', 'k1'], ['a', 'k2']])
+    arrange(c, nodes, links, byId, { items: ['k1', 'k2'] })
+    expect(clock(byId.k1)).toBeLessThan(clock(byId.k2))
+    arrange(c, nodes, links, byId, { items: ['k2', 'k1'], first: false })
+    expect(clock(byId.k2)).toBeLessThan(clock(byId.k1))
+  })
+
+  it('keeps a readable spacing: past the largest ring, the rest go on further rings', () => {
+    const many = Array.from({ length: 160 }, (_, i) => [`k${i}`, 'contract'])
     const { c, nodes, links, byId } = build('a', [['a', 'authority'], ...many], many.map(([id]) => ['a', id]))
-    rings(c, nodes, links, byId)
-    expect(dist(byId.k0)).toBeGreaterThan(200)
+    arrange(c, nodes, links, byId, { items: many.map(([id]) => id) })
+    expect(dist(byId.k0)).toBeLessThanOrEqual(260)
+    expect(dist(byId.k159)).toBeGreaterThan(dist(byId.k0))
+    const ring = many.map(([id]) => byId[id]).filter((n) => Math.abs(dist(n) - dist(byId.k0)) < 1)
+    const gaps = ring.map((n, i) => Math.hypot(n.tx - ring[(i + 1) % ring.length].tx, n.ty - ring[(i + 1) % ring.length].ty))
+    expect(Math.min(...gaps)).toBeGreaterThan(14)
   })
 
-  it('puts a contract\'s authority and companies on one ring', () => {
-    const { c, nodes, links, byId } = build('k', [['k', 'contract'], ['a', 'authority'], ['w', 'company'], ['b', 'company']],
-      [['a', 'k'], ['w', 'k', 'won'], ['b', 'k', 'lost']])
-    rings(c, nodes, links, byId)
-    expect(dist(byId.w)).toBeCloseTo(dist(byId.a)); expect(dist(byId.b)).toBeCloseTo(dist(byId.a))
+  it('opens half a dial facing away from the rest of the network, stepping out to make room, and leaves the path alone', () => {
+    const { c, nodes, links, byId } = build('k', [['k', 'contract'], ['a', 'authority'], ['w', 'company'], ['b', 'company'], ['x', 'contract']],
+      [['a', 'k'], ['w', 'k', 'won'], ['b', 'k', 'lost'], ['a', 'x']])
+    byId.a.x = -200; byId.a.y = 0; byId.x.x = -250; byId.x.y = 60             // the authority (path) and another contract, to the left
+    const job = arrange(c, nodes, links, byId, { fixed: new Set(['a']) })
+    expect(job.span).toBeCloseTo(Math.PI)
+    expect(byId.a.tx).toBeUndefined()                                          // the path stays put
+    expect(byId.k.tx).toBeGreaterThan(0)                                       // the contract steps out, away from it
+    for (const n of [byId.w, byId.b]) expect(n.tx).toBeGreaterThan(byId.k.tx - 1)
+    expect(clock({ tx: byId.w.tx - byId.k.tx, ty: byId.w.ty - byId.k.ty })).not.toBeCloseTo(clock({ tx: byId.b.tx - byId.k.tx, ty: byId.b.ty - byId.k.ty }))
   })
 })
 
@@ -439,20 +476,23 @@ describe('pages and "+N" clusters', () => {
     const g = { center: 'authority:L1', nodes: [{ id: 'authority:L1', kind: 'authority' }, { id: 'contract:a', kind: 'contract', n_hidden_bidders: 3 }, { id: 'contract:b', kind: 'contract', n_hidden_bidders: 0 }],
       edges: [{ src: 'authority:L1', dst: 'contract:a', rel: 'TENDERED' }] }
     const loads = [{ id: 'authority:L1', center: 'authority:L1', of: 'contract', total: 1194, next: 20, picked: [] }]
-    const { nodes, edges } = clusters(g, loads)
+    // the bidders' "+N" only on the contract selected
+    expect(clusters(g, loads).nodes.map((n) => n.id)).toEqual(['more:authority:L1'])
+    const sel = { selected: 'contract:a' }
+    const { nodes, edges } = clusters(g, loads, sel)
     expect(nodes.map((n) => [n.id, n.name, n.parent])).toEqual([
       ['more:authority:L1', '+1.174 contratos', 'authority:L1'], ['more:contract:a:bidders', '+3 licitadores', 'contract:a']])
     expect(edges).toEqual([{ src: 'authority:L1', dst: 'more:authority:L1', rel: 'MORE', of: 'contract' }, { src: 'contract:a', dst: 'more:contract:a:bidders', rel: 'MORE', of: 'company' }])
     // all its bidders loaded: no "+N licitadores"; nothing left: no "+N"
-    expect(clusters(g, [...loads, { id: 'contract:a', center: 'contract:a', bidders: 'all', total: 1, next: 1 }]).nodes.map((n) => n.id)).toEqual(['more:authority:L1'])
-    expect(clusters(g, [{ ...loads[0], next: 1194 }]).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
+    expect(clusters(g, [...loads, { id: 'contract:a', center: 'contract:a', bidders: 'all', total: 1, next: 1 }], sel).nodes.map((n) => n.id)).toEqual(['more:authority:L1'])
+    expect(clusters(g, [{ ...loads[0], next: 1194 }], sel).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
     // its node forgotten (memory trimmed it): its cluster goes too
-    expect(clusters({ ...g, nodes: g.nodes.slice(1) }, loads).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
+    expect(clusters({ ...g, nodes: g.nodes.slice(1) }, loads, sel).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
     // hiding a kind hides its nodes, their links and the clusters of that kind
     const d = display(g, loads, { hidden: new Set(['contract']) })
     expect(d.nodes.map((n) => n.id)).toEqual(['authority:L1'])
     expect(d.edges).toEqual([])
-    expect(display(g, loads).nodes).toHaveLength(5)
+    expect(display(g, loads, { selected: 'contract:a' }).nodes).toHaveLength(5)
     expect(g.nodes).toHaveLength(3)                                                          // the graph is left alone
   })
 
@@ -509,22 +549,12 @@ describe('motion', () => {
   })
 })
 
-describe('a cluster in bloom', () => {
-  it('fans the new items out on an arc beyond it, away from their node, and moves it to the tip', () => {
-    const p = { id: 'authority:L1', kind: 'authority', x: 0, y: 0 }
-    const k = { id: 'more:authority:L1', kind: 'more', parent: p.id, x: 100, y: 0 }
-    const fresh = Array.from({ length: 12 }, (_, i) => ({ id: `contract:${i}`, kind: 'contract', bloom: k.id }))
-    const nodes = [p, k, ...fresh]
-    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
-    const held = petals({ cluster: k.id, parent: p.id, ids: fresh.map((n) => n.id) }, nodes, [], byId)
-    for (const n of fresh) {
-      expect(n.tx).toBeGreaterThan(k.x)                                                   // beyond the cluster
-      expect(Math.hypot(n.tx - k.x, n.ty - k.y)).toBeCloseTo(120)                          // on one arc
-      expect([n.root, n.cvx, n.cvy, n._ox]).toEqual([p.id, 100, 0, 100])                    // curving through where it was
-    }
-    expect(fresh[0].ty).toBeLessThan(0); expect(fresh[11].ty).toBeGreaterThan(0)          // spread across the arc
-    expect(k.tx).toBeGreaterThan(Math.max(...fresh.map((n) => n.tx)))                     // the cluster at the tip
-    expect(held.has(p.id) && held.has(k.id) && held.has('contract:5')).toBe(true)
+describe('the clock', () => {
+  it('sweeps round the dial fast, the ring beyond a beat later', () => {
+    expect(clockDelay(0, 0, 20)).toBe(0)
+    expect(clockDelay(1, 0, 20)).toBeLessThanOrEqual(340)
+    expect(clockDelay(0.5, 0, 3)).toBeLessThan(clockDelay(0.5, 0, 20))           // few items: a quicker sweep
+    expect(clockDelay(0, 1, 20)).toBeGreaterThan(clockDelay(0, 0, 20))
   })
 })
 

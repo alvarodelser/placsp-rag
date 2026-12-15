@@ -38,7 +38,7 @@ describe('ActiveFilters grouped facets', () => {
     render(<ActiveFilters state={state} onRemove={() => {}} onEditGroup={onEditGroup} />)
     expect(screen.getByText('o')).toBeInTheDocument()
     expect(screen.getByText(/≈ −30%/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Filtro 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filtro B' }))
     expect(onEditGroup).toHaveBeenCalledWith(1)
     expect(screen.getByText('Última actualización')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toBeInTheDocument()

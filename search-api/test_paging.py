@@ -19,12 +19,15 @@ def api(monkeypatch, tmp_path):
     corpus = [{"_id": f"d{i}", "cpv": ["45000000"], "status_code": "PUB", "_score": 1 - i / 1000}
               for i in range(500)]
 
-    def fake_get(clause, where, limit, offset=0, sort=None):
+    def fake_get(clause, where, limit, offset=0, sort=None, fields=None):
         limits.append(limit)
         return [dict(h) for h in corpus[offset:offset + limit]], None
 
     monkeypatch.setattr(search_api, "_get", fake_get)
     monkeypatch.setattr(search_api, "_count", lambda where: 500)
+    by_id = {h["_id"]: h for h in corpus}
+    monkeypatch.setattr(search_api, "_by_id",
+                        lambda ids: {i: {**by_id[i], "title": f"t{i}", "_score": None} for i in ids})
     monkeypatch.setattr(search_api, "_term_clause", lambda t, a: "hybrid")
     return TestClient(search_api.app), limits
 
@@ -57,3 +60,26 @@ def test_ranked_paging_goes_past_the_first_pool(api):
     assert max(limits) >= 330
     last = client.get("/api/search", params={"filter": SOFT, "k": 15, "offset": 990}).json()
     assert last["total"] == 500 and last["total_exact"] is True and last["results"] == []
+
+
+def test_ranked_pages_come_from_the_cache(api):
+    client, limits = api
+    client.get("/api/search", params={"filter": SOFT, "k": 15})
+    asked = len(limits)
+    second = client.get("/api/search", params={"filter": SOFT, "k": 15, "offset": 15}).json()
+    assert len(limits) == asked  # page 2: a slice of the scored candidates, no candidate query
+    assert [h["_id"] for h in second["results"]][:1] == ["d15"]
+
+
+def test_ranked_page_carries_card_fields_and_its_own_score(api):
+    client, _ = api
+    r = client.get("/api/search", params={"filter": SOFT, "k": 15}).json()
+    first = r["results"][0]
+    assert first["title"] == "td0"  # fetched for the page (_by_id)
+    assert first["_score"] == 1.0 and first["_match"]["penalized"] == []  # the ranker's, not the Get's
+
+
+def test_search_answers_carry_server_timing(api):
+    client, _ = api
+    r = client.get("/api/search", params={"filter": SOFT, "k": 15})
+    assert "app;dur=" in r.headers["Server-Timing"]

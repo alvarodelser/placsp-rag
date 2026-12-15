@@ -8,6 +8,8 @@ See docs/auth_explainer.md for the plain-language description.
 """
 
 import json
+import re
+import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -72,12 +74,32 @@ CREATE TABLE IF NOT EXISTS saved_searches (
     last_run_at     TEXT                      -- last time the scheduler handled it
 );
 
+-- Search suggestions computed for the user (suggestions.py), keyed by what they depend on (profile CIF or
+-- email domain): a change of either recomputes them.
+CREATE TABLE IF NOT EXISTS user_suggestions (
+    user_id         TEXT PRIMARY KEY REFERENCES users(user_id),
+    key             TEXT NOT NULL,
+    payload         TEXT NOT NULL,            -- the /api/users/me/suggestions answer, as JSON
+    computed_at     TEXT NOT NULL
+);
+
 -- The results a subscription has already emailed, so a digest never repeats one.
 CREATE TABLE IF NOT EXISTS subscription_hits (
     search_id       INTEGER NOT NULL REFERENCES saved_searches(id),
     item_id         TEXT NOT NULL,
     sent_at         TEXT NOT NULL,
     PRIMARY KEY (search_id, item_id)
+);
+
+-- Company codes (manage_users.py code …): whoever signs up with one gets its CIF, locked, while seats remain.
+-- A revoked code takes no new sign-ups; its members keep their access (remove them one by one).
+CREATE TABLE IF NOT EXISTS company_codes (
+    code            TEXT PRIMARY KEY,         -- XXXX-XXXX-XXXX, upper case
+    company_nif     TEXT NOT NULL,
+    seats           INTEGER NOT NULL,
+    note            TEXT,
+    created_at      TEXT NOT NULL,
+    revoked_at      TEXT
 );
 
 -- Invite-only: the emails that may create an account and sign in (manage_users.py).
@@ -102,6 +124,9 @@ def _row_to_dict(row: sqlite3.Row | None) -> dict | None:
 MIGRATIONS = [
     ("users", "email_notifications", "INTEGER NOT NULL DEFAULT 1"),
     ("saved_items", "snapshot_json", "TEXT"),
+    ("users", "company_nif", "TEXT"),          # the CIF of the user's company, if they gave it
+    ("users", "guide_json", "TEXT"),           # the guide (tutorials, hints) seen by the user: search-ui/src/guide
+    ("users", "signup_code", "TEXT"),          # the company code they signed up with: their CIF is locked to it
 ]
 
 
@@ -134,13 +159,24 @@ def allow_email(conn: sqlite3.Connection, email: str, note: str | None = None) -
     conn.execute("INSERT INTO allowed_emails (email, note, added_at) VALUES (?, ?, ?)"
                  " ON CONFLICT(email) DO UPDATE SET note = COALESCE(excluded.note, note)",
                  (email.strip().lower(), note, _now()))
+    conn.execute("UPDATE users SET is_active = 1 WHERE email = ?", (email.strip().lower(),))
     conn.commit()
 
 
 def disallow_email(conn: sqlite3.Connection, email: str) -> bool:
-    cur = conn.execute("DELETE FROM allowed_emails WHERE email = ?", (email.strip().lower(),))
+    """Take EMAIL off the list and switch its account off (it may have come in with a company code)."""
+    email = email.strip().lower()
+    cur = conn.execute("DELETE FROM allowed_emails WHERE email = ?", (email,))
+    acc = conn.execute("UPDATE users SET is_active = 0 WHERE email = ? AND is_active = 1", (email,))
     conn.commit()
-    return cur.rowcount > 0
+    return cur.rowcount > 0 or acc.rowcount > 0
+
+
+def has_access(conn: sqlite3.Connection, user: dict) -> bool:
+    """An active account whose email is invited, or that came in with a company code."""
+    if not user or not user.get("is_active", 1):
+        return False
+    return bool(user.get("signup_code")) or is_allowed(conn, user["email"])
 
 
 def list_allowed(conn: sqlite3.Connection) -> list[dict]:
@@ -150,23 +186,108 @@ def list_allowed(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# ── Company codes ──────────────────────────────────────────────────────────
+
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I
+
+
+class CodeError(ValueError):
+    """A company code that cannot be used to sign up; the message says why, in Spanish."""
+
+
+def normalize_code(code: str | None) -> str:
+    """«7k3q 9xpa-m2ht» → «7K3Q-9XPA-M2HT»: case, spaces and dashes do not matter."""
+    raw = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
+    return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
+def new_code(conn: sqlite3.Connection, company_nif: str, seats: int, note: str | None = None) -> str:
+    nif = company_nif.strip().upper()
+    while True:
+        code = "-".join("".join(secrets.choice(CODE_ALPHABET) for _ in range(4)) for _ in range(3))
+        try:
+            conn.execute("INSERT INTO company_codes (code, company_nif, seats, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                         (code, nif, int(seats), note, _now()))
+            conn.commit()
+            return code
+        except sqlite3.IntegrityError:
+            continue
+
+
+def code_status(conn: sqlite3.Connection, code: str) -> dict:
+    """{ok, reason, code, company_nif, seats, used, …}: whether one more person can sign up with it."""
+    norm = normalize_code(code)
+    row = conn.execute("SELECT * FROM company_codes WHERE code = ?", (norm,)).fetchone()
+    if not row:
+        return {"ok": False, "reason": "Ese código de empresa no existe. Revisa que esté bien escrito.", "code": norm}
+    used = conn.execute("SELECT COUNT(*) FROM users WHERE signup_code = ?", (norm,)).fetchone()[0]
+    out = {**dict(row), "used": used, "ok": True, "reason": None}
+    if row["revoked_at"]:
+        out.update(ok=False, reason="Ese código de empresa ya no está activo. Pide uno nuevo al administrador.")
+    elif used >= row["seats"]:
+        out.update(ok=False, reason="Ese código de empresa ya no tiene plazas libres. Pide más al administrador.")
+    return out
+
+
+def list_codes(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT c.*, (SELECT COUNT(*) FROM users u WHERE u.signup_code = c.code) AS used"
+        " FROM company_codes c ORDER BY c.company_nif, c.created_at").fetchall()
+    return [dict(r) for r in rows]
+
+
+def set_code_seats(conn: sqlite3.Connection, code: str, seats: int) -> bool:
+    cur = conn.execute("UPDATE company_codes SET seats = ? WHERE code = ?", (int(seats), normalize_code(code)))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def revoke_code(conn: sqlite3.Connection, code: str) -> bool:
+    cur = conn.execute("UPDATE company_codes SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL",
+                       (_now(), normalize_code(code)))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def set_company_nif(conn: sqlite3.Connection, email: str, company_nif: str | None) -> bool:
+    """The administrator's way to set (or clear, with None) an account's CIF, locked or not."""
+    cur = conn.execute("UPDATE users SET company_nif = ? WHERE email = ?",
+                       ((company_nif or "").strip().upper() or None, email.strip().lower()))
+    conn.commit()
+    return cur.rowcount > 0
+
+
 # ── Users ──────────────────────────────────────────────────────────────────
 
 def create_user(conn: sqlite3.Connection, *, email: str, display_name: str,
-                hashed_password: str) -> dict:
+                hashed_password: str, code: str | None = None) -> dict:
     """Insert a new user and return its dict.  Raises ``sqlite3.IntegrityError``
-    if the email already exists."""
+    if the email already exists. With `code`, the user takes its CIF; raises CodeError when the code is
+    unknown, revoked or full (checked and the seat taken in one transaction)."""
     user_id = str(uuid.uuid4())
     now = _now()
-    conn.execute(
-        "INSERT INTO users "
-        "(user_id, email, display_name, hashed_password, is_active, created_at, last_seen_at) "
-        "VALUES (?, ?, ?, ?, 1, ?, ?)",
-        (user_id, email.lower().strip(), display_name.strip(), hashed_password, now, now),
-    )
+    nif = None
+    if code is not None:
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        c = code_status(conn, code)
+        if not c["ok"]:
+            conn.rollback()
+            raise CodeError(c["reason"])
+        code, nif = c["code"], c["company_nif"]
+    try:
+        conn.execute(
+            "INSERT INTO users "
+            "(user_id, email, display_name, hashed_password, is_active, created_at, last_seen_at, company_nif, signup_code) "
+            "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
+            (user_id, email.lower().strip(), display_name.strip(), hashed_password, now, now, nif, code),
+        )
+    except Exception:
+        conn.rollback()
+        raise
     conn.commit()
     return {"user_id": user_id, "email": email.lower().strip(),
-            "display_name": display_name.strip(), "created_at": now}
+            "display_name": display_name.strip(), "created_at": now, "company_nif": nif, "signup_code": code}
 
 
 def get_user_by_email(conn: sqlite3.Connection, email: str) -> dict | None:
@@ -203,21 +324,41 @@ def delete_user_data(conn: sqlite3.Connection, user_id: str) -> None:
     """Delete a user and everything that belongs to them."""
     conn.execute("DELETE FROM subscription_hits WHERE search_id IN"
                  " (SELECT id FROM saved_searches WHERE user_id = ?)", (user_id,))
-    for table in ("refresh_tokens", "saved_items", "saved_searches", "user_events", "users"):
+    for table in ("refresh_tokens", "saved_items", "saved_searches", "user_events", "user_suggestions", "users"):
         conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
     conn.commit()
 
 
 def update_profile(conn: sqlite3.Connection, user_id: str, *,
                    display_name: str | None = None,
-                   email_notifications: bool | None = None) -> None:
-    """Change the fields given (None = keep)."""
+                   email_notifications: bool | None = None,
+                   company_nif: str | None = None) -> None:
+    """Change the fields given (None = keep; company_nif "" = forget it)."""
+    if company_nif is not None:
+        conn.execute("UPDATE users SET company_nif = ? WHERE user_id = ?",
+                     (company_nif.strip().upper() or None, user_id))
     if display_name is not None:
         conn.execute("UPDATE users SET display_name = ? WHERE user_id = ?",
                      (display_name.strip(), user_id))
     if email_notifications is not None:
         conn.execute("UPDATE users SET email_notifications = ? WHERE user_id = ?",
                      (1 if email_notifications else 0, user_id))
+    conn.commit()
+
+
+def get_guide(conn: sqlite3.Connection, user_id: str) -> dict:
+    """What the user has seen of the guide (welcome, tutorials, hints) and its settings; {} if nothing."""
+    row = conn.execute("SELECT guide_json FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    try:
+        state = json.loads(row[0]) if row and row[0] else {}
+    except ValueError:
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def set_guide(conn: sqlite3.Connection, user_id: str, state: dict) -> None:
+    conn.execute("UPDATE users SET guide_json = ? WHERE user_id = ?",
+                 (json.dumps(state, ensure_ascii=False, separators=(",", ":")), user_id))
     conn.commit()
 
 
@@ -495,4 +636,16 @@ def log_event(conn: sqlite3.Connection, *, user_id: str, event_type: str,
         (user_id, event_type, item_id,
          json.dumps(context) if context else None, _now()),
     )
+    conn.commit()
+
+
+def get_suggestions(conn: sqlite3.Connection, user_id: str) -> dict | None:
+    row = conn.execute("SELECT key, payload, computed_at FROM user_suggestions WHERE user_id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def put_suggestions(conn: sqlite3.Connection, user_id: str, key: str, payload: str, computed_at: str) -> None:
+    conn.execute("INSERT INTO user_suggestions (user_id, key, payload, computed_at) VALUES (?, ?, ?, ?)"
+                 " ON CONFLICT(user_id) DO UPDATE SET key = excluded.key, payload = excluded.payload,"
+                 " computed_at = excluded.computed_at", (user_id, key, payload, computed_at))
     conn.commit()

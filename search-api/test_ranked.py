@@ -19,7 +19,7 @@ def api(monkeypatch, tmp_path):
     importlib.reload(search_api)
     calls = []
 
-    def fake_get(clause, where, limit, offset=0, sort=None):
+    def fake_get(clause, where, limit, offset=0, sort=None, fields=None):
         calls.append((clause, where))
         strict = "cpv" in json.dumps(where)  # the strict pass carries the soft cpv criterion
         if clause is None:  # browse, newest first
@@ -30,6 +30,7 @@ def api(monkeypatch, tmp_path):
         return [doc(1, "72000000", score=0.9), doc(2, "45000000", score=0.6)], None
 
     monkeypatch.setattr(search_api, "_get", fake_get)
+    monkeypatch.setattr(search_api, "_by_id", lambda ids: {})
     monkeypatch.setattr(search_api, "_term_clause",
                         lambda t, a: f"bm25: {t['target']} adjudicatario" if t["target"] == "company" else "hybrid")
     return TestClient(search_api.app), calls

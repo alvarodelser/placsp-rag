@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { useState } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import FilterWorkspace from './FilterWorkspace.jsx'
-import { EMPTY, EMPTY_GROUP, fmtDay } from '../filters.js'
+import { EMPTY, EMPTY_GROUP, fmtDay, groupColor, INCLUDE_COLORS, EXCLUDE_COLORS } from '../filters.js'
 
 const base = {
   state: EMPTY, setState: () => {}, groupIndex: 0, setGroupIndex: () => {},
@@ -55,9 +55,9 @@ describe('FilterWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /otro filtro/i }))
     expect(last.s.groups).toHaveLength(2)
     expect(last.gi).toBe(1)
-    expect(screen.getByRole('tab', { name: /filtro 2/i })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1 o de Filtro 2')
-    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))   // empty: no question
+    expect(screen.getByRole('tab', { name: /filtro b/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro A o de Filtro B')
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro b/i }))   // empty: no question
     expect(last.s.groups).toHaveLength(1)
   })
 
@@ -65,12 +65,12 @@ describe('FilterWorkspace', () => {
     let last
     const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP }, { ...EMPTY_GROUP, status: ['ADJ', 'RES'], cpv: ['90910000'] }] }
     render(<Host initial={initial} spy={(s) => { last = s }} />)
-    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
-    const dialog = screen.getByRole('alertdialog', { name: /quitar filtro 2/i })
-    expect(dialog).toHaveTextContent('2 criterios')
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro b/i }))
+    const dialog = screen.getByRole('alertdialog', { name: /quitar filtro b/i })
+    expect(dialog).toHaveTextContent('2 condiciones')
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(last.groups).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro b/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Quitar filtro' }))
     expect(last.groups).toHaveLength(1)
   })
@@ -133,26 +133,37 @@ describe('FilterWorkspace', () => {
     expect(last.groups[0].pub_to).toBe('')
   })
 
-  it('freshness is a global tab, 4 months by default', () => {
+  it('freshness is a condición of each filtro, 4 months by default', () => {
     let last
     render(<Host spy={(s) => { last = s }} />)
     fireEvent.click(screen.getByRole('button', { name: /^Última actualización/ }))
     expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Sin límite' }))
-    expect(last.updated_months).toBe(0)
+    expect(last.groups[0].updated_months).toBe(0)
   })
 
   it('turns a filtro into an exclusion that subtracts from the others', () => {
     let last
     const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }, { ...EMPTY_GROUP, cpv: ['45000000'], soft: { cpv: 0.3 } }] }
     render(<Host initial={initial} spy={(s) => { last = s }} />)
-    fireEvent.click(screen.getByRole('tab', { name: /filtro 2/i }))
-    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir Filtro B' }))
     expect(last.groups[1].negate).toBe(true)
     expect(last.groups[1].soft).toEqual({})
-    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1, excepto los que cumplen los de Filtro 2')
-    fireEvent.click(screen.getByRole('button', { name: 'Incluir' }))
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro A, excepto los que cumplen los de Filtro B')
+    fireEvent.click(screen.getByRole('button', { name: 'Incluir Filtro B' }))
     expect(last.groups[1].negate).toBe(false)
+  })
+
+  it('moves an exclusion to the right of the includes, and colours it red', () => {
+    let last
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }, { ...EMPTY_GROUP, cpv: ['45000000'] }] }
+    render(<Host initial={initial} spy={(s) => { last = s }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir Filtro A' }))
+    expect(last.groups.map((g) => !!g.negate)).toEqual([false, true])
+    expect(last.groups[1].status).toEqual(['ADJ'])
+    expect(screen.getByRole('tab', { name: /filtro b/i })).toHaveAttribute('aria-selected', 'true')
+    expect(groupColor(1, last.groups)).toBe(EXCLUDE_COLORS[0])
+    expect(groupColor(0, last.groups)).toBe(INCLUDE_COLORS[0])
   })
 
   it('has the same tabs in both views, greying what does not apply with the reason', () => {
@@ -197,7 +208,7 @@ describe('FilterWorkspace', () => {
   it('shows filtros and exclusions in the network too, which draws their OR', () => {
     const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, cpv: ['45000000'] }, { ...EMPTY_GROUP, nuts: ['ES30'], negate: true }] }
     render(<Host initial={initial} mode="graph" footer={<div />} />)
-    expect(screen.getByRole('tab', { name: /filtro 2/i })).toBeInTheDocument()
-    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1, excepto los que cumplen los de Filtro 2')
+    expect(screen.getByRole('tab', { name: /filtro b/i })).toBeInTheDocument()
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro A, excepto los que cumplen los de Filtro B')
   })
 })

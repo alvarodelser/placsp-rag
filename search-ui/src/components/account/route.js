@@ -3,6 +3,7 @@ export const ACCOUNT_TABS = [
   ['perfil', 'Mi perfil'],
   ['suscripciones', 'Suscripciones'],
   ['guardadas', 'Licitaciones guardadas'],
+  ['guia', 'Guía y tutoriales'],
 ]
 
 export const isAccount = (hash = window.location.hash) => hash.startsWith('#/cuenta')

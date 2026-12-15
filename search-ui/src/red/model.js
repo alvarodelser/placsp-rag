@@ -3,32 +3,33 @@
 import { nodeInfo } from '../pilot/labels.js'
 
 // The pilot's encoding: authorities blue and companies green, both circles; a contract a graphite
-// diamond sized by its amount; a lot a small amber circle.
+// diamond sized by its amount; a lot a small light-grey diamond (a piece of its contract).
 export const KIND = {
   authority: { es: 'Órgano de contratación', plural: 'Órganos de contratación', color: nodeInfo('Authority').color, shape: 'circle' },
   contract: { es: 'Contrato', plural: 'Contratos', color: nodeInfo('Tender').color, shape: 'diamond' },
   company: { es: 'Empresa', plural: 'Empresas', color: nodeInfo('Company').color, shape: 'circle' },
-  lot: { es: 'Lote', plural: 'Lotes', color: nodeInfo('Lot').color, shape: 'circle' },
+  lot: { es: 'Lote', plural: 'Lotes', color: '#c3cad5', shape: 'diamond' },
 }
 
-// Links: an award green and thick; a bid that did not win grey and dashed; what only holds the picture
-// together (an authority's contract, a contract's lot) thin and light. In the organizations view an
-// authority and a company share one DEALT link, thicker the more contracts, green when the company won one.
-// A "+N" cluster hangs from its node by a dotted line in the colour of what it holds.
-const GREY = '#9ca3af', LIGHT = '#cbd5e1', GREEN = nodeInfo('Company').color
+// Links carry no colour, only weight and stroke: the nodes are what is coloured. An award is a dark solid
+// line; a bid that did not win a lighter dashed one; what only holds the picture together (an authority's
+// contract, a contract's lot) thin and light. In the organizations view an authority and a company share
+// one DEALT link, thicker the more contracts, solid when the company won one and dashed when it never did.
+// A "+N" cluster hangs from its node by a dotted line.
+const DARK = '#475569', GREY = '#94a3b8', LIGHT = '#cbd5e1'
 const DASH = [5, 4]
 export const OUTCOME = {
-  won: { es: 'Adjudicataria', color: GREEN, width: 2.6 },
-  lost: { es: 'No adjudicataria', color: GREY, width: 1.3, dash: DASH },
-  excluded: { es: 'Excluida', color: GREY, width: 1.3, dash: DASH },
-  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.3, dash: DASH },
+  won: { es: 'Adjudicataria', color: DARK, width: 2.2 },
+  lost: { es: 'No adjudicataria', color: GREY, width: 1.2, dash: DASH },
+  excluded: { es: 'Excluida', color: GREY, width: 1.2, dash: DASH },
+  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.2, dash: DASH },
 }
 export const LINK = { color: LIGHT, width: 0.8 }   // tendered, has-lot
 export const dealtWidth = (contracts) => Math.min(6, 0.8 + 0.7 * Math.log2(1 + (contracts || 1)))
 export function linkStyle(e) {
   if (e.rel === 'PARTICIPATED') return OUTCOME[e.outcome] || OUTCOME.unknown
-  if (e.rel === 'DEALT') return { color: e.won > 0 ? GREEN : GREY, width: dealtWidth(e.contracts) }
-  if (e.rel === 'MORE') return { color: KIND[e.of]?.color || GREY, width: 1, dash: [1.5, 3] }
+  if (e.rel === 'DEALT') return e.won > 0 ? { color: DARK, width: dealtWidth(e.contracts) } : { color: GREY, width: dealtWidth(e.contracts), dash: DASH }
+  if (e.rel === 'MORE') return { color: GREY, width: 1, dash: [1.5, 3] }
   return LINK
 }
 
@@ -162,10 +163,11 @@ export function afterPage(l, d, { offset = 0, pick, items = [] } = {}) {
 export const remaining = (l) => Math.max(0, (l.total || 0) - (l.next || 0) - (l.picked || []).filter((i) => i >= (l.next || 0)).length)
 export const shownOf = (l) => (l.total || 0) - remaining(l)
 
-// The "+N" nodes: one per load with pages left, hung on its centre; one per contract whose losing bidders
-// were left out, hung on the contract. Built afresh from what is loaded, never stored, so they follow pages,
+// The "+N" nodes: one per load with pages left, hung on its centre; one for the losing bidders left out of
+// the contract selected (`selected`: only that one, so the map is not strewn with them; the panel says it
+// for any contract). Built afresh from what is loaded, never stored, so they follow pages,
 // filters, views and what memory forgets; they are not entities and are never counted as such.
-export function clusters(graph, loads, { hidden } = {}) {
+export function clusters(graph, loads, { hidden, selected } = {}) {
   const nodes = [], edges = []
   if (!graph) return { nodes, edges }
   const has = new Set(graph.nodes.map((n) => n.id))
@@ -177,7 +179,7 @@ export function clusters(graph, loads, { hidden } = {}) {
   }
   if (!hidden?.has('company')) {
     for (const n of graph.nodes) {
-      const left = n.kind === 'contract' && !all.has(n.id) ? n.n_hidden_bidders || 0 : 0
+      const left = n.kind === 'contract' && n.id === selected && !all.has(n.id) ? n.n_hidden_bidders || 0 : 0
       if (left) add({ id: `more:${n.id}:bidders`, of: 'company', bidders: n.id, count: left, name: `+${nf(left)} ${noun('bidder', left)}` }, n.id)
     }
   }

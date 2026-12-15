@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../AuthContext.jsx'
 import { updateProfile, changePassword, logoutAll, deleteAccount, exportUrl } from '../../api.js'
-import { UserRound, Bell, KeyRound, Monitor, Download, Trash2, Check, LoaderCircle, Bookmark, Clock } from '../../icons.js'
+import { UserRound, Bell, KeyRound, Monitor, Download, Trash2, Check, LoaderCircle, Bookmark, Clock, Building2 } from '../../icons.js'
 import { formatDate, formatDateTime } from './schedule.js'
 import { goAccount } from './route.js'
 import Avatar from '../Avatar.jsx'
@@ -54,6 +54,8 @@ export default function ProfilePage() {
   const [name, setName] = useState(user?.display_name || '')
   const nameAct = useAction()
   const notifAct = useAction()
+  const nifAct = useAction()
+  const [nif, setNif] = useState(user?.company_nif || '')
   const pwAct = useAction()
   const sessAct = useAction()
   const delAct = useAction()
@@ -61,7 +63,7 @@ export default function ProfilePage() {
   const [del, setDel] = useState({ open: false, password: '', confirm: '' })
 
   useEffect(() => {
-    reloadUser().then((u) => setName(u.display_name)).catch(() => {})
+    reloadUser().then((u) => { setName(u.display_name); setNif(u.company_nif || '') }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -73,6 +75,11 @@ export default function ProfilePage() {
     e.preventDefault()
     const u = await nameAct.run(() => updateProfile({ display_name: name }), 'Guardado')
     if (u) setUser(u)
+  }
+  async function saveNif(e) {
+    e.preventDefault()
+    const u = await nifAct.run(() => updateProfile({ company_nif: nif.trim() }), nif.trim() ? 'Guardado: tus sugerencias se recalculan' : 'CIF quitado')
+    if (u) { setUser(u); setNif(u.company_nif || '') }
   }
   async function toggleNotif(on) {
     const u = await notifAct.run(() => updateProfile({ email_notifications: on }),
@@ -137,6 +144,23 @@ export default function ProfilePage() {
               {nameAct.busy ? <LoaderCircle size={15} className="spinner" /> : 'Guardar cambios'}
             </button>
             <Status state={nameAct.state} />
+          </div>
+        </form>
+      </Section>
+
+      <Section icon={Building2} title="Tu empresa" desc="Para sugerirte búsquedas según lo que ha ganado.">
+        <form className="acc-form" onSubmit={saveNif}>
+          <label className="field">
+            <span>CIF de la empresa</span>
+            <input type="text" value={nif} onChange={(e) => { setNif(e.target.value.toUpperCase()); nifAct.setState(null) }}
+              maxLength={12} placeholder="B12345678" autoComplete="off" spellCheck={false} />
+            <small className="muted">Con él te sugerimos búsquedas según lo que ha ganado tu empresa.</small>
+          </label>
+          <div className="acc-form-actions">
+            <button type="submit" disabled={nifAct.busy || nif.trim() === (user.company_nif || '')}>
+              {nifAct.busy ? <LoaderCircle size={15} className="spinner" /> : 'Guardar'}
+            </button>
+            <Status state={nifAct.state} />
           </div>
         </form>
       </Section>

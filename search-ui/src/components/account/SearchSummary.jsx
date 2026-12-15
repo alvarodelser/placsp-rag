@@ -1,6 +1,6 @@
 // The criteria of a saved search, read-only: terms, then one block per condición.
 import { groupItems, labelFor, CAT_ORDER } from '../ActiveFilters.jsx'
-import { groupColor, groupJoin, freshnessLabel, CRITERION_LABELS } from '../../filters.js'
+import { groupColor, groupJoin, groupMonths, freshnessLabel, CRITERION_LABELS } from '../../filters.js'
 
 const TARGET_LABEL = { all: '', company: 'empresa: ', authority: 'órgano: ' }
 const MAX_CHIPS = 4
@@ -19,9 +19,10 @@ export default function SearchSummary({ state }) {
       {filters.groups.map((g, gi) => {
         const items = groupItems(g)
         const cats = CAT_ORDER.filter((c) => items[c]?.length)
-        if (!cats.length) return null
+        const months = groupMonths(g, filters)
+        if (!cats.length && !months) return null
         return (
-          <div className={`ss-cond${g.negate ? ' neg' : ''}`} key={gi} style={{ '--g': groupColor(gi) }}>
+          <div className={`ss-cond${g.negate ? ' neg' : ''}`} key={gi} style={{ '--g': groupColor(gi, filters.groups) }}>
             {groupJoin(g, gi) && <span className="ss-or">{groupJoin(g, gi)}</span>}
             {cats.map((cat) => (
               <div className="ss-row" key={cat}>
@@ -32,13 +33,13 @@ export default function SearchSummary({ state }) {
                 {items[cat].length > MAX_CHIPS && <span className="ss-more">+{items[cat].length - MAX_CHIPS}</span>}
               </div>
             ))}
+            {months > 0 && (
+              <div className="ss-row"><span className="ss-cat">Actualizados</span>
+                <span className="ss-chip">últimos {freshnessLabel(months)}</span></div>
+            )}
           </div>
         )
       })}
-      {filters.updated_months > 0 && (
-        <div className="ss-row"><span className="ss-cat">Actualizados</span>
-          <span className="ss-chip">últimos {freshnessLabel(filters.updated_months)}</span></div>
-      )}
     </div>
   )
 }

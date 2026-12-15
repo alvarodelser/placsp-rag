@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { search, facets, nlSearch } from './api.js'
+import { createSearchCache } from './searchCache.js'
 import {
   EMPTY, EXPLORE, EMPTY_GROUP, stateToParams, termsToParams,
-  activeFilterList, criteriaOf, groupColor, groupName, narrowTo, inapplicable, CRITERION_LABELS,
+  activeFilterList, conditionsOf, groupColor, groupName, narrowTo,
 } from './filters.js'
 import SearchBar from './components/SearchBar.jsx'
 import FilterWorkspace from './components/FilterWorkspace.jsx'
@@ -16,10 +17,13 @@ import AccountApp from './components/account/AccountApp.jsx'
 import SaveSearchModal from './components/account/SaveSearchModal.jsx'
 import { isAccount, accountTab, goSearch } from './components/account/route.js'
 import { useAuth } from './AuthContext.jsx'
-import { SlidersHorizontal, LoaderCircle, BellPlus, Network } from './icons.js'
+import useSuggestions from './components/useSuggestions.js'
+import { SlidersHorizontal, LoaderCircle, BellPlus } from './icons.js'
 import PilotApp from './pilot/PilotApp.jsx'
 import { isPilot, useHash } from './pilot/route.js'
 import RedApp from './red/RedApp.jsx'
+import { useGuideBridge } from './guide/GuideContext.jsx'
+import GuideButton from './guide/GuideButton.jsx'
 import { isRed } from './red/model.js'
 
 const K = 15
@@ -34,12 +38,6 @@ const n = (x) => x.toLocaleString('es-ES')
 export function pruneEmpty(f) {
   const groups = f.groups.filter((g) => activeFilterList(g).length > 0)
   return { ...f, groups: groups.length ? groups : [EMPTY_GROUP] }
-}
-
-/** The criteria of a filter the network leaves out (it only has awarded contracts), by name, for a tooltip. */
-export function notInRed(f) {
-  const keys = [...new Set(f.groups.flatMap((g) => inapplicable('graph', g)))].map((k) => CRITERION_LABELS[k])
-  return f.updated_months > 0 ? [...keys, CRITERION_LABELS.updated] : keys
 }
 
 /** The page bar's inputs from a /api/search answer. */
@@ -80,6 +78,7 @@ export default function App() {
   const [facetsData, setFacetsData] = useState({ total: null })
   const [state, setState] = useState({ status: 'idle' })
   const { user, savedIds, toggleSave } = useAuth()
+  const suggestions = useSuggestions(user)
   const [saveSearchOpen, setSaveSearchOpen] = useState(false)
   const didRun = useRef(false)
   const hash = useHash()
@@ -105,15 +104,31 @@ export default function App() {
   // Only the latest search may show its results: a slower earlier one (the default search at
   // sign-in, say) must not overwrite a saved search opened from an email link.
   const runSeq = useRef(0)
+  // Answers by their parameters (searchCache.js): a page seen or prefetched shows at once; a search
+  // superseded by another is cancelled.
+  const cache = useRef(null)
+  if (!cache.current) cache.current = createSearchCache(search)
+  const inFlight = useRef(null)
   async function run(offset = 0, f = filters, t = term) {
     const seq = ++runSeq.current
     setApplied(f); ranKey.current = JSON.stringify(f)
-    setState({ status: 'loading' })
+    const params = { mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) }
+    inFlight.current?.abort()
+    const ctrl = new AbortController()
+    inFlight.current = ctrl
+    const show = (data) => {
+      setState({ status: 'done', data })
+      // The next page, while this one is read: «Siguiente» then shows at once.
+      if (paging(data, (data.results || []).length, K).hasNext) cache.current.prefetch({ ...params, offset: offset + K })
+    }
+    const ready = cache.current.peek(params)
+    if (ready) { show(ready); return }
+    setState((s) => ({ status: 'loading', data: s.data }))  // the results shown stay, dimmed, until these come
     try {
-      const data = await search({ mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) })
-      if (seq === runSeq.current) setState({ status: 'done', data })
+      const data = await cache.current.get(params, ctrl.signal)
+      if (seq === runSeq.current) show(data)
     } catch (err) {
-      if (seq === runSeq.current) setState({ status: 'error', message: err.message })
+      if (err.name !== 'AbortError' && seq === runSeq.current) setState({ status: 'error', message: err.message })
     }
   }
 
@@ -176,6 +191,22 @@ export default function App() {
 
   function searchFor(text) { const t = { text, target: 'all' }; setTerm(t); run(0, filters, t) }
 
+  // What the guide (guide/tutorials.js) reads to follow the reader through a tutorial, and does for them.
+  useGuideBridge({
+    page: isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : red ? 'red' : 'search',
+    term: term.text, status: state.status,
+    total: state.data?.total ?? null, totalExact: state.data?.total_exact !== false,
+    nResults: state.data?.results?.length || 0, savedCount: savedIds.size,
+    filters, filtersOpen: !!filtersOpen, saveSearchOpen, suggestions,
+    actions: {
+      search: searchFor,
+      openFilters: (tab = 'cpv') => setFiltersOpen(tab),
+      setFilters,
+      applyFilters: (f) => { setFilters(f); setFiltersOpen(null); run(0, f) },
+      openSaveSearch: () => setSaveSearchOpen(true),
+    },
+  })
+
   if (user === undefined) {
     return (
       <div className="auth-page">
@@ -211,7 +242,7 @@ export default function App() {
     </>
   }
 
-  const nActive = filters.groups.reduce((n, g) => n + criteriaOf(g).length, 0)
+  const nActive = filters.groups.reduce((n, g) => n + conditionsOf(g, filters).length, 0)
   const data = state.data || {}
   const results = data.results || []
   const multiGroup = filters.groups.length > 1
@@ -226,21 +257,21 @@ export default function App() {
               <h1>{red ? 'Red de contratación · PLACSP' : 'Búsqueda de licitaciones · PLACSP'}</h1>
               <div className="sub">{red ? 'Quién adjudica, quién gana y quién licita' : 'Contratación del sector público — búsqueda y filtros'}</div>
             </div>
-            <UserMenu />
+            <div className="header-tools"><GuideButton /><UserMenu /></div>
           </div>
           <SearchBar scope={red ? orgScope : 'contract'} onScope={changeScope}
-            value={term.text} onSearch={searchFor} busy={state.status === 'loading'}
+            value={term.text} onSearch={searchFor} busy={state.status === 'loading'} suggestions={suggestions}
             onPick={(o) => pickRef.current?.(o)}>
             <span ref={setToolsEl} className="ss-tools" />
             {!red && <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')} aria-label="Filtros"
               title={multiGroup
-                ? filters.groups.map((g, i) => `${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${criteriaOf(g).length} criterio(s)`).join(' · ')
+                ? filters.groups.map((g, i) => `${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${conditionsOf(g, filters).length} condición(es)`).join(' · ')
                 : 'Filtros'}>
               <SlidersHorizontal size={18} /> <span className="filtros-txt">Filtros</span>
               {multiGroup
                 ? filters.groups.map((g, i) => (
-                  <span key={i} className="filtros-badge" style={{ background: groupColor(i) }}
-                    aria-label={`${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${criteriaOf(g).length} criterios`}>{g.negate ? '−' : ''}{criteriaOf(g).length}</span>
+                  <span key={i} className="filtros-badge" style={{ background: groupColor(i, filters.groups) }}
+                    aria-label={`${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${conditionsOf(g, filters).length} condiciones`}>{g.negate ? '−' : ''}{conditionsOf(g, filters).length}</span>
                 ))
                 : nActive > 0 && <span className="filtros-badge">{nActive}</span>}
             </button>}
@@ -255,19 +286,20 @@ export default function App() {
 
             {state.status === 'error' && <div className="err">Error: {state.message}</div>}
 
-            {state.status === 'loading' && (
+            {state.status === 'loading' && !state.data && (
               <div className="loading-state">
                 <LoaderCircle size={32} className="spinner" />
                 <span>Buscando…</span>
               </div>
             )}
 
-            {state.status === 'done' && (
-              <>
+            {(state.status === 'done' || (state.status === 'loading' && state.data)) && (
+              <div className={state.status === 'loading' ? 'results-body results-stale' : 'results-body'}
+                aria-busy={state.status === 'loading'}>
                 <div className="meta">
                   <span>
                   {countText(data, results.length, K)}{' '}
-                  <FilterTally state={filters} onEdit={editGroup} onFreshness={() => setFiltersOpen('updated')} />
+                  <FilterTally state={filters} onEdit={editGroup} />
                   {data.ranked && (
                     <span className="meta-ranked" title={`Se toman los ${data.pool} mejores candidatos de cada consulta y se reordenan`}>
                       {' '}· ordenados por puntuación combinada
@@ -275,11 +307,6 @@ export default function App() {
                     </span>
                   )}
                   </span>
-                  <button type="button" className="btn-link save-search-link" onClick={() => { window.location.hash = lastRed.current }}
-                    title={`Los mismos contratos en la red de contratación: quién adjudica, quién gana y quién licita${
-                      notInRed(applied).length ? `. Allí no aplica: ${notInRed(applied).join(', ')} (la red solo tiene contratos adjudicados)` : ''}`}>
-                    <Network size={15} /> Ver en la red
-                  </button>
                   <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
                     title="Guarda esta búsqueda y sus filtros y recibe por email las licitaciones nuevas">
                     <BellPlus size={15} /> Guardar búsqueda
@@ -301,7 +328,7 @@ export default function App() {
                       onPage={(p) => { window.scrollTo({ top: 0, behavior: 'smooth' }); run((p - 1) * K) }} />
                   </>
                 ) : <div className="empty">Sin resultados.</div>}
-              </>
+              </div>
             )}
 
             {state.status === 'idle' && (

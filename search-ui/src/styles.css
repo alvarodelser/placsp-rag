@@ -18,9 +18,11 @@ h1 { margin: 0 0 1px; font-size: 18px; font-weight: 700; letter-spacing: -.4px; 
 form { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 input[type=search] { flex: 1 1 300px; min-width: 200px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 15px; background: #fff; transition: border-color .15s, box-shadow .15s; }
 input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-select, button { padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font-size: 14px; cursor: pointer; }
-button { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; transition: background .12s; }
-button:hover:not(:disabled) { background: var(--accent-ink); }
+/* Base button look at zero specificity (:where), so any class that restyles a button also owns its hover.
+   Before, `button:hover` (0,2,1) beat `.x > button` and painted transparent buttons deep indigo on hover. */
+:where(select, button) { padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font-size: 14px; cursor: pointer; }
+:where(button) { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; transition: background .12s; }
+:where(button:hover:not(:disabled)) { background: var(--accent-ink); }
 button:disabled { opacity: .5; cursor: default; }
 .explore-btn { background: #fff; color: var(--accent); border-color: var(--line); }
 button.explore-btn:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
@@ -57,6 +59,9 @@ button.relgutter:hover { background: var(--accent-soft); color: var(--accent); }
 .score { float: right; color: #9aa7b8; font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .empty { color: var(--muted); text-align: center; padding: 48px 0; }
 .loading-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 0; color: var(--muted); }
+/* The results shown stay while the next ones load: dimmed after a beat, so a quick answer never flickers. */
+.results-body { transition: opacity .12s ease-out; }
+.results-stale { opacity: .45; pointer-events: none; transition-delay: .15s; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .spinner { animation: spin .8s linear infinite; color: var(--accent); }
 /* Lucide icons set inline with text */
@@ -235,7 +240,7 @@ button.cm-remove:hover { color: #c0392b; background: #fee; }
 .ws-cats { flex: 0 0 216px; border-right: 1px solid var(--line); padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; overflow: auto; background: #fafbfc; }
 .ws-cat { display: flex; align-items: center; gap: 9px; border: none; background: none; color: var(--ink); padding: 9px 11px; border-radius: 9px; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background .12s, color .12s; }
 .ws-cat span { flex: 1; line-height: 1.25; }
-.ws-cats .ws-cat:hover { background: var(--accent-soft); color: var(--accent-ink); }
+.ws-cats .ws-cat:not(.on):hover { background: var(--accent-soft); color: var(--accent-ink); }
 .ws-cat.on { background: var(--accent); color: #fff; font-weight: 600; }
 .ws-badge { background: var(--accent); color: #fff; border-radius: 999px; font-size: 10px; font-weight: 700; padding: 1px 6px; min-width: 18px; text-align: center; flex-shrink: 0; }
 .ws-cat.on .ws-badge { background: rgba(255,255,255,.3); color: #fff; }
@@ -833,7 +838,6 @@ button.ss-go:hover:not(:disabled) { background: var(--k, var(--accent-ink)); fil
 .ws-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ws-gtab { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; border-radius: 14px 14px 0 0; }
 .ws-gtab > button { background: none; border: none; color: var(--muted); font-size: 14px; font-weight: 600; padding: 11px 20px 13px; display: inline-flex; align-items: center; gap: 7px; position: relative; white-space: nowrap; }
-.ws-gtab:not(.on):hover { background: rgba(255,255,255,.55); }
 .ws-gtab:not(.on):hover > button:first-child { color: var(--ink); }
 .ws-gtab.on { background: var(--card); z-index: 1; }
 .ws-gtab.on > button:first-child { color: var(--ink); font-weight: 700; }
@@ -997,39 +1001,35 @@ button.tally-btn:hover:not(:disabled), button.tally-btn[aria-expanded=true] { ba
 .tally-soft { color: #b45309; font-weight: 700; margin-left: 1px; }
 
 /* Exclusion filtros (negate): they subtract from the results — a minus, a dashed edge, a struck name. */
-.ws-negbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 20px 0; }
-.ws-negbar .ws-axis { margin-bottom: 0; }
-.ws-negbar .ws-axis button.on:last-child { background: #b91c1c; }
-.ws-negbar .ws-help { margin: 0; flex: 1; min-width: 220px; }
-.ws-neg { font-weight: 800; color: #b91c1c; margin-right: -3px; }
-.ws-gtab.neg > button:first-child { text-decoration: line-through; text-decoration-color: rgba(185, 28, 28, .45); }
+/* Exclude toggle inside each tab: shown on hover and on the selected tab; always on, tinted, for an exclusion. */
+.ws-gtab > button.ws-gneg { display: inline-flex; padding: 4px; margin: 0 2px 2px -10px; border: none; border-radius: 6px; background: none; color: var(--muted); opacity: 0; transition: opacity .12s, color .12s, background .12s; }
+.ws-gtab.multi > button.ws-gneg { margin-left: 0; }
+.ws-gtab:hover > button.ws-gneg, .ws-gtab.on > button.ws-gneg, .ws-gtab > button.ws-gneg:focus-visible { opacity: 1; }
+.ws-gtab > button.ws-gneg:hover { color: var(--g); background: color-mix(in srgb, var(--g) 12%, transparent); }
+.ws-gtab.neg > button.ws-gneg { opacity: 1; color: var(--g); }
+.ws-gtab.neg:not(.on) > button:first-child { color: var(--g); }
 .af-cond.neg { border-left-style: dashed; }
-.af-cond.neg .af-cond-name { color: #b91c1c; }
+.af-cond.neg .af-cond-name { color: var(--g); }
 .ss-cond.neg { opacity: .85; }
-.tally-group.neg .tally-btn b { color: #b91c1c; }
+.tally-group.neg .tally-btn b { color: var(--g); }
 .tally { display: inline; }
 .meta { position: relative; }  /* the tally's popover hangs from the whole line, so it stays on screen */
 .tally-btn span[style] b { color: var(--g); }
-.tally-pop { position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: min(420px, calc(100vw - 28px)); max-height: 70vh; overflow-y: auto;
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(22,26,35,.16);
-  padding: 14px 16px; color: var(--ink); font-size: 13px; text-align: left; animation: dp-in .14s ease-out; }
-.tp-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; font-weight: 700; font-size: 14px; }
-.tp-rule { font-weight: 400; font-size: 12px; color: var(--muted); }
-.tp-ghead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
-.tp-gname { font-weight: 700; color: var(--g); font-size: 12.5px; }
-.tp-link { background: none; border: none; padding: 0; color: var(--accent); font-size: 12.5px; font-weight: 600; }
-button.tp-link:hover:not(:disabled) { background: none; color: var(--accent-ink); text-decoration: underline; }
-.tp-list { margin: 0; display: flex; flex-direction: column; }
-.tp-row { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
-.tp-row dt { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-.tp-row dd { margin: 0; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
-.tp-crit { background: none; border: none; padding: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; }
-button.tp-crit:hover:not(:disabled) { background: none; color: var(--accent-ink); text-decoration: underline; }
-.tp-soft { font-size: 11px; font-weight: 700; color: #b45309; }
+.tally-pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; width: min(380px, calc(100vw - 28px)); max-height: 70vh; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(22,26,35,.14);
+  padding: 6px; color: var(--ink); font-size: 12.5px; text-align: left; animation: dp-in .12s ease-out; }
+.tp-group { display: flex; flex-direction: column; }
+.tp-gname, .tp-row { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: none; border-radius: 6px; padding: 3px 8px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.tp-gname:hover:not(:disabled), button.tp-row:hover:not(:disabled) { background: var(--bg); color: inherit; }
+.tp-gname { font-weight: 700; color: var(--g); padding-top: 5px; }
+button.tp-gname:hover:not(:disabled) { color: var(--g); }
+.tp-neg { font-weight: 500; color: var(--muted); }
+.tp-k { flex: 0 0 96px; color: var(--muted); font-size: 12px; }
+.tp-v { flex: 1; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.tp-soft { color: #b45309; font-weight: 700; font-size: 11px; }
 .tp-more { color: var(--muted); }
-.tp-empty { margin: 4px 0; color: var(--muted); font-size: 12.5px; }
-.tp-or { margin: 10px 0 8px; font-style: italic; color: var(--muted); font-size: 12px; text-align: center; }
-.tp-fresh { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.tp-empty { margin: 0; padding: 2px 8px 4px; color: var(--muted); }
+.tp-or { padding: 2px 8px; font-style: italic; color: var(--muted); font-size: 11.5px; }
 
 /* ── One filter, two views (filters.notApplicable) ──────────────────────────────────────────────
    A criterion that does not apply in this view stays visible, greyed, with «no aplica» and its reason. */
@@ -1054,3 +1054,12 @@ button.tp-crit:hover:not(:disabled) { background: none; color: var(--accent-ink)
 .rws-msg.err { color: #991b1b; }
 .rws-msg.warn { color: #78350f; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 6px 10px; }
 .rws-hint { color: var(--muted); font-size: 12px; }
+
+/* Suggested searches under the empty search box (SearchBar `suggestions`). */
+.ss-ideas .ss-ideas-head { padding: 6px 9px 4px; font-size: 11.5px; color: var(--muted); }
+.ss-ideas .ss-ideas-head b { color: var(--ink); font-weight: 600; }
+.ss-ideas .ss-idea { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--ink); }
+.ss-ideas .ss-idea svg { color: var(--muted); flex: none; }
+
+/* A result's actions under its text (Ver pliegos). */
+.card-actions { display: flex; gap: 8px; margin-top: 10px; }

@@ -90,3 +90,15 @@ def test_a_cpv_code_from_the_screen_matches_everything_below_it():
     assert f.build_where(cpv=["45000000"]) == {"path": ["cpv"], "operator": "Like", "valueText": "45*"}
     assert f.matches({"cpv": ["45233140"]}, "cpv", {"cpv": ["45000000"]})
     assert not f.matches({"cpv": ["90910000"]}, "cpv", {"cpv": ["45000000"]})
+
+
+def test_freshness_is_a_criterion_of_each_group():
+    import json
+    spec = f.parse_filter({"groups": [{"status": ["PUB"], "updated_from": "2026-08-01"}, {"status": ["ADJ"]}]})
+    assert spec["groups"][0]["updated_from"] == "2026-08-01" and "updated_from" not in spec["groups"][1]
+    w = json.dumps(f.expression_where(spec))
+    assert w.count('"updated"') == 1  # only the first filtro asks for it
+    fresh = {"status_code": "PUB", "updated": "2026-09-01T00:00:00Z"}
+    stale = {"status_code": "PUB", "updated": "2026-01-01T00:00:00Z"}
+    assert f.score_doc(fresh, spec)[1] == 0
+    assert f.score_doc(stale, spec) is None

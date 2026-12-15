@@ -13,22 +13,28 @@ describe('EXPLORE preset', () => {
     expect(EXPLORE.groups).toHaveLength(1)
     expect(EXPLORE.groups[0].status).toEqual(['PUB', 'PRE'])
     expect(EXPLORE.sort).toBe('publication_date desc')
-    expect(EXPLORE.updated_months).toBe(4)
+    expect(EXPLORE.groups[0].updated_months).toBe(4)
   })
 })
 
 describe('stateToParams', () => {
+  it('gives each filtro its own freshness, an older state’s one value to all, none to an exclusion', () => {
+    const own = JSON.parse(stateToParams({ ...EMPTY, groups: [{ ...EMPTY_GROUP, updated_months: 1 }, { ...EMPTY_GROUP, updated_months: 0 }] }, ref).filter)
+    expect(own.groups).toEqual([{ updated_from: '2025-05-23' }, {}])
+    const old = { groups: [{ status: ['PUB'] }, { cpv: ['45'], negate: true }], updated_months: 1 }
+    expect(JSON.parse(stateToParams(old, ref).filter).groups).toEqual([{ status: ['PUB'], updated_from: '2025-05-23' }, { cpv: ['45'], negate: true }])
+  })
   it('sends the whole expression as one JSON filter', () => {
     const p = stateToParams(EXPLORE, ref)
     expect(p.sort).toBe('publication_date desc')
     expect(JSON.parse(p.filter)).toEqual({
-      groups: [{ status: ['PUB', 'PRE'] }], updated_from: '2025-02-23',
+      groups: [{ status: ['PUB', 'PRE'], updated_from: '2025-02-23' }],
     })
   })
   it('keeps several groups and their soft criteria, dropping soft flags on empty criteria', () => {
-    const g1 = { ...EMPTY_GROUP, cpv: ['45'], soft: { cpv: 0.3, nuts: 0.5 } }
-    const g2 = { ...EMPTY_GROUP, budget_min: '1000' }
-    const f = JSON.parse(stateToParams({ ...EMPTY, groups: [g1, g2], updated_months: 0 }, ref).filter)
+    const g1 = { ...EMPTY_GROUP, cpv: ['45'], soft: { cpv: 0.3, nuts: 0.5 }, updated_months: 0 }
+    const g2 = { ...EMPTY_GROUP, budget_min: '1000', updated_months: 0 }
+    const f = JSON.parse(stateToParams({ ...EMPTY, groups: [g1, g2] }, ref).filter)
     expect(f).toEqual({ groups: [{ cpv: ['45'], soft: { cpv: 0.3 } }, { budget_min: '1000' }] })
   })
 })
@@ -161,8 +167,8 @@ describe('date chips', () => {
 
 describe('exclusion filtros', () => {
   it('send negate and drop their soft criteria', () => {
-    const state = { ...EMPTY, updated_months: 0, groups: [
-      { ...EMPTY_GROUP, status: ['PUB'] },
+    const state = { ...EMPTY, groups: [
+      { ...EMPTY_GROUP, status: ['PUB'], updated_months: 0 },
       { ...EMPTY_GROUP, cpv: ['45000000'], soft: { cpv: 0.3 }, negate: true },
     ] }
     const f = JSON.parse(stateToParams(state).filter)
@@ -210,10 +216,10 @@ describe('one filter, two views', () => {
     const a = narrowTo(state, { kind: 'authority', id: 'L1', name: 'Ayto' })
     expect(a.groups[0]).toMatchObject({ authority: ['L1'], status: ['PUB'], cpv: ['45'], labels: { L1: 'Ayto' }, soft: { status: 0.3 } })
     expect(a.groups[1]).toBe(state.groups[1])
-    expect(a.updated_months).toBe(4)
+    expect(a.groups[0].updated_months).toBe(4)
     const c = narrowTo(state, { kind: 'company', id: 'B1', name: 'SA' })
     expect(c.groups[0]).toMatchObject({ company: ['B1'], company_role: 'won', status: [], deadline_from: '', cpv: ['45'], soft: { authority: 0.2 } })
-    expect(c.updated_months).toBe(0)
+    expect(c.groups[0].updated_months).toBe(0)
     const only = narrowTo({ ...EMPTY, groups: [{ ...EMPTY_GROUP, cpv: ['90'], negate: true }] }, { kind: 'authority', id: 'L1' })
     expect(only.groups[0]).toMatchObject({ authority: ['L1'], negate: false })
   })

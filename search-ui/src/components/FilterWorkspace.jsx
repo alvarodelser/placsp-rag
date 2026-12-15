@@ -17,13 +17,13 @@ import ConfirmDialog from './ConfirmDialog.jsx'
 import {
   budgetToPos, posToBudget, presetRange, presetDeadlineRange, groupParams, monthSpan,
   PUB_PRESETS, DEADLINE_PRESETS, OPEN_STATUSES, isOpenOnly, EMPTY_GROUP, CRITERION_LABELS,
-  DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, UPDATED_PRESETS,
-  freshnessLabel, COMPANY_ROLES, criteriaOf, notApplicable, applyNote, VIEW_NAMES,
+  DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, orderGroups, UPDATED_PRESETS,
+  freshnessLabel, COMPANY_ROLES, criteriaOf, conditionsOf, groupMonths, notApplicable, applyNote, VIEW_NAMES,
 } from '../filters.js'
 import { money } from '../format.js'
 import {
   Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, FileSignature, Hammer, X, Trophy, Check, Plus, History,
-  Building2, Braces, Gavel,
+  Building2, Braces, Gavel, Ban,
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
@@ -191,14 +191,14 @@ function freshPresetLabel(m) {
   return `Últimos ${freshnessLabel(m)}`
 }
 
-function Freshness({ months, onChange, counts, loading, multi }) {
+function Freshness({ months, onChange, counts, loading }) {
   return (
     <div className="fresh">
       <h3>Última actualización en PLACSP</h3>
       <p className="ws-help">
         Descarta los expedientes cuya última modificación publicada en PLACSP (la fecha del propio feed oficial, no la de
         nuestra ingesta) es más antigua que este límite: los que nadie ha tocado en mucho tiempo suelen estar
-        abandonados o cerrados. Por defecto, 4 meses.{multi && ' Es común a todos los filtros.'}
+        abandonados o cerrados. Por defecto, 4 meses. Es una condición de este filtro.
       </p>
       <div className={`presets${loading ? ' dist-loading' : ''}`}>
         {UPDATED_PRESETS.map((m) => {
@@ -238,11 +238,19 @@ export default function FilterWorkspace({
   const [active, setActive] = useState(initialTab)
   const gi = Math.min(groupIndex, state.groups.length - 1)
   const group = state.groups[gi]
-  const color = groupColor(gi)
-  const params = groupParams(group, state.updated_months)
+  const color = groupColor(gi, state.groups)
+  const months = groupMonths(group, state)
+  const params = groupParams(group, months)
 
   function patch(p) {
     setState((s) => ({ ...s, groups: s.groups.map((g, i) => (i === gi ? { ...g, ...p } : g)) }))
+  }
+  // Include ↔ exclude. Exclusions sit to the right of the includes, so the filtro moves and the tab follows it.
+  function setNegate(i, negate) {
+    const groups = state.groups.map((g, j) => (j === i ? { ...g, negate, ...(negate ? { soft: {} } : {}) } : g))
+    const ordered = orderGroups(groups)
+    setState((s) => ({ ...s, groups: ordered }))
+    setGroupIndex(ordered.indexOf(groups[i]))
   }
   function setList(field, vals) {
     const p = { [field]: vals }
@@ -260,8 +268,9 @@ export default function FilterWorkspace({
   const emptyAt = state.groups.findIndex((g) => activeFilterList(g).length === 0)
   function addGroup() {
     if (emptyAt >= 0) { setGroupIndex(emptyAt); return }
-    setState((s) => ({ ...s, groups: [...s.groups, { ...EMPTY_GROUP }] }))
-    setGroupIndex(state.groups.length)
+    const at = state.groups.filter((g) => !g.negate).length   // a new filtro includes: before the exclusions
+    setState((s) => ({ ...s, groups: [...s.groups.slice(0, at), { ...EMPTY_GROUP }, ...s.groups.slice(at)] }))
+    setGroupIndex(at)
   }
   // Closing a filtro that has criteria asks first: they would be lost.
   const [pendingRemove, setPendingRemove] = useState(null)
@@ -373,8 +382,9 @@ export default function FilterWorkspace({
         )
 
       case 'updated':
-        return <Freshness months={state.updated_months} counts={updatedData} loading={updatedLoading} multi={state.groups.length > 1}
-          onChange={(m) => setState((s) => ({ ...s, updated_months: m }))} />
+        if (group.negate) return <p className="ws-na-note" role="note">Una exclusión no tiene límite de actualización: quita lo que cumple, sea de cuando sea.</p>
+        return <Freshness months={months} counts={updatedData} loading={updatedLoading}
+          onChange={(m) => patch({ updated_months: m })} />
 
       case 'budget': {
         const lo = Number(group.budget_min) || 1000
@@ -451,14 +461,19 @@ export default function FilterWorkspace({
           {graph && <h2 className="sr-only">{title}</h2>}
           <div className="ws-tabs" role="tablist" aria-label="Filtros">
             {state.groups.map((g, i) => {
-              const n = criteriaOf(g).length
+              const n = conditionsOf(g, state).length
               return (
-                <span key={i} className={`ws-gtab${i === gi ? ' on' : ''}${multi ? ' multi' : ''}${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(i) }}>
+                <span key={i} className={`ws-gtab${i === gi ? ' on' : ''}${multi ? ' multi' : ''}${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(i, state.groups) }}>
                   <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}
                     title={g.negate ? 'Excluye los contratos que cumplen este filtro' : undefined}>
-                    <span className="ws-dot" /> {g.negate && <span className="ws-neg" aria-label="Excluye">−</span>}{groupName(i)}
+                    <span className="ws-dot" /> {groupName(i)}{g.negate && <span className="sr-only"> (excluye)</span>}
                     {n > 0 && <span className="ws-badge">{n}</span>}
                   </button>
+                  <button type="button" className="ws-gneg" aria-pressed={!!g.negate}
+                    aria-label={g.negate ? `Incluir ${groupName(i)}` : `Excluir ${groupName(i)}`}
+                    title={g.negate ? 'Excluye: quita de los resultados lo que cumple este filtro. Pulsa para incluir.'
+                      : 'Pulsa para excluir: quitar de los resultados lo que cumple este filtro'}
+                    onClick={() => setNegate(i, !g.negate)}><Ban size={13} /></button>
                   {multi && (
                     <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
                       onClick={() => askRemoveGroup(i)}><X size={12} /></button>
@@ -467,8 +482,8 @@ export default function FilterWorkspace({
               )
             })}
             <button type="button" className="ws-gadd" onClick={addGroup} disabled={emptyAt >= 0}
-              title={emptyAt >= 0 ? `Pon algún criterio en ${groupName(emptyAt)} antes de añadir otro filtro`
-                : 'Añadir otro filtro: busca también los contratos que cumplan otro conjunto de criterios'}
+              title={emptyAt >= 0 ? `Pon alguna condición en ${groupName(emptyAt)} antes de añadir otro filtro`
+                : 'Añadir otro filtro: busca también los contratos que cumplan otro conjunto de condiciones'}
               aria-label="Añadir otro filtro">
               <Plus size={22} strokeWidth={2.2} />
             </button>
@@ -476,27 +491,14 @@ export default function FilterWorkspace({
           <button type="button" className="ws-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </div>
         {intro}
-        <div className="ws-negbar" role="group" aria-label={`Qué hace ${groupName(gi)}`}>
-          <div className="ws-axis">
-            <button type="button" className={group.negate ? '' : 'on'} aria-pressed={!group.negate}
-              onClick={() => patch({ negate: false })}>Incluir</button>
-            <button type="button" className={group.negate ? 'on' : ''} aria-pressed={!!group.negate}
-              onClick={() => patch({ negate: true, soft: {} })}>Excluir</button>
-          </div>
-          <span className="ws-help">
-            {group.negate
-              ? <>Se quitan de los resultados los contratos que cumplen <b>todos</b> los criterios de {groupName(gi)} (por ejemplo, unos CPV que no te interesan).</>
-              : <>Entran en los resultados los contratos que cumplen todos los criterios de {groupName(gi)}.</>}
-          </span>
-        </div>
         {(multi || anyNeg) && (() => {
-          const name = ({ i }) => <b key={i} style={{ color: groupColor(i) }}>{groupName(i)}</b>
+          const name = ({ i }) => <b key={i} style={{ color: groupColor(i, state.groups) }}>{groupName(i)}</b>
           const join = (list, sep) => list.flatMap((x, k) => (k ? [sep, name(x)] : [name(x)]))
           const pos = shownGroups.filter(({ g }) => !g.negate)
           const neg = shownGroups.filter(({ g }) => g.negate)
           return (
             <p className="ws-explain">
-              Se muestran los contratos {pos.length ? 'que cumplen todos los criterios de ' : 'de la búsqueda'}
+              Se muestran los contratos {pos.length ? 'que cumplen todas las condiciones de ' : 'de la búsqueda'}
               {join(pos, ' o de ')}
               {neg.length > 0 && ', excepto los que cumplen los de '}
               {join(neg, ' o los de ')}.
@@ -527,8 +529,8 @@ export default function FilterWorkspace({
                   onClick={() => setActive('updated')}>
                   <History size={18} /> <span>Última actualización</span>
                   {na && <small className="ws-na">no aplica</small>}
-                  {state.updated_months > 0 && (
-                    <span className="ws-badge" title={`Últimos ${freshnessLabel(state.updated_months)}`}>{state.updated_months}m</span>
+                  {months > 0 && (
+                    <span className="ws-badge" title={`Últimos ${freshnessLabel(months)}`}>{months}m</span>
                   )}
                 </button>
               )
@@ -549,10 +551,10 @@ export default function FilterWorkspace({
           const fields = criteriaOf(state.groups[pendingRemove])
           return (
             <ConfirmDialog title={`¿Quitar ${groupName(pendingRemove)}?`} confirmLabel="Quitar filtro"
-              color={groupColor(pendingRemove)}
+              color={groupColor(pendingRemove, state.groups)}
               onCancel={() => setPendingRemove(null)}
               onConfirm={() => { removeGroup(pendingRemove); setPendingRemove(null) }}>
-              Tiene {fields.length === 1 ? 'un criterio' : `${fields.length} criterios`}: <b>{listCriteria(fields)}</b>.
+              Tiene {fields.length === 1 ? 'una condición' : `${fields.length} condiciones`}: <b>{listCriteria(fields)}</b>.
               Se perderán, y dejarán de mostrarse los contratos que solo cumplía este filtro.
             </ConfirmDialog>
           )

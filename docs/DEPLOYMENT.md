@@ -121,6 +121,20 @@ Codelists are pre-populated automatically on first run. To refresh against a new
 python scripts/fetch_codelists.py <feed.atom> ./codelists
 ```
 
+### Range-indexed freshness (`updated_at`), once
+
+The search's default freshness filter (`updated >= day`) is slow on `updated`, which has no range
+index. `updated_at` holds the same value with `indexRangeFilters`. New loads write it; objects
+indexed before it existed get it in place, without re-indexing or re-embedding:
+
+```bash
+./scripts/placsp-docker backfill-updated-at            # adds the property, then PATCHes every object
+./scripts/placsp-docker backfill-updated-at --after <id>  # resume from the last id it printed
+```
+
+Then set `UPDATED_PROP=updated_at` in `.env` and recreate `placsp-search-api`. Until then the API
+filters on `updated`, so the backfill can run while the site is up.
+
 ## Environment variables
 
 Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
@@ -139,6 +153,9 @@ Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
 | `NEO4J_HEAP` | | `2G` | Neo4j JVM heap |
 | `SEARCH_API_PORT` | | `8092` | Published search-api port |
 | `CORS_ORIGINS` | | `*` | CORS origins for search-api |
+| `UPDATED_PROP` | | `updated` | search-api freshness property; `updated_at` after the backfill above |
+| `SLOW_REQUEST_MS` | | `1500` | search-api logs requests slower than this, with their Server-Timing |
+| `RANK_CACHE_TTL` | | `300` | search-api: seconds a ranked search's candidates are kept for paging |
 | `PLACSP_CODELIST_DIR` | | `./codelists` | Codelist cache directory |
 | `PLACSP_DATA_DIR` | | `./data` | Staging area: archives, Parquet tables, load state (`loaded.duckdb`) |
 | `PLACSP_EXTRACT_WORKERS` | | `2` | Archives extracted in parallel |

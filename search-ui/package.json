@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --port 4173",
     "test": "vitest run",
-    "geo:build": "node scripts/build-spain-geo.mjs"
+    "geo:build": "node scripts/build-spain-geo.mjs",
+    "demos": "vite --config vite.demos.config.mjs"
   },
   "dependencies": {
     "@blobz/avatar-core": "0.1.2",

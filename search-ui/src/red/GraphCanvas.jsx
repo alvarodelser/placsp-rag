@@ -1,25 +1,30 @@
-// search-ui/src/red/GraphCanvas.jsx — the contracting network as a force layout on a canvas, drawn as the
-// pilot draws its graph: authorities (blue) and companies (green) are circles sized by their links, a
-// contract is the graphite diamond between them sized by its amount, a lot a small amber circle. An award
-// is a thick green link, a bid that did not win a dashed grey one, what holds the picture together (an
-// authority's contract, a contract's lot) a thin light line; in the organizations view one DEALT link per
-// authority and company, thicker the more contracts. What a page left out is a "+N" capsule (kind "more")
-// hung on its node: opening it lets out the next items as petals, their links fanning out from it in curves,
-// and the capsule moves on to the tip with what is left. Contracts carry no name on the map, only their
-// expediente number when pointed at or selected; organizations' names are a budget for the screen.
-// What grows keeps its place: nodes already drawn stay put, new ones pop out of what brought them (anim.js),
-// what goes shrinks toward where it hung. The path explored (`path`: the nodes expanded and the links between
-// them) is drawn whole; only the rest of earlier expansions fades.
+// search-ui/src/red/GraphCanvas.jsx — the contracting network on a canvas, drawn as the pilot draws its
+// graph: authorities (blue) and companies (green) are circles sized by their links, a contract is the
+// graphite diamond between them sized by its amount, a lot a small light-grey diamond. Links carry no
+// colour: an award is a dark solid line, a bid that did not win a lighter dashed one, what holds the picture
+// together (an authority's contract, a contract's lot) a thin light line; in the organizations view one DEALT
+// link per authority and company, thicker the more contracts. What a page left out is a "+N" capsule (kind
+// "more") at the end of its node's dial: opening it brings the next items onto the same dial, in order.
+// Contracts carry no name on the map, only their expediente number when pointed at or selected;
+// organizations' names are a budget for the screen.
+// Layout (`arrange`): the node expanded (`layout.center`) gets a dial. Its items sit on it in the server's
+// order (`layout.items`: most recent, largest… first), clockwise from 12 o'clock — the whole circle for the
+// first node, half a circle facing away from the rest of the network after that, the node stepping out to
+// make room — on as many rings as they need at a readable spacing; what they lead to (a contract's
+// companies, its authority) on a ring beyond, facing them. Nodes already drawn elsewhere and the path
+// explored stay put. An expansion comes out like a clock hand going round (anim.js), fast; what changes
+// place (another order, a page more) glides there; what goes shrinks toward where it hung. Nothing fades at
+// rest: pointing at a node dims what is not linked to it, except the path explored (`path`).
 // Mouse: click a node to select it (the page then loads its neighbours), drag it to move it, drag the
 // background to pan, wheel to zoom; click a DEALT link to choose it. Keyboard (the canvas takes focus):
 // arrows go through the nodes, Enter loads the selected one's neighbours (or opens a "+N"), Esc lets go,
 // +/− zoom, 0 fits. The panel beside the canvas lists the same things as buttons and links, for screen
 // readers. `api` (a ref) gets {focus(id), hint(id)}: centre the camera on a node, or point it out.
 import { useEffect, useMemo, useRef } from 'react'
-import { forceSimulation, forceLink, forceManyBody, forceCollide, forceX, forceY } from 'd3-force'
+import { forceSimulation, forceCollide, forceX, forceY } from 'd3-force'
 import { shortOrg } from '../pilot/labels.js'
 import { KIND, linkStyle, pairKey } from './model.js'
-import { EXIT, MOVE, clamp01, easeOut, fade, growth, hoverValue, moving, popMove, popScale, pressScale, stagger } from './anim.js'
+import { EXIT, MOVE, clamp01, clockDelay, easeOut, fade, growth, hoverValue, moving, popMove, popScale, pressScale, stagger } from './anim.js'
 
 const ORDER = { authority: 0, contract: 1, lot: 2, company: 3, more: 4 }
 const NAMES_PER_PX = 1 / 26000      // names a screen carries: one per this many square pixels
@@ -28,19 +33,12 @@ const BG = '#fbfbfc', INK = '#0f172a'
 const MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace'
 const SANS = 'Inter, system-ui, sans-serif'
 
-// Around the node just expanded its relations sit on rings, nearest first: an authority's contracts and
-// then their companies; a company's contracts, then their authorities, then the other companies; a
-// contract's lots (close in) and then its authority and every company that won or bid.
-const TIERS = {
-  authority: [['contract'], ['company']],
-  company: [['contract'], ['authority'], ['company']],
-  contract: [['lot'], ['authority', 'company']],
-}
-const SLOT = 12                     // free arc between two nodes on a ring
-const FIRST = 90, NEXT = 85         // least distance from the centre to the first ring, and between rings
+// The dial: free arc between two items, least and most radius of the first ring, the step to the next
+// ring when one is full, the distance to the ring beyond, and the arc used once there is a network around.
+const GAP = 16, MIN_R = 95, MAX_R = 250, RING = 46, BEYOND = 105, SECTOR = Math.PI
 const LINE = 0.6                    // lines are drawn thinner than the legend's
-const PAST = 0.45                   // the leaves of earlier expansions: a fade (hover fades the rest to 0.15)
-const BASE = { won: 0.6, PARTICIPATED: 0.4, DEALT: 0.5, MORE: 0.8 }   // a link's resting opacity
+const BASE = { won: 0.75, PARTICIPATED: 0.6, DEALT: 0.6, MORE: 0.8 }   // a link's resting opacity
+const DIM = 0.2, DIM_PATH = 0.75    // pointing at a node: what is not linked to it, and the path explored
 const PILL_H = 16, PILL_FONT = 9.5
 const NO_DASH = []
 const NO_PATH = { nodes: new Set(), edges: new Set(), expanded: new Set() }
@@ -50,69 +48,78 @@ const radius = (n) => (n.kind === 'contract' ? 3 + Math.min(6, Math.max(0, (Math
   : n.kind === 'lot' ? 3.5 : n.kind === 'more' ? PILL_H / 2 : 5 + 2 * Math.log2(1 + n.deg))
 const raf = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0)
 
-export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, onEdge, path, hint, api, tools, children, height = 600, label }) {
+export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, path, hint, api, tools, children, height = 600, label }) {
   const canvas = useRef(null)
-  const st = useRef({ x: 0, y: 0, k: 1, hover: null, drag: null, pan: null, touched: false, nodes: [], links: [], adj: {}, ghosts: [], mem: new Map() })
+  const menu = useRef(null)
+  const st = useRef({ x: 0, y: 0, k: 1, hover: null, drag: null, pan: null, touched: false, nodes: [], links: [], adj: {}, ghosts: [], mem: new Map(),
+    sig: new Map(), dial: new Map(), owner: new Map() })
   st.current.selected = selected
   st.current.busy = busy
   st.current.path = path || NO_PATH
   st.current.hint = hint
 
-  const { nodes, links, recent, grown } = useMemo(() => {
+  const { nodes, links, job, grown } = useMemo(() => {
     const s = st.current
     const prev = Object.fromEntries(s.nodes.map((n) => [n.id, n]))
     const nodes = graph.nodes.map((n) => {
       let o = prev[n.id]
-      if (!o && s.mem.has(n.id)) { o = s.mem.get(n.id); o._b = null; o._ox = null; o._oy = null }   // back: where it was
+      if (!o && s.mem.has(n.id)) { o = s.mem.get(n.id); o._b = null; o._m = null; o._ox = null; o._oy = null }   // back: where it was
       if (!o) o = {}
       if (!prev[n.id]) o._new = true
       return Object.assign(o, n, { deg: 0 })
     })
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
     const links = graph.edges.filter((e) => byId[e.src] && byId[e.dst])
-      .map((e) => ({ ...e, source: e.src, target: e.dst, key: pairKey(e.src, e.dst), ls: linkStyle(e) }))
+      .map((e) => ({ ...e, source: byId[e.src], target: byId[e.dst], key: pairKey(e.src, e.dst), ls: linkStyle(e) }))
     for (const l of links) { byId[l.src].deg++; byId[l.dst].deg++ }
     for (const n of nodes) { n.r = radius(n); if (n.kind === 'more') n.w = pillWidth(n.name) }
+    const placed = nodes.filter((n) => n.x != null)
     const c = byId[graph.center]
-    const placed = nodes.filter((n) => n.x != null).length
-    if (c && c.x == null) { c.x = 0; c.y = 0 }
-    let recent = null
-    if (graph.grow?.cluster) recent = petals(graph.grow, nodes, links, { ...prev, ...byId })
-    else if (c) { recent = rings(c, nodes, links, byId); if (recent) clear(c, nodes, recent) }
-    // A new "+N" hangs off its node, away from what surrounds it.
-    for (const n of nodes) {
-      if (n.kind !== 'more' || n.x != null) continue
-      const p = byId[n.parent]
-      if (p?.x == null) continue
-      hang(n, p, c, recent, links, byId)
-      recent?.add(n.id)
+    if (c && c.x == null) {                    // a node come from a search: beside what is there, or at the middle
+      if (placed.length) { c.x = Math.max(...placed.map((n) => n.x)) + 260; c.y = placed.reduce((a, n) => a + n.y, 0) / placed.length }
+      else { c.x = 0; c.y = 0 }
+      c.tx = c.x; c.ty = c.y
     }
-    // New nodes go straight to their place and are drawn coming out of what brought them; one with no
-    // place of its own starts beside a neighbour already placed.
-    for (const n of nodes) {
-      n.tenders = 0; n.won = 0
-      if (n.x != null) continue
-      if (recent?.has(n.id) && n.tx != null) {
-        n.x = n.tx; n.y = n.ty
-        if (n._ox == null) { n._ox = c?.x ?? n.x; n._oy = c?.y ?? n.y }
-        continue
+    // The centre's dial, laid out again only when what hangs from it, or its order, changed.
+    let job = null
+    if (c) {
+      const items = layout?.center === c.id ? layout.items || [] : []
+      const around = links.filter((l) => l.src === c.id || l.dst === c.id).map((l) => (l.src === c.id ? l.dst : l.src)).sort()
+      const sig = `${items.join(',')}#${around.join(',')}`
+      if (s.sig.get(c.id) !== sig) {
+        const fixed = new Set([...s.path.nodes, ...s.path.expanded])
+        fixed.delete(c.id)
+        job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id) })
+        s.sig.set(c.id, sig); s.dial.set(c.id, { start: job.start, span: job.span })
+        for (const id of job.ids.keys()) if (id !== c.id) s.owner.set(id, c.id)
+        // What the dial placed goes there: a new node is drawn coming out of what it hangs from, one that
+        // was elsewhere glides over (anim.js times both, round the dial).
+        for (const id of job.ids.keys()) {
+          const n = byId[id]
+          if (n.x == null) { n.x = n.tx; n.y = n.ty; n._ox = n._px ?? c.x; n._oy = n._py ?? c.y; continue }
+          if (Math.hypot(n.x - n.tx, n.y - n.ty) > 2) { n._mx = n.dx ?? n.x; n._my = n.dy ?? n.y; n._glide = true; n.x = n.tx; n.y = n.ty }
+        }
       }
+    }
+    // What has no place yet (a bidder's "+N", what a filter redraw brought back) starts beside a neighbour.
+    for (const n of nodes) {
+      if (n.x != null) { if (n.tx == null) { n.tx = n.x; n.ty = n.y } continue }
+      if (n.kind === 'more' && byId[n.parent]?.x != null) { hang(n, byId[n.parent], c); continue }
       const l = links.find((x) => (x.src === n.id && byId[x.dst].x != null) || (x.dst === n.id && byId[x.src].x != null))
       const m = l && byId[l.src === n.id ? l.dst : l.src]
-      if (m) { const a = Math.random() * 2 * Math.PI; n.x = m.x + Math.cos(a) * 30; n.y = m.y + Math.sin(a) * 30; n._ox = m.x; n._oy = m.y }
+      if (m) { const a = Math.random() * 2 * Math.PI; n.x = m.x + Math.cos(a) * 60; n.y = m.y + Math.sin(a) * 60; n._ox = m.x; n._oy = m.y }
+      else { n.x = c?.x ?? 0; n.y = (c?.y ?? 0) + 80 }
+      n.tx = n.x; n.ty = n.y
     }
+    for (const n of nodes) { n.tenders = 0; n.won = 0 }
     for (const l of links) {
       const a = byId[l.src], b = byId[l.dst]
       if (b.kind === 'contract') a.tenders++
       if (a.kind === 'contract') b.tenders++
       if (l.outcome === 'won') a.won++
-      // a petal's link from the node it hangs from fans out through where its "+N" was
-      const p = b.root === a.id ? b : a.root === b.id ? a : null
-      l.petal = p && p.cvx != null ? p : null
     }
-    for (const n of nodes) n.pull = n.kind === 'more' ? 0.6 : recent?.has(n.id) ? 0.5 : n.cleared ? 0.3 : n.tx != null ? 0.12 : 0.03
-    return { nodes, links, recent, grown: placed > 0 }
-  }, [graph])
+    return { nodes, links, job, grown: placed.length > 0 }
+  }, [graph]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const s = st.current, now = performance.now(), still = reduced()
@@ -123,41 +130,46 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
     for (const n of s.nodes) {
       if (byId[n.id]) continue
       if (s.mem.size > 4 * nodes.length + 1000) s.mem.delete(s.mem.keys().next().value)
-      s.mem.set(n.id, n)
+      s.mem.set(n.id, n); s.owner.delete(n.id)
       if (still || n.x == null) continue
       const to = [...(s.adj[n.id] || [])].map((id) => byId[id]).find(Boolean) || byId[graph.center] || n
       s.ghosts.push({ n, t0: now, tx: to.x, ty: to.y, links: s.links.filter((l) => l.source === n || l.target === n) })
     }
-    s.nodes = nodes; s.links = links; s.center = graph.center; s.recent = recent
+    s.nodes = nodes; s.links = links; s.center = graph.center
     s.byId = byId
     s.adj = {}
     for (const l of links) { (s.adj[l.src] ||= new Set()).add(l.dst); (s.adj[l.dst] ||= new Set()).add(l.src) }
     s.order = [...nodes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (a.name || '').localeCompare(b.name || ''))
+    // Each node is held at its place; the simulation only keeps them from overlapping (and lets a drag move one).
     const sim = forceSimulation(nodes)
-      .force('link', forceLink(links).id((d) => d.id)
-        .distance((l) => (l.rel === 'HAS_LOT' ? 18 : l.rel === 'TENDERED' ? 40 : l.rel === 'MORE' ? 30 : l.rel === 'DEALT' ? 90 : 70) + l.source.r + l.target.r)
-        // a node on the rings is held by its ring, not dragged by its links; elsewhere links pull as before
-        .strength((l) => (l.rel === 'MORE' ? 0.05 : recent?.has(l.source.id) || recent?.has(l.target.id) ? 0.01 : l.rel === 'PARTICIPATED' || l.rel === 'DEALT' ? 0.2 : 0.6)))
-      .force('charge', forceManyBody().strength((n) => (n.kind === 'more' ? -10 : recent?.has(n.id) ? -12 : -40 - 6 * n.r)).distanceMax(500))
-      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 2 : n.r * 1.25 + 3)))
-      // each node is drawn to its place: strongly on the current rings, weakly where earlier ones put it
-      .force('x', forceX((n) => n.tx ?? n.x ?? 0).strength((n) => n.pull))
-      .force('y', forceY((n) => n.ty ?? n.y ?? 0).strength((n) => n.pull))
-      .alphaDecay(0.03)
-    // What came pops in, a few at a time (after the simulation gave the unplaced a place).
+      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 3 : n.r * 1.3 + 4)).strength(0.8))
+      .force('x', forceX((n) => n.tx ?? n.x ?? 0).strength(0.45))
+      .force('y', forceY((n) => n.ty ?? n.y ?? 0).strength(0.45))
+      .alpha(0.35).alphaDecay(0.08)
+    // Timing: round the dial for what it placed, a few ms apart for the rest.
     const fresh = nodes.filter((n) => n._new)
     for (const n of fresh) delete n._new
-    if (still) for (const n of fresh) n._b = null
+    if (still) { for (const n of nodes) { n._b = null; n._m = null; n._glide = false } }
     else {
-      const at = stagger(fresh, byId[graph.center], now)
-      for (const n of fresh) { n._b = at.get(n.id); if (n._ox == null) { n._ox = n.x; n._oy = n.y } }
+      const rest = []
+      for (const n of fresh) {
+        const at = job?.ids.get(n.id)
+        if (at) n._b = now + clockDelay(at.frac, at.tier, job.count)
+        else rest.push(n)
+      }
+      const at = stagger(rest, byId[graph.center], now)
+      for (const n of rest) { n._b = at.get(n.id); if (n._ox == null) { n._ox = n.x; n._oy = n.y } }
+      for (const n of nodes) {
+        if (!n._glide) continue
+        const w = job?.ids.get(n.id)
+        n._m = now + (w ? clockDelay(w.frac, w.tier, job.count) : 0); n._glide = false
+      }
     }
-    if (grown) sim.alpha(0.5)                 // what was there only makes room for what came
-    if (grown && !still && !s.touched) {      // and the camera glides at once to where it is all going
+    if (grown && !still && !s.touched) {      // the camera glides at once to where it is all going
       const to = framing(true)
       if (to) s.cam = { from: { x: s.x, y: s.y, k: s.k }, to, t0: now }
     }
-    if (still) { sim.stop(); for (let i = 0; i < 260; i++) sim.tick(); if (!s.touched) fit(); draw() }
+    if (still) { sim.stop(); for (let i = 0; i < 120; i++) sim.tick(); if (!s.touched) fit(); draw() }
     else sim.on('tick', () => { if (!s.touched && !grown && sim.alpha() > 0.1) fit(); draw() })
       .on('end', () => {                      // a last glide to where things settled
         const to = !s.touched && framing()
@@ -201,13 +213,14 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
     const ns = s.nodes.filter((n) => n.x != null)
     if (!c || !ns.length) return null
     const W = c.clientWidth, H = c.clientHeight, m = 40
+    const ml = Math.max(m, (menu.current?.offsetWidth || 0) + 24)      // the menu in the top left corner is not in the way
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
     for (const n of ns) {
       const x = ahead ? n.tx ?? n.x : n.x, y = ahead ? n.ty ?? n.y : n.y
       x0 = Math.min(x0, x - n.r); y0 = Math.min(y0, y - n.r); x1 = Math.max(x1, x + n.r); y1 = Math.max(y1, y + n.r)
     }
-    const k = Math.min(1.6, Math.max(0.12, Math.min((W - 2 * m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1))))
-    return { k, x: W / 2 - k * (x0 + x1) / 2, y: H / 2 - k * (y0 + y1) / 2 }
+    const k = Math.min(1.6, Math.max(0.12, Math.min((W - ml - m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1))))
+    return { k, x: ml + (W - ml - m) / 2 - k * (x0 + x1) / 2, y: H / 2 - k * (y0 + y1) / 2 }
   }
   function fit() {
     const to = framing()
@@ -234,11 +247,14 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
     ctx.translate(s.x, s.y); ctx.scale(s.k, s.k)
     const k = s.k, sk = Math.sqrt(k)
     const path = s.path
-    const focus = s.hover || s.byId?.[s.hint] || s.byId?.[s.selected] || null
-    const near = focus ? s.adj[focus.id] : null
-    const isNear = (id) => !focus || id === focus.id || near?.has(id)
+    // Pointing at a node (or at a step of the trail) dims what is not linked to it; selecting one does not.
+    const focus = s.hover || s.byId?.[s.hint] || null
+    const sel = s.byId?.[s.selected] || null
+    const ref = focus || sel
+    const near = ref ? s.adj[ref.id] : null
+    const isNear = (id) => !ref || id === ref.id || near?.has(id)
+    const lit = (id) => !focus || id === focus.id || s.adj[focus.id]?.has(id)
     const selEdge = s.selected?.startsWith('edge:') ? s.selected.slice(5) : null
-    const faded = (id) => s.recent && !s.recent.has(id) && !path.nodes.has(id)
 
     // Where each node is drawn this frame: popping out of what brought it, scaled by hover and press.
     for (const n of s.nodes) {
@@ -248,6 +264,11 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
         const m = popMove(n._b, now)
         n.dx = n._ox + (n.x - n._ox) * m; n.dy = n._oy + (n.y - n._oy) * m
         n.sc = popScale(n._b, now)
+      } else if (n._m != null) {                // gliding to a new place, when its turn on the dial comes
+        if (now >= n._m + MOVE) { n._m = null; n._mx = null } else {
+          const m = now < n._m ? 0 : popMove(n._m, now)
+          n.dx = n._mx + (n.x - n._mx) * m; n.dy = n._my + (n.y - n._my) * m
+        }
       }
       if (n._ht != null) n.sc *= 1 + 0.08 * hoverValue(n, now)
       if (n._pd != null) { n.sc *= pressScale(n, now); if (n._pu != null && !moving(n, now)) { n._pd = null; n._pu = null } }
@@ -279,24 +300,16 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
       const young = (b._b ?? -1) >= (a._b ?? -1) ? b : a, old = young === a ? b : a
       let p = 1
       if (!still && young._b != null) { p = growth(young._b, now); if (p < 1) more = true; if (p <= 0) continue }
-      const on = focus && (a === focus || b === focus)
+      const on = ref && (a === ref || b === ref)
       const onPath = path.edges.has(l.key)
-      const sel = selEdge === l.key
+      const chosen = selEdge === l.key
       const base = BASE[l.outcome === 'won' ? 'won' : l.rel] ?? 0.55
-      ctx.globalAlpha = sel || on ? 0.9 : near ? 0.05 : onPath ? 0.85 : base * (faded(a.id) || faded(b.id) ? PAST : 1)
-      ctx.strokeStyle = sel ? INK : ls.color
-      ctx.lineWidth = (ls.width * LINE * (sel ? 2 : on ? 1.4 : onPath ? 1.7 : 1)) / sk
-      if (ls.dash) { if (ls._k !== k) { ls._d = ls.dash.map((d) => d / sk); ls._k = k } ctx.setLineDash(ls._d) } else ctx.setLineDash(NO_DASH)
+      ctx.globalAlpha = chosen || on ? 0.95 : focus ? (onPath ? DIM_PATH : 0.07) : onPath ? 0.9 : base
+      ctx.strokeStyle = chosen || onPath ? INK : ls.color
+      ctx.lineWidth = (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk
+      if (ls.dash && !onPath) { if (ls._k !== k) { ls._d = ls.dash.map((d) => d / sk); ls._k = k } ctx.setLineDash(ls._d) } else ctx.setLineDash(NO_DASH)
       ctx.beginPath()
-      if (l.petal) {                            // fanned out of its "+N": a curve through where the capsule was
-        const r = l.petal === a ? b : a, cx = r.dx + l.petal.cvx, cy = r.dy + l.petal.cvy
-        const [x0, y0, x2, y2] = r === old ? [r.dx, r.dy, l.petal.dx, l.petal.dy] : [l.petal.dx, l.petal.dy, r.dx, r.dy]
-        const qx = x0 + (cx - x0) * p, qy = y0 + (cy - y0) * p                   // the curve cut at p
-        const ex = (1 - p) * (1 - p) * x0 + 2 * (1 - p) * p * cx + p * p * x2, ey = (1 - p) * (1 - p) * y0 + 2 * (1 - p) * p * cy + p * p * y2
-        ctx.moveTo(x0, y0); ctx.quadraticCurveTo(qx, qy, ex, ey)
-      } else {
-        ctx.moveTo(old.dx, old.dy); ctx.lineTo(old.dx + (young.dx - old.dx) * p, old.dy + (young.dy - old.dy) * p)
-      }
+      ctx.moveTo(old.dx, old.dy); ctx.lineTo(old.dx + (young.dx - old.dx) * p, old.dy + (young.dy - old.dy) * p)
       ctx.stroke()
     }
     ctx.setLineDash(NO_DASH)
@@ -304,7 +317,7 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
     for (const n of s.nodes) {
       if (n.sc <= 0 || n.dx == null) continue
       const r = n.r * n.sc
-      ctx.globalAlpha = (near ? (isNear(n.id) ? 1 : 0.15) : faded(n.id) ? PAST : 1)
+      ctx.globalAlpha = (lit(n.id) ? 1 : path.nodes.has(n.id) ? DIM_PATH : DIM)
         * (n._b != null && !still ? clamp01((now - n._b) / 60) : 1)
       const lift = s.drag === n && s.moved && !still
       if (n.id === s.selected) {
@@ -344,7 +357,7 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
     let shown = 0
     for (const n of inView.sort((a, b) => rank(b) - rank(a))) {
       if (shown >= budget) break
-      if (!isNear(n.id)) continue
+      if (!isNear(n.id) || !lit(n.id)) continue
       let txt, sub = '', mono = false
       if (n.kind === 'contract') {
         if (n.id !== s.selected && n.id !== focus?.id) continue
@@ -365,7 +378,7 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
       const box = [n.dx - w / 2, y - 10 / k, n.dx + w / 2, y + (sub ? 14 : 2) / k]
       if (taken.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue
       taken.push(box)
-      ctx.globalAlpha = !near && faded(n.id) ? 0.7 : 1
+      ctx.globalAlpha = 1
       ctx.font = font
       halo(ctx, txt, n.dx, y, mono ? KIND.contract.color : INK, k)
       if (sub) { ctx.font = `${10 / k}px ${SANS}`; halo(ctx, sub, n.dx, y + 12 / k, '#5b6474', k) }
@@ -484,9 +497,8 @@ export default function GraphCanvas({ graph, selected, busy, onSelect, onOpen, o
         onMouseDown={down} onMouseMove={move} onMouseUp={up}
         onMouseLeave={() => { up(); setHover(null) }}
         onKeyDown={keys} />
-      {tools && <div className="rg-bar">{tools}</div>}
+      <div className="rg-bar" ref={menu}>{tools}{children}</div>
       <div className="rg-corner">
-        {children}
         <div className="rg-tools">
           <button type="button" onClick={() => zoom(1.25)} aria-label="Acercar">+</button>
           <button type="button" onClick={() => zoom(0.8)} aria-label="Alejar">−</button>
@@ -539,125 +551,109 @@ function segDist(x, y, a, b) {
   return Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy))
 }
 
-/**
- * A "+N" opened: its new items (nodes stamped `bloom` with its id and not yet placed) go on an arc beyond it,
- * facing away from the node it hangs from; each remembers that node (`root`) and where the capsule was
- * (`cvx, cvy`, from the root), which its link curves through. The capsule moves on past the arc. Returns
- * what this bloom brought, with its root and capsule, as the nodes to hold in place (like rings do).
- */
-export function petals(grow, nodes, links, byId) {
-  const k = byId[grow.cluster], p = byId[k?.parent ?? grow.parent]
-  if (!p || p.x == null) return null
-  const o = k?.x != null ? k : p
-  const fresh = nodes.filter((n) => n.bloom === grow.cluster && n.x == null)
-  let ux = o.x - p.x, uy = o.y - p.y
-  const d = Math.hypot(ux, uy)
-  if (d < 1) { ux = 1; uy = 0 } else { ux /= d; uy /= d }
-  const N = fresh.length, R = 60 + 5 * N, step = Math.min(0.32, 2 / Math.max(1, N)), a0 = Math.atan2(uy, ux)
-  fresh.forEach((n, i) => {
-    const a = a0 + (i - (N - 1) / 2) * step
-    n.tx = o.x + R * Math.cos(a); n.ty = o.y + R * Math.sin(a)
-    n._ox = o.x; n._oy = o.y; n.root = p.id; n.cvx = o.x - p.x; n.cvy = o.y - p.y
-  })
-  if (k && N) { k.tx = o.x + ux * (R + 45); k.ty = o.y + uy * (R + 45) }
-  const held = new Set([p.id, ...(k ? [k.id] : []), ...fresh.map((n) => n.id), ...(grow.ids || [])])
-  for (const l of links) if (fresh.some((n) => n.id === l.src || n.id === l.dst)) { held.add(l.src); held.add(l.dst) }
-  return held
-}
-
-// Where a new "+N" hangs: beyond the rings when its node is the centre, else facing away from what
-// surrounds its node.
-function hang(n, p, c, recent, links, byId) {
-  let a, dist = 55
-  if (p === c && recent?.R) { a = Math.PI / 2; dist = recent.R + 50 }
-  else {
-    let mx = 0, my = 0, m = 0
-    if (c && p !== c && c.x != null) { mx = c.x; my = c.y; m = 1 }
-    else for (const l of links) {
-      const o = byId[l.src === p.id ? l.dst : l.dst === p.id ? l.src : '']
-      if (o?.x != null && o.kind !== 'more') { mx += o.x; my += o.y; m++ }
-    }
-    a = m && Math.hypot(p.x - mx / m, p.y - my / m) > 1 ? Math.atan2(p.y - my / m, p.x - mx / m) : Math.random() * 2 * Math.PI
-  }
-  n.tx = p.x + dist * Math.cos(a); n.ty = p.y + dist * Math.sin(a)
+// Where a "+N" with no place on a dial hangs: facing away from the centre, beyond its node.
+function hang(n, p, c) {
+  const a = c && c !== p && c.x != null && Math.hypot(p.x - c.x, p.y - c.y) > 1 ? Math.atan2(p.y - c.y, p.x - c.x) : Math.PI / 2
+  n.tx = p.x + 55 * Math.cos(a); n.ty = p.y + 55 * Math.sin(a)
   n.x = n.tx; n.y = n.ty; n._ox = p.x; n._oy = p.y
 }
 
-/**
- * Give the centre's relations their places (tx, ty) on rings around it, and return the ids so placed
- * (the centre too). Each ring takes the nodes of its kinds linked to the centre or an inner ring; its
- * radius grows with how many it holds. The first ring is even, grouped by what lies beyond each node;
- * an outer node sits facing the inner nodes it is linked to, spread so none overlap.
- */
-export function rings(c, nodes, links, byId) {
-  const tiers = TIERS[c.kind]
-  if (!tiers) return null
-  const adj = {}, won = new Set()
-  for (const l of links) {
-    (adj[l.src] ||= []).push(l.dst); (adj[l.dst] ||= []).push(l.src)
-    if (l.outcome === 'won') { won.add(l.src); won.add(`${l.src}|${l.dst}`) }
-  }
-  c.tx = c.x; c.ty = c.y
-  const done = new Set([c.id]), angle = {}
-  let R = c.r
-  for (let t = 0; t < tiers.length; t++) {
-    const kinds = new Set(tiers[t])
-    const ring = []
-    for (const id of done) for (const m of adj[id] || []) {
-      const n = byId[m]
-      if (n && !done.has(m) && kinds.has(n.kind) && !ring.includes(n)) ring.push(n)
-    }
-    if (!ring.length) continue
-    const size = (n) => 2 * n.r * (n.kind === 'contract' ? 1.2 : 1) + SLOT
-    const arc = ring.reduce((a, n) => a + size(n), 0)
-    R = Math.max(R + (R === c.r ? (kinds.has('lot') ? FIRST / 2 : FIRST) : NEXT), arc / (2 * Math.PI))
-    // what each node faces: the mean direction of the inner-ring nodes it is linked to
-    for (const n of ring) {
-      const ps = (adj[n.id] || []).filter((m) => angle[m] != null)
-      n._a = ps.length ? Math.atan2(ps.reduce((a, m) => a + Math.sin(angle[m]), 0), ps.reduce((a, m) => a + Math.cos(angle[m]), 0)) : null
-    }
-    const facing = ring.filter((n) => n._a != null).length
-    if (facing < ring.length / 2) {
-      // an even ring: authority first, then winners, nodes sharing what lies beyond them side by side
-      const beyond = (n) => {
-        const out = (adj[n.id] || []).map((m) => byId[m]).filter((m) => m && !done.has(m.id) && m.kind !== n.kind)
-        out.sort((a, b) => (won.has(`${b.id}|${n.id}`) - won.has(`${a.id}|${n.id}`)) || b.deg - a.deg)
-        return out[0]?.id || ''
-      }
-      const rank = (n) => (n.kind === 'authority' ? 0 : won.has(n.id) ? 1 : 2)
-      const key = Object.fromEntries(ring.map((n) => [n.id, beyond(n)]))
-      ring.sort((a, b) => rank(a) - rank(b) || (key[a.id] < key[b.id] ? -1 : key[a.id] > key[b.id] ? 1 : 0)
-        || (b.amount || 0) - (a.amount || 0) || (a.name || '').localeCompare(b.name || ''))
-      if (arc < 0.9 * 2 * Math.PI * R) ring.forEach((n, i) => { n._a = -Math.PI / 2 + (i * 2 * Math.PI) / ring.length })
-      else {                                     // a full ring: each node the arc its size needs
-        let s = -Math.PI / 2
-        for (const n of ring) { const w = (size(n) / arc) * 2 * Math.PI; n._a = s + w / 2; s += w }
-      }
-    } else spread(ring, R, size)
-    for (const n of ring) {
-      angle[n.id] = n._a
-      n.tx = c.x + R * Math.cos(n._a); n.ty = c.y + R * Math.sin(n._a)
-      delete n._a
-    }
-    for (const n of ring) done.add(n.id)
-  }
-  done.R = R
-  return done
-}
+const TAU = 2 * Math.PI
+const wrap = (a) => ((a % TAU) + TAU) % TAU
 
-// What earlier expansions placed inside the new rings moves out past the outermost one, keeping its bearing.
-function clear(c, nodes, recent) {
-  const out = recent.R + NEXT * 0.8
-  for (const n of nodes) {
-    if (recent.has(n.id)) { delete n.cleared; continue }
-    const x = n.tx ?? n.x, y = n.ty ?? n.y
-    if (x == null) continue
-    const d = Math.hypot(x - c.x, y - c.y)
-    if (d >= out) { delete n.cleared; continue }
-    n.cleared = true
-    const a = d > 1 ? Math.atan2(y - c.y, x - c.x) : Math.random() * 2 * Math.PI
-    n.tx = c.x + out * Math.cos(a); n.ty = c.y + out * Math.sin(a)
+/**
+ * The dial of node `c`: places (tx, ty) for what hangs from it, and the order they come in.
+ * First ring: c's neighbours in `items` order (the server's ranking), then the rest (its authority, lots,
+ * winners first), then its "+N"; clockwise from `start` over `span` — the whole circle (from 12 o'clock) the
+ * first time when nothing else is drawn, else half a circle facing away from the rest of the network, c
+ * stepping out that way first so its dial does not land on its neighbours. A ring holds what fits at GAP
+ * spacing; past MAX_R the rest go on further rings. The ring beyond: what the first ring leads to (a
+ * contract's companies and authority, a contract's "+N" bidders), each facing what it is linked to, spread so
+ * none overlap. Left alone: nodes in `fixed` (the path explored) and nodes another dial placed (`owner`).
+ * `dial` repeats an earlier start and span, so another order or a page more keeps the dial where it was.
+ * Returns {ids: id → {tier, frac (0 → 1 round the dial)}, count (first ring), start, span, R}.
+ */
+export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), owner = new Map(), dial, first = true } = {}) {
+  const adj = {}
+  for (const l of links) { (adj[l.src] ||= new Set()).add(l.dst); (adj[l.dst] ||= new Set()).add(l.src) }
+  const won = new Set(links.filter((l) => l.outcome === 'won').map((l) => l.src))
+  const own = adj[c.id] || new Set()
+  const free = (n) => n && n !== c && !fixed.has(n.id) && (n.x == null || !owner.has(n.id) || owner.get(n.id) === c.id)
+  const rank = new Map(items.map((id, i) => [id, i]))
+  const kindRank = (n) => (n.kind === 'authority' ? 0 : n.kind === 'lot' ? 1 : won.has(n.id) ? 2 : 3)
+  const ring0 = [...own].map((id) => byId[id]).filter(free)
+  const t0 = ring0.filter((n) => n.kind !== 'more')
+    .sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || kindRank(a) - kindRank(b) || (a.name || '').localeCompare(b.name || ''))
+  t0.push(...ring0.filter((n) => n.kind === 'more'))
+  const in0 = new Set(t0.map((n) => n.id))
+  const t1 = []
+  for (const n of t0) {
+    for (const id of adj[n.id] || []) {
+      const m = byId[id]
+      if (m && id !== c.id && !in0.has(id) && !own.has(id) && !t1.includes(m) && free(m) && (m.kind !== 'more' || in0.has(m.parent))) t1.push(m)
+    }
   }
+  const job = new Set([...in0, ...t1.map((n) => n.id)])
+  const size = (n) => (n.kind === 'more' ? n.w : 2 * n.r * (n.kind === 'contract' || n.kind === 'lot' ? 1.2 : 1)) + GAP
+  const sum = (ns) => ns.reduce((a, n) => a + size(n), 0)
+
+  // The dial's arc: as before, or away from the rest of the network, or the whole circle.
+  let start = -Math.PI / 2, span = TAU, away = null
+  const others = nodes.filter((n) => n !== c && n.x != null && !job.has(n.id))
+  if (others.length) {
+    let mx = 0, my = 0
+    for (const o of others) { mx += o.x; my += o.y }
+    mx /= others.length; my /= others.length
+    if (Math.hypot(c.x - mx, c.y - my) > 1) away = Math.atan2(c.y - my, c.x - mx)
+  }
+  if (dial) ({ start, span } = dial)
+  else if (away != null) { span = SECTOR; start = away - span / 2 }
+
+  // The first ring(s), in order round the dial.
+  const ids = new Map()
+  let R = Math.max(MIN_R + c.r, Math.min(MAX_R, sum(t0) / span))
+  const rings0 = []
+  for (let i = 0; i < t0.length;) {
+    let j = i, used = 0
+    while (j < t0.length && (j === i || used + size(t0[j]) <= span * R)) used += size(t0[j++])
+    rings0.push({ R, part: t0.slice(i, j), from: i })
+    i = j
+    if (i < t0.length) R += RING
+  }
+  const outer = R
+  const R1 = Math.max(outer + BEYOND, sum(t1) / TAU)
+  // A first expansion amid a network: c steps out along its way, so the dial and the ring beyond clear it.
+  let cx = c.x, cy = c.y
+  if (first && away != null && !dial && t0.some((n) => n.kind !== 'more')) {
+    const d = t1.length ? R1 : outer
+    cx = c.x + Math.cos(away) * d * 0.9; cy = c.y + Math.sin(away) * d * 0.9
+    c.tx = cx; c.ty = cy
+    ids.set(c.id, { tier: 0, frac: 0 })
+  }
+  const full = span >= TAU - 1e-6
+  for (const { R: r, part, from } of rings0) {
+    part.forEach((n, k) => {
+      const f = full ? k / part.length : (k + 0.5) / part.length
+      const a = start + f * span
+      n.tx = cx + r * Math.cos(a); n.ty = cy + r * Math.sin(a); n._px = cx; n._py = cy
+      ids.set(n.id, { tier: 0, frac: (from + k) / t0.length, a })
+    })
+  }
+  // The ring beyond, each facing what it hangs from.
+  for (const n of t1) {
+    const ps = (n.kind === 'more' ? [n.parent] : [...(adj[n.id] || [])]).map((id) => ids.get(id)?.a).filter((a) => a != null)
+    n._a = ps.length ? Math.atan2(ps.reduce((a, x) => a + Math.sin(x), 0), ps.reduce((a, x) => a + Math.cos(x), 0))
+      : n.x != null ? Math.atan2(n.y - cy, n.x - cx) : start
+  }
+  spread(t1, R1, size)
+  for (const n of t1) {
+    const p = (n.kind === 'more' ? [n.parent] : [...(adj[n.id] || [])]).map((id) => byId[id]).find((m) => m && ids.has(m.id))
+    n.tx = cx + R1 * Math.cos(n._a); n.ty = cy + R1 * Math.sin(n._a)
+    n._px = p?.tx ?? cx; n._py = p?.ty ?? cy
+    ids.set(n.id, { tier: 1, frac: full ? wrap(n._a - start) / TAU : clamp01(wrap(n._a - start) / span), a: n._a })
+    delete n._a
+  }
+  return { ids, count: t0.length, start, span, R: t1.length ? R1 : outer }
 }
 
 // Nodes on a ring of radius R, each wanting angle _a: in that order, moved apart until none overlap.

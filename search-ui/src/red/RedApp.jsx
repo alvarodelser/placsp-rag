@@ -26,10 +26,10 @@ import GraphCanvas from './GraphCanvas.jsx'
 import Legend, { Glyph, Line } from './Legend.jsx'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import ActiveFilters from '../components/ActiveFilters.jsx'
-import { activeFilterList, removeFromGroup } from '../filters.js'
+import { EMPTY_GROUP, criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
 import { find, neighbourhood } from './redApi.js'
 import { CACHE_MAX, FLOWER, CHOOSE, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
-  graphFilterToGroup, groupToGraphFilter, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, nodeSummary, noun, pageItems, pairKey,
+  filterToGraphFilter, graphFilterToGroup, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, nodeSummary, noun, pageItems, pairKey,
   parseRed, redHref, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
 
@@ -50,15 +50,18 @@ export default function RedApp({ host }) {
   const [view, setView] = useState('contracts')   // contracts | orgs
   const [hidden, setHidden] = useState(() => new Set())   // kinds the reader hid
   const [hint, setHint] = useState(null)          // a node the trail points at
-  // The filter, as the search's (filters.js, one group): `draft` while the filter screen is open,
-  // `applied` what the network is drawn with; `extra` holds terms from a sentence the screen has no tab for.
+  // The filter is the search's (filters.js), shared through `host` so both views read the same one: `draft`
+  // while the filter screen is open, `applied` what the network is drawn with (the host's when there is one);
+  // `extra` holds terms from a sentence the screen has no tab for, and stays here.
   const [draft, setDraft] = useState(EMPTY_GRAPH_FILTER)
-  const [applied, setApplied] = useState(EMPTY_GRAPH_FILTER)
+  const [own, setOwn] = useState(EMPTY_GRAPH_FILTER)
+  const applied = host?.filter ?? own
+  const setApplied = host?.setFilter ?? setOwn
   const [extra, setExtra] = useState({})
   const [listing, setListing] = useState({})
   const [found, setFound] = useState(null)
   const [showFilters, setShowFilters] = useState(null)        // the tab it opens on, or null
-  const filterKey = JSON.stringify(contractTerms({ ...groupToGraphFilter(applied.groups[0]), ...extra }))
+  const filterKey = JSON.stringify(contractTerms({ ...filterToGraphFilter(applied), ...extra }))
   const filter = useMemo(() => JSON.parse(filterKey), [filterKey])
   const tick = useRef(0)
   const graphRef = useRef(null)
@@ -69,10 +72,13 @@ export default function RedApp({ host }) {
   selectedRef.current = selected
   const canvasApi = useRef(null)
   const loaded = useMemo(() => new Set(loads.map((l) => l.id)), [loads])
-  const shown = useMemo(() => display(graph, loads, { hidden }), [graph, loads, hidden])
+  const shown = useMemo(() => display(graph, loads, { hidden, selected }), [graph, loads, hidden, selected])
   const shownRef = useRef(shown)
   shownRef.current = shown
   const path = useMemo(() => explored(graph, loads), [graph, loads])
+  // The dial the canvas lays out: the latest load of the node now at the centre, its items in the server's order.
+  const lead = useMemo(() => [...loads].reverse().find((l) => l.center === graph?.center), [loads, graph?.center])
+  const layout = useMemo(() => lead && { center: lead.center, items: lead.items || [] }, [lead])
 
   // One page of a load's neighbours, as the view draws them (a contract, or a pair, always as contracts).
   const ask = useCallback((l, { offset = 0, limit = PAGE, sort = l.sort } = {}) => neighbourhood({
@@ -183,23 +189,11 @@ export default function RedApp({ host }) {
   }
   const toggleKind = (k) => setHidden((h) => { const s = new Set(h); if (s.has(k)) s.delete(k); else s.add(k); return s })
 
-  // The route adds its node (a search, a link from a result card, the browser's back button). Arriving from
-  // outside the network (a result card, the account pages), the filters are cleared first, as Limpiar does,
-  // so a filter left from before cannot hide the node linked to; moving within the network keeps them.
-  const prevHash = useRef(hash)
-  const arriving = useRef(null)
+  // The route adds its node (a search, a link from a result card, the browser's back button). The filter is
+  // the one shared with the search, so it is kept; a node it leaves empty says so (see `load`'s note).
   useEffect(() => {
-    if (!route.kind) return
-    const outside = !isRed(prevHash.current)
-    if (outside && filterKey !== '{}') {
-      arriving.current = { kind: route.kind, key: route.id }
-      setSelected(nodeId(route.kind, route.id))
-      resetFilters()                           // the redraw below loads it, without the old filters
-      return
-    }
-    load({ kind: route.kind, key: route.id })
+    if (route.kind) load({ kind: route.kind, key: route.id })
   }, [route.kind, route.id]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { prevHash.current = hash }, [hash])     // after the effect above, which reads the previous one
 
   // Redraw the latest loads (`again`) from scratch, each with as many items as it had; then `after(done)`.
   function redraw(again, after) {
@@ -226,17 +220,9 @@ export default function RedApp({ host }) {
   const first = useRef(true)
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    const come = arriving.current
-    arriving.current = null
-    const again = come
-      ? [...loads.filter((l) => l.id !== nodeId(come.kind, come.key)).slice(-(REPLAY - 1)), { id: nodeId(come.kind, come.key), ...come }]
-      : loads.slice(-REPLAY)
+    const again = loads.slice(-REPLAY)
     if (!again.length) return
-    return redraw(again, (done) => {
-      if (come && !done.some((l) => l.kind === come.kind && l.key === come.key)) {
-        setMsg({ type: 'error', text: `${come.key}: no se pudieron cargar sus vecinos (puede que todavía no esté en el grafo).` })
-      } else setMsg(hasTerms(filter) ? { type: 'note', text: 'Red redibujada con los filtros.' } : null)
-    })
+    return redraw(again, () => setMsg(hasTerms(filter) ? { type: 'note', text: 'Red redibujada con los filtros.' } : null))
   }, [filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Another view redraws what was loaded, in it.
@@ -268,7 +254,7 @@ export default function RedApp({ host }) {
   function apply(target) {
     setApplied(draft); setShowFilters(null)
     if (target !== 'red') {
-      const spec = { ...groupToGraphFilter(draft.groups[0]), ...extra, entity: target, name: listing.name, min_contracts: listing.min_contracts }
+      const spec = { ...filterToGraphFilter(draft), ...extra, entity: target, name: listing.name, min_contracts: listing.min_contracts }
       list(Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined && v !== '')))
     }
   }
@@ -280,9 +266,6 @@ export default function RedApp({ host }) {
     setShowFilters(null)
     setFound({ status: r.error ? 'error' : 'done', results: r.results || [], description: r.description, message: r.error, fromWords: true })
   }
-  function resetFilters() {
-    setDraft(EMPTY_GRAPH_FILTER); setApplied(EMPTY_GRAPH_FILTER); setExtra({}); setListing({})
-  }
   const openFilters = (tab = 'cpv') => { setDraft(applied); setShowFilters(tab) }
 
   const counts = useMemo(() => {
@@ -293,7 +276,8 @@ export default function RedApp({ host }) {
   const summary = graph ? Object.entries(KIND).filter(([k]) => counts[k])
     .map(([k, v]) => `${counts[k]} ${(counts[k] === 1 ? v.es : v.plural).toLowerCase()}`).join(', ') : ''
   const hiddenNote = [...hidden].filter((k) => counts[k]).map((k) => KIND[k].plural.toLowerCase()).join(', ')
-  const nFilters = activeFilterList(applied.groups[0]).length + Object.keys(extra).length
+  const nFilters = applied.groups.reduce((n, g) => n + criteriaOf(g).length - inapplicable('graph', g).length, 0) + Object.keys(extra).length
+  const anyCriteria = nFilters > 0 || applied.groups.some((g) => criteriaOf(g).length)
   const extraChips = Object.entries(extra).map(([k, v]) => [k, `${k === 'authority_name' ? 'Órgano' : 'Empresa'} «${v}»`])
   const pick = (o) => load({ kind: o.kind, key: o.id, name: o.name })
   if (host?.pickRef) host.pickRef.current = pick
@@ -357,10 +341,11 @@ export default function RedApp({ host }) {
         <p className="sr-only" role="status" aria-live="polite">
           {busy ? 'Cargando…' : graph ? `Red: ${summary}.` : ''}
         </p>
-        {nFilters > 0 && (
+        {anyCriteria && (
           <div className="red-active">
             <ActiveFilters mode="graph" state={applied}
-              onRemove={(gi, field, value) => setApplied((st) => ({ ...st, groups: [removeFromGroup(st.groups[0], field, value)] }))}
+              onRemove={(gi, field, value) => setApplied((st) => ({ ...st, groups: st.groups.map((g, i) => (i === gi ? removeFromGroup(g, field, value) : g)) }))}
+              onRemoveGroup={(gi) => setApplied((st) => ({ ...st, groups: st.groups.length > 1 ? st.groups.filter((_, i) => i !== gi) : [EMPTY_GROUP] }))}
               onEditGroup={() => openFilters()} />
             {extraChips.map(([k, label]) => (
               <span key={k} className="af-chip">{label}
@@ -371,7 +356,7 @@ export default function RedApp({ host }) {
         )}
         {showFilters && (
           <GraphFilters state={draft} setState={setDraft} listing={listing} setListing={setListing} initialTab={showFilters}
-            onApply={apply} onWords={words} onClose={() => setShowFilters(null)} />
+            onApply={apply} onWords={words} onClose={() => setShowFilters(null)} onClear={() => { setDraft(EMPTY_GRAPH_FILTER); setExtra({}) }} />
         )}
         <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
         {msg && <div className={msg.type === 'error' ? 'err' : 'red-note'} role={msg.type === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
@@ -379,16 +364,10 @@ export default function RedApp({ host }) {
         {graph && (
           <div className="red-layout">
             <section className="red-graph" aria-label="Grafo">
-              <GraphCanvas graph={shown} selected={selected} busy={busy} onSelect={setSelected} onOpen={open}
+              <GraphCanvas graph={shown} layout={layout} selected={selected} busy={busy} onSelect={setSelected} onOpen={open}
                 onEdge={(l) => setSelected(`edge:${l.key}`)} path={path} hint={hint} api={canvasApi}
-                tools={(
-                  <div className="rg-view" role="group" aria-label="Qué dibujar">
-                    <button type="button" aria-pressed={view === 'contracts'} onClick={() => setView('contracts')}>Contratos</button>
-                    <button type="button" aria-pressed={view === 'orgs'} onClick={() => setView('orgs')}>Solo organizaciones</button>
-                  </div>
-                )}
                 height="calc(100vh - 290px)" label={`Grafo de ${summary}. Pulsa un nodo para cargar sus vecinos.`}>
-                <Legend hidden={hidden} onToggle={toggleKind} view={view} />
+                <Legend hidden={hidden} onToggle={toggleKind} view={view} onView={setView} counts={counts} />
               </GraphCanvas>
               <p className="red-status">{summary}{hiddenNote && ` · ocultos: ${hiddenNote}`}</p>
             </section>
@@ -462,8 +441,11 @@ function Panel({ graph, shown, selected, loads, loaded, busy, hidden, host, act 
   }
   const groups = {}
   for (const x of neighbours(graph, n.id)) (groups[x.node.kind] ||= []).push(x)
+  // In the order its pages came in (the order chosen), as round the dial; then winners first, by name.
+  const rank = new Map([...loads].reverse().find((l) => l.center === n.id)?.items?.map((id, i) => [id, i]) || [])
   for (const g of Object.values(groups)) {
-    g.sort((a, b) => (a.edge.outcome === 'won' || a.edge.won ? 0 : 1) - (b.edge.outcome === 'won' || b.edge.won ? 0 : 1) || (a.node.name || '').localeCompare(b.node.name || ''))
+    g.sort((a, b) => (rank.get(a.node.id) ?? 1e9) - (rank.get(b.node.id) ?? 1e9)
+      || (a.edge.outcome === 'won' || a.edge.won ? 0 : 1) - (b.edge.outcome === 'won' || b.edge.won ? 0 : 1) || (a.node.name || '').localeCompare(b.node.name || ''))
   }
   const isLoaded = loaded.has(n.id)
   const l = loads.find((x) => x.id === n.id)

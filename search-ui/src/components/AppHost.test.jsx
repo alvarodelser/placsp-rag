@@ -1,4 +1,4 @@
-// App and the network share one filter: what RedApp gets in `host`, the «Ver en la red» link, and the
+// App and the network share one filter: what RedApp gets in `host`, and the
 // «Interpretar» box of the search's filter screen. RedApp is stood in for, to read its `host`.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
@@ -52,16 +52,6 @@ describe('App shares its filter with the network', () => {
     expect(lastFilter().updated_from).toBeUndefined()                         // its awards can be old
   })
 
-  it('links the results to the network with the same filter, saying what does not apply there', async () => {
-    render(<App />)
-    await screen.findByText(/Sin resultados/)
-    const link = screen.getByRole('button', { name: /Ver en la red/ })
-    expect(link).toHaveAttribute('title', expect.stringMatching(/no aplica: Estado, Última actualización/))
-    await act(async () => { fireEvent.click(link); window.dispatchEvent(new HashChangeEvent('hashchange')) })
-    expect(window.location.hash).toBe('#/red')
-    expect(seen.host.filter.groups[0].status).toEqual(['PUB', 'PRE'])
-  })
-
   it('fills the filter from a sentence, to review, and applies it with «Ver resultados»', async () => {
     render(<App />)
     await screen.findByText(/Sin resultados/)
@@ -76,7 +66,7 @@ describe('App shares its filter with the network', () => {
     expect(searches().length).toBe(before)                                   // filled, not applied
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Ver resultados' })) })
     await waitFor(() => expect(searches().length).toBe(before + 1))
-    expect(lastFilter().groups[0]).toEqual({ status: ['PUB'], contract_type: ['3'] })
+    expect(lastFilter().groups[0]).toEqual({ status: ['PUB'], contract_type: ['3'], updated_from: expect.any(String) })
     expect(String(searches().at(-1)[0])).toContain(encodeURIComponent('ascensores'))
   })
 })

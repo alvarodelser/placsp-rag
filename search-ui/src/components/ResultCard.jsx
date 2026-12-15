@@ -1,9 +1,20 @@
+import { useState } from 'react'
 import { money } from '../format.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
-import { Bookmark } from '../icons.js'
-import NetworkLinks from '../red/NetworkLinks.jsx'
+import { Bookmark, FileText } from '../icons.js'
+import PliegosModal from './PliegosModal.jsx'
+import { redHref } from '../red/model.js'
 import { groupColor, groupName, CRITERION_LABELS } from '../filters.js'
+
+const nif = (s) => (s ? s.replace(/[\s.-]/g, '').toUpperCase() : null)   // as the graph spells it (graph_ops.normalize_nif)
+
+/** A name that opens its network (#/red), or plain text when the graph cannot be reached for it. */
+function NetName({ kind, id, name }) {
+  if (!id) return name
+  const what = kind === 'company' ? 'la empresa' : 'el órgano'
+  return <a className={`netname k-${kind}`} href={redHref(kind, id)} title={`Ver la red de ${what}: quién adjudica, quién gana y quién licita`}>{name}</a>
+}
 
 /** Why this result is here and where its score comes from (re-ranked searches, several condiciones). */
 function MatchLine({ m, showGroup }) {
@@ -28,6 +39,7 @@ function MatchLine({ m, showGroup }) {
 }
 
 export default function ResultCard({ r, saved = false, onToggleSave = () => {}, showGroup = false }) {
+  const [pliegos, setPliegos] = useState(false)
   const title = r.title || r.expediente || r.syndication_id || 'Sin título'
   const moneys = [
     ['Presupuesto', r.budget_amount],
@@ -53,7 +65,7 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           ? <a href={r.source_url} target="_blank" rel="noopener noreferrer">{title}</a>
           : title}</h2>
         {r.contracting_authority && (
-          <div className="row"><b>Órgano:</b> {r.contracting_authority}
+          <div className="row"><b>Órgano:</b> <NetName kind="authority" id={r.contracting_authority_id} name={r.contracting_authority} />
             {r.org_top_level && r.org_top_level !== r.contracting_authority && ` · ${r.org_top_level}`}</div>
         )}
         {r.procedure && <div className="row"><b>Procedimiento:</b> {r.procedure}</div>}
@@ -66,10 +78,16 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
             <span className="chip" key={c} title={cpvMap[c] || ''}>
               {c}{cpvMap[c] ? ` · ${cpvMap[c]}` : ''}</span>))}</div>
         )}
-        {r.adjudicatario && <div className="row"><b>Adjudicatario:</b> {r.adjudicatario}</div>}
+        {r.adjudicatario && <div className="row"><b>Adjudicatario:</b> <NetName kind="company" id={nif(r.adjudicatario_nif)} name={r.adjudicatario} /></div>}
         {loc && <div className="row">{loc}</div>}
-        <NetworkLinks r={r} />
         {r.content && <div className="snippet">{r.content}</div>}
+        {r.syndication_id && (
+          <div className="card-actions">
+            <button type="button" className="btn-ghost sm pliegos-btn" onClick={() => setPliegos(true)}>
+              <FileText size={14} aria-hidden="true" /> Ver pliegos
+            </button>
+          </div>
+        )}
       </div>
       <button
         type="button"
@@ -81,6 +99,7 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
         <Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
         <span>{saved ? 'Guardado' : 'Guardar'}</span>
       </button>
+      {pliegos && <PliegosModal syndicationId={r.syndication_id} title={title} onClose={() => setPliegos(false)} />}
     </div>
   )
 }
