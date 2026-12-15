@@ -165,6 +165,35 @@ def rule_suggestions(f: dict) -> dict:
     return {"searches": searches, "filter_examples": examples, "province": prov}
 
 
+# ── For the invite page ───────────────────────────────────────────────────────
+
+_WON = "MATCH (c:Company {nif: $nif}) RETURN c.canonical_name AS name, COUNT { (c)-[:WON]->(:Lot)<-[:HAS_LOT]-(:Contract) } AS won"
+_teasers: dict[str, tuple[float, dict | None]] = {}
+TEASER_TTL_S = 24 * 3600
+
+
+def company_teaser(session_factory, nif: str) -> dict | None:
+    """What the sign-up page of an invite link shows about the company: {name, contracts_won, sectors, province}.
+    Never the CIF. None when the graph does not know it (or is down). Kept for a day."""
+    hit = _teasers.get(nif)
+    if hit and time.time() - hit[0] < TEASER_TTL_S:
+        return hit[1]
+    out = None
+    try:
+        with session_factory() as s:
+            r = s.run(_WON, nif=nif).single()
+            if r and r["name"]:
+                f = facts(s, nif)
+                prov = province(f["nuts"])
+                out = {"name": r["name"], "contracts_won": r["won"] or 0,
+                       "sectors": [t for t, _ in cpv_terms(f["cpvs"], 3)], "province": prov["name"] if prov else None}
+    except Exception as e:  # noqa: BLE001 — graph down or not configured: the page goes without it
+        log.info("suggestions: teaser unavailable (%s)", type(e).__name__)
+        return None
+    _teasers[nif] = (time.time(), out)
+    return out
+
+
 # ── The model ─────────────────────────────────────────────────────────────────
 
 _SCHEMA = {

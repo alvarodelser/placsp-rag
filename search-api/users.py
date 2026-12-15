@@ -126,7 +126,9 @@ MIGRATIONS = [
     ("saved_items", "snapshot_json", "TEXT"),
     ("users", "company_nif", "TEXT"),          # the CIF of the user's company, if they gave it
     ("users", "guide_json", "TEXT"),           # the guide (tutorials, hints) seen by the user: search-ui/src/guide
-    ("users", "signup_code", "TEXT"),          # the company code they signed up with: their CIF is locked to it
+    ("users", "signup_code", "TEXT"),          # the company code (invite link) they signed up with
+    ("users", "company_nif_locked", "INTEGER NOT NULL DEFAULT 0"),   # CIF given by the admin: the user cannot change it
+    ("allowed_emails", "company_nif", "TEXT"),  # the CIF the account gets when this email signs up
 ]
 
 
@@ -155,10 +157,15 @@ def is_allowed(conn: sqlite3.Connection, email: str) -> bool:
                         ((email or "").strip().lower(),)).fetchone() is not None
 
 
-def allow_email(conn: sqlite3.Connection, email: str, note: str | None = None) -> None:
-    conn.execute("INSERT INTO allowed_emails (email, note, added_at) VALUES (?, ?, ?)"
-                 " ON CONFLICT(email) DO UPDATE SET note = COALESCE(excluded.note, note)",
-                 (email.strip().lower(), note, _now()))
+def allow_email(conn: sqlite3.Connection, email: str, note: str | None = None, company_nif: str | None = None) -> None:
+    """Let EMAIL sign up (and in). With `company_nif`, the account gets that CIF, locked (also an existing one)."""
+    nif = (company_nif or "").strip().upper() or None
+    conn.execute("INSERT INTO allowed_emails (email, note, added_at, company_nif) VALUES (?, ?, ?, ?)"
+                 " ON CONFLICT(email) DO UPDATE SET note = COALESCE(excluded.note, note),"
+                 " company_nif = COALESCE(excluded.company_nif, company_nif)",
+                 (email.strip().lower(), note, _now(), nif))
+    if nif:
+        conn.execute("UPDATE users SET company_nif = ?, company_nif_locked = 1 WHERE email = ?", (nif, email.strip().lower()))
     conn.execute("UPDATE users SET is_active = 1 WHERE email = ?", (email.strip().lower(),))
     conn.commit()
 
@@ -181,7 +188,7 @@ def has_access(conn: sqlite3.Connection, user: dict) -> bool:
 
 def list_allowed(conn: sqlite3.Connection) -> list[dict]:
     rows = conn.execute(
-        "SELECT a.email, a.note, a.added_at, u.display_name, u.created_at AS registered_at"
+        "SELECT a.email, a.note, a.added_at, a.company_nif, u.display_name, u.created_at AS registered_at"
         " FROM allowed_emails a LEFT JOIN users u ON u.email = a.email ORDER BY a.email").fetchall()
     return [dict(r) for r in rows]
 
@@ -251,8 +258,9 @@ def revoke_code(conn: sqlite3.Connection, code: str) -> bool:
 
 def set_company_nif(conn: sqlite3.Connection, email: str, company_nif: str | None) -> bool:
     """The administrator's way to set (or clear, with None) an account's CIF, locked or not."""
-    cur = conn.execute("UPDATE users SET company_nif = ? WHERE email = ?",
-                       ((company_nif or "").strip().upper() or None, email.strip().lower()))
+    nif = (company_nif or "").strip().upper() or None
+    cur = conn.execute("UPDATE users SET company_nif = ?, company_nif_locked = ? WHERE email = ?",
+                       (nif, 1 if nif else 0, email.strip().lower()))
     conn.commit()
     return cur.rowcount > 0
 
@@ -266,21 +274,25 @@ def create_user(conn: sqlite3.Connection, *, email: str, display_name: str,
     unknown, revoked or full (checked and the seat taken in one transaction)."""
     user_id = str(uuid.uuid4())
     now = _now()
-    nif = None
-    if code is not None:
+    nif, locked = None, 0
+    if code is None:                                   # an invited email may come with its CIF
+        row = conn.execute("SELECT company_nif FROM allowed_emails WHERE email = ?", (email.lower().strip(),)).fetchone()
+        nif = row["company_nif"] if row else None
+        locked = 1 if nif else 0
+    else:
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         c = code_status(conn, code)
         if not c["ok"]:
             conn.rollback()
             raise CodeError(c["reason"])
-        code, nif = c["code"], c["company_nif"]
+        code, nif, locked = c["code"], c["company_nif"], 1
     try:
         conn.execute(
             "INSERT INTO users "
-            "(user_id, email, display_name, hashed_password, is_active, created_at, last_seen_at, company_nif, signup_code) "
-            "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
-            (user_id, email.lower().strip(), display_name.strip(), hashed_password, now, now, nif, code),
+            "(user_id, email, display_name, hashed_password, is_active, created_at, last_seen_at, company_nif, signup_code, company_nif_locked) "
+            "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+            (user_id, email.lower().strip(), display_name.strip(), hashed_password, now, now, nif, code, locked),
         )
     except Exception:
         conn.rollback()

@@ -1,6 +1,8 @@
 """Who may use the app (invite-only): the allowed emails, and the accounts made from them.
 
-  python manage_users.py allow EMAIL [NOTE]   let EMAIL create an account (and sign in)
+  python manage_users.py allow EMAIL [CIF] [NOTE]
+                                              let EMAIL create an account (and sign in); with CIF, the
+                                              account gets it (locked, not shown at sign-up)
   python manage_users.py remove EMAIL         take EMAIL off the list: no sign-in, no new tokens
   python manage_users.py reset EMAIL          forgotten password: delete EMAIL's account (saved items and
                                               history too) and keep it allowed, so they register again
@@ -9,6 +11,7 @@
 
 Company codes: whoever signs up with one gets its CIF (locked) and access, while seats remain.
   python manage_users.py code new CIF [SEATS] [NOTE]   make a code for CIF (5 seats by default); prints it
+                                                       and its invite link (APP_URL/?invitacion=CODE)
   python manage_users.py code list                     every code: CIF, seats used, state, note, members
   python manage_users.py code seats CODE N             change how many people can sign up with CODE
   python manage_users.py code revoke CODE              no more sign-ups with CODE (its members keep access;
@@ -25,6 +28,11 @@ import nl_filter
 import users
 
 
+def invite_link(code: str) -> str:
+    base = os.getenv("APP_URL", "").rstrip("/")
+    return f"{base}/?invitacion={code}" if base else f"<APP_URL>/?invitacion={code}  (set APP_URL to get the full link)"
+
+
 def code_cmd(conn, args: list[str]) -> int:
     sub = args[0] if args else ""
     if sub == "new" and len(args) >= 2:
@@ -36,6 +44,7 @@ def code_cmd(conn, args: list[str]) -> int:
         note = " ".join(args[3:] if len(args) >= 3 and args[2].isdigit() else args[2:]) or None
         code = users.new_code(conn, nif, seats, note)
         print(f"{code}   CIF {nif} · {seats} seats{'  · ' + note if note else ''}")
+        print(f"invite link: {invite_link(code)}")
     elif sub == "list":
         rows = users.list_codes(conn)
         for r in rows:
@@ -83,8 +92,11 @@ def main(argv: list[str]) -> int:
             if "@" not in email:
                 print(f"not an email: {email}")
                 return 2
-            users.allow_email(conn, email, " ".join(argv[3:]) or None)
-            print(f"allowed: {email}")
+            rest = argv[3:]
+            nif = rest[0].strip().upper() if rest and nl_filter.NIF.fullmatch(rest[0].strip().upper()) else None
+            note = " ".join(rest[1:] if nif else rest) or None
+            users.allow_email(conn, email, note, nif)
+            print(f"allowed: {email}{'  · CIF ' + nif if nif else ''}")
         elif cmd == "reset":
             email = argv[2].strip().lower()
             deleted = users.delete_user(conn, email)
@@ -96,7 +108,7 @@ def main(argv: list[str]) -> int:
             rows = users.list_allowed(conn)
             for r in rows:
                 state = f"registered {r['registered_at'][:10]} as {r['display_name']}" if r["registered_at"] else "not registered yet"
-                print(f"{r['email']:40} {state}{'  · ' + r['note'] if r['note'] else ''}")
+                print(f"{r['email']:40} {state}{'  · CIF ' + r['company_nif'] if r['company_nif'] else ''}{'  · ' + r['note'] if r['note'] else ''}")
             print(f"{len(rows)} allowed")
             outside = conn.execute("SELECT email, display_name FROM users WHERE email NOT IN"
                                    " (SELECT email FROM allowed_emails) AND signup_code IS NULL ORDER BY email").fetchall()

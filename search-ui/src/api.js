@@ -70,12 +70,12 @@ export const procedureDist= tabFetcher('/api/facets/procedure')
 export const cpvDist      = tabFetcher('/api/facets/cpv')
 export const updatedDist  = tabFetcher('/api/facets/updated')
 
-export async function authRegister({ email, password, display_name }) {
+export async function authRegister({ email, password, display_name, code }) {
   const r = await fetch(`${BASE}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ email, password, display_name }),
+    body: JSON.stringify({ email, password, display_name, ...(code ? { code } : {}) }),
   })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.detail || r.statusText || 'registration failed')
@@ -219,3 +219,10 @@ export const mySuggestions = () => call('GET', '/api/users/me/suggestions')
 // What the user has seen of the guide (tutorials, hints) and its settings: search-ui/src/guide.
 export const getGuide = () => call('GET', '/api/users/me/guide')
 export const putGuide = (state) => call('PUT', '/api/users/me/guide', { state })
+
+/** Whether an invite link's code (…/?invitacion=CODE) can still be used: {ok, reason}. */
+export async function checkInvite(code) {
+  const r = await fetch(`${BASE}/api/auth/invite/${encodeURIComponent(code)}`, { credentials: 'include' })
+  if (!r.ok) throw new Error(r.statusText || 'request failed')
+  return r.json()
+}

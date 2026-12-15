@@ -62,8 +62,8 @@ export function AuthProvider({ children }) {
     return u
   }, [])
 
-  const register = useCallback(async ({ email, password, display_name }) => {
-    const u = await authRegister({ email, password, display_name })
+  const register = useCallback(async ({ email, password, display_name, code }) => {
+    const u = await authRegister({ email, password, display_name, code })
     setUser(u)
     setSavedIds(new Set())
     return u

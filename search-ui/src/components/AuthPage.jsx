@@ -1,14 +1,62 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../AuthContext.jsx'
+import { checkInvite } from '../api.js'
 import { LoaderCircle, Mail, Lock, User, Eye, EyeOff } from '../icons.js'
+
+// An invite link (…/?invitacion=CODE, from `manage_users.py code new`) opens the sign-up with the code already in:
+// the account gets the company's CIF without the person seeing or typing it, whatever email they use.
+const inviteFromUrl = () => new URLSearchParams(window.location.search).get('invitacion') || ''
+function dropInviteFromUrl() {
+  const u = new URL(window.location.href)
+  if (!u.searchParams.has('invitacion')) return
+  u.searchParams.delete('invitacion')
+  window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash)
+}
+
+// What an invite link's page says about the company it is for (never its CIF): who, and what the app starts from.
+function InvitePitch({ company }) {
+  if (!company) {
+    return (
+      <div className="auth-pitch">
+        <h2>Las licitaciones que encajan con tu empresa</h2>
+        <p>Crea tu cuenta para verlas. Te avisamos de las nuevas en cuanto se publican.</p>
+      </div>
+    )
+  }
+  const n = company.contracts_won || 0
+  const basis = [...(company.sectors || []), ...(company.province ? [company.province] : [])]
+  return (
+    <div className="auth-pitch">
+      <span className="auth-pitch-for">Acceso para el equipo de</span>
+      <h2>{company.name}</h2>
+      <p>Las licitaciones públicas que encajan con lo que ya ganáis, en cuanto se publican.</p>
+      {n > 0 && (
+        <p className="auth-pitch-basis">
+          Partimos de {n === 1 ? 'vuestro contrato adjudicado' : <>vuestros <b>{n.toLocaleString('es-ES')}</b> contratos adjudicados</>}
+          {basis.length > 0 && <>: {basis.join(' · ')}</>}
+        </p>
+      )}
+    </div>
+  )
+}
 
 export default function AuthPage() {
   const { login, register } = useAuth()
-  const [tab, setTab] = useState('login') // 'login' | 'register'
+  const [code] = useState(inviteFromUrl)
+  const [invite, setInvite] = useState(code ? { status: 'checking' } : null)   // checking | ok | bad
+  const [tab, setTab] = useState(code ? 'register' : 'login') // 'login' | 'register'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
   const [displayName, setDisplayName] = useState('')
+  useEffect(() => {
+    if (!code) return
+    let alive = true
+    checkInvite(code)
+      .then((r) => alive && setInvite(r.ok ? { status: 'ok', company: r.company || null } : { status: 'bad', reason: r.reason }))
+      .catch(() => alive && setInvite({ status: 'ok' }))      // cannot check now: sign-up will say
+    return () => { alive = false }
+  }, [code])
   const [showPw, setShowPw] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -41,7 +89,8 @@ export default function AuthPage() {
       if (tab === 'login') {
         await login(email.trim(), password)
       } else {
-        await register({ email: email.trim(), password, display_name: displayName.trim() })
+        await register({ email: email.trim(), password, display_name: displayName.trim(), code: invite?.status === 'ok' ? code : undefined })
+        dropInviteFromUrl()
       }
     } catch (err) {
       setError(err.message || 'Error inesperado')
@@ -76,7 +125,12 @@ export default function AuthPage() {
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
-          {tab === 'register' && <p className="auth-hint">El acceso es solo por invitación: usa el email con el que te invitaron.</p>}
+          {tab === 'register' && (
+            invite?.status === 'ok' ? <InvitePitch company={invite.company} />
+              : invite?.status === 'bad' ? <p className="auth-hint warn" role="alert">{invite.reason} Si te invitaron por email, puedes crear la cuenta con ese email.</p>
+              : invite?.status === 'checking' ? null
+              : <p className="auth-hint">Encuentra las licitaciones públicas que encajan con tu empresa. El acceso es por invitación: usa el email con el que te invitaron.</p>
+          )}
           {tab === 'register' && (
             <div className="auth-field">
               <User size={18} className="auth-icon" />
@@ -139,7 +193,7 @@ export default function AuthPage() {
           <button type="submit" className="auth-submit" disabled={loading}>
             {loading
               ? <><LoaderCircle size={18} className="spinner" /> Cargando…</>
-              : tab === 'login' ? 'Entrar' : 'Crear cuenta'}
+              : tab === 'login' ? 'Entrar' : invite?.status === 'ok' ? 'Crear cuenta y ver licitaciones' : 'Crear cuenta'}
           </button>
         </form>
       </div>

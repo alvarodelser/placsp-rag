@@ -149,20 +149,30 @@ export default function ProfilePage() {
       </Section>
 
       <Section icon={Building2} title="Tu empresa" desc="Para sugerirte búsquedas según lo que ha ganado.">
-        <form className="acc-form" onSubmit={saveNif}>
-          <label className="field">
-            <span>CIF de la empresa</span>
-            <input type="text" value={nif} onChange={(e) => { setNif(e.target.value.toUpperCase()); nifAct.setState(null) }}
-              maxLength={12} placeholder="B12345678" autoComplete="off" spellCheck={false} />
-            <small className="muted">Con él te sugerimos búsquedas según lo que ha ganado tu empresa.</small>
-          </label>
-          <div className="acc-form-actions">
-            <button type="submit" disabled={nifAct.busy || nif.trim() === (user.company_nif || '')}>
-              {nifAct.busy ? <LoaderCircle size={15} className="spinner" /> : 'Guardar'}
-            </button>
-            <Status state={nifAct.state} />
+        {user.company_nif_locked ? (
+          <div className="acc-form">
+            <label className="field">
+              <span>CIF de la empresa</span>
+              <input type="text" value={user.company_nif || ''} disabled />
+              <small className="muted">Viene del código de tu empresa. Para cambiarlo, pídeselo al administrador.</small>
+            </label>
           </div>
-        </form>
+        ) : (
+          <form className="acc-form" onSubmit={saveNif}>
+            <label className="field">
+              <span>CIF de la empresa</span>
+              <input type="text" value={nif} onChange={(e) => { setNif(e.target.value.toUpperCase()); nifAct.setState(null) }}
+                maxLength={12} placeholder="B12345678" autoComplete="off" spellCheck={false} />
+              <small className="muted">Con él te sugerimos búsquedas según lo que ha ganado tu empresa.</small>
+            </label>
+            <div className="acc-form-actions">
+              <button type="submit" disabled={nifAct.busy || nif.trim() === (user.company_nif || '')}>
+                {nifAct.busy ? <LoaderCircle size={15} className="spinner" /> : 'Guardar'}
+              </button>
+              <Status state={nifAct.state} />
+            </div>
+          </form>
+        )}
       </Section>
 
       <Section icon={Bell} title="Notificaciones" desc="Los emails de tus búsquedas guardadas.">

@@ -106,7 +106,7 @@ OPEN_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register", "/api/auth
 async def require_login(request: Request, call_next):
     path = request.url.path
     if (os.getenv("AUTH_REQUIRED", "1").lower() in ("0", "false", "no") or request.method == "OPTIONS"
-            or not path.startswith("/api/") or path in OPEN_PATHS):
+            or not path.startswith("/api/") or path in OPEN_PATHS or path.startswith("/api/auth/invite/")):
         return await call_next(request)
     try:
         await auth.get_current_user(request)
@@ -796,6 +796,19 @@ class RegisterIn(BaseModel):
     code: str | None = None                   # a company code (manage_users.py code new): gives the CIF
 
 
+@app.get("/api/auth/invite/{code}")
+def check_invite(code: str):
+    """Whether an invite link's code can still be used to sign up, and, when it can, the company it is for as
+    the sign-up page shows it (name, contracts won, sectors, province: suggestions.company_teaser). Never the CIF."""
+    conn = _users_conn()
+    try:
+        st = users.code_status(conn, code)
+    finally:
+        conn.close()
+    company = suggestions.company_teaser(graph_session, st["company_nif"]) if st["ok"] else None
+    return {"ok": st["ok"], "reason": st["reason"], "company": company}
+
+
 @app.post("/api/auth/register")
 def register(body: RegisterIn):
     """Create a new user account, set auth cookies, return the user."""
@@ -942,7 +955,7 @@ def _profile(conn, user: dict) -> dict:
         "last_seen_at": user["last_seen_at"],
         "email_notifications": bool(user.get("email_notifications", 1)),
         "company_nif": user.get("company_nif"),
-        "company_nif_locked": bool(user.get("signup_code")),   # came with a company code: only the admin changes it
+        "company_nif_locked": bool(user.get("company_nif_locked")),   # given by the admin: only they change it
         "stats": users.account_stats(conn, user["user_id"]),
         "email_configured": digest.smtp_configured(),
     }
@@ -1004,8 +1017,8 @@ def update_me(body: ProfileIn, current: dict = Depends(auth.get_current_user)):
     try:
         if nif is not None:
             me_now = users.get_user_by_id(conn, current["user_id"]) or {}
-            if me_now.get("signup_code") and nif != (me_now.get("company_nif") or ""):
-                raise HTTPException(403, "Tu CIF viene del código de tu empresa: para cambiarlo, pídeselo al administrador.")
+            if me_now.get("company_nif_locked") and nif != (me_now.get("company_nif") or ""):
+                raise HTTPException(403, "El CIF de tu empresa lo asigna el administrador: para cambiarlo, pídeselo.")
         users.update_profile(conn, current["user_id"], display_name=body.display_name,
                              email_notifications=body.email_notifications, company_nif=nif)
         users.log_event(conn, user_id=current["user_id"], event_type="profile_update")
