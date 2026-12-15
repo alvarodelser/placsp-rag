@@ -28,7 +28,7 @@ curl -s -H "Authorization: Bearer $WEAVIATE_API_KEY" http://localhost:8087/v1/sc
 | `WEAVIATE_API_KEY` | *(required)* | Shared between Weaviate and the search-api |
 | `WEAVIATE_HTTP_PORT` | `8087` | Host port for the HTTP API |
 | `WEAVIATE_GRPC_PORT` | `50052` | Host port for the gRPC API |
-| `WEAVIATE_GOMEMLIMIT` | `4GiB` | Soft memory ceiling |
+| `WEAVIATE_GOMEMLIMIT` | `32GiB` | Soft memory ceiling; at 4GiB the index outgrew it (constant GC, tombstone cleanup skipped) |
 
 ## Data / teardown
 

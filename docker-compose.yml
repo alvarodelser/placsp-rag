@@ -42,7 +42,7 @@ services:
       AUTHORIZATION_ADMINLIST_ENABLED: "true"
       AUTHORIZATION_ADMINLIST_USERS: "placsp-ingest"
       LIMIT_RESOURCES: "true"
-      GOMEMLIMIT: "${WEAVIATE_GOMEMLIMIT:-4GiB}"
+      GOMEMLIMIT: "${WEAVIATE_GOMEMLIMIT:-32GiB}"  # below this Weaviate skips HNSW tombstone cleanup and GC thrashes
     # No container healthcheck: the Weaviate image ships no wget/curl, so a wget-based
     # healthcheck would never report "healthy" and would deadlock dependents. Readiness
     # is instead gated by placsp-init-schema, which polls /v1/.well-known/ready below.

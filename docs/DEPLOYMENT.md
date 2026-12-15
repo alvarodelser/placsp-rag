@@ -147,7 +147,7 @@ Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
 | `VECTORIZER_URL` | | `http://wiig-embed:8089` | BGE-M3 (`wiig-embed`); host-side scripts: `http://localhost:9901` (its debug port) |
 | `WEAVIATE_HTTP_PORT` | | `8087` | Published Weaviate HTTP port |
 | `WEAVIATE_GRPC_PORT` | | `50052` | Published Weaviate gRPC port |
-| `WEAVIATE_GOMEMLIMIT` | | `4GiB` | Weaviate Go memory limit |
+| `WEAVIATE_GOMEMLIMIT` | | `32GiB` | Weaviate Go memory limit; too low shows as `cleanup_skipped_oom` in its log and slow queries |
 | `NEO4J_HTTP_PORT` | | `7474` | Published Neo4j browser port |
 | `NEO4J_BOLT_PORT` | | `7687` | Published Neo4j Bolt port |
 | `NEO4J_HEAP` | | `2G` | Neo4j JVM heap |
