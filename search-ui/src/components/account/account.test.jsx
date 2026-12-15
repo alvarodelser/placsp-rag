@@ -12,7 +12,7 @@ vi.mock('../../AuthContext.jsx', () => ({
 const { default: SaveSearchModal } = await import('./SaveSearchModal.jsx')
 const { default: SubscriptionsPage } = await import('./SubscriptionsPage.jsx')
 const { default: SavedPage } = await import('./SavedPage.jsx')
-const { default: EmailsPage } = await import('./EmailsPage.jsx')
+const { default: EmailFormat } = await import('./EmailFormat.jsx')
 const { isLicitacion, licitacionId } = await import('../licitacion/route.js')
 
 function mockFetch(routes) {
@@ -55,6 +55,8 @@ describe('account routes', () => {
     expect(isAccount('#/cuenta/guardadas')).toBe(true)
     expect(isAccount('#/pilot')).toBe(false)
     expect(accountTab('#/cuenta/suscripciones')).toBe('suscripciones')
+    expect(accountTab('#/cuenta/emails')).toBe('suscripciones')
+    expect(accountTab('#/cuenta/suscripciones?formato')).toBe('suscripciones')
     expect(accountTab('#/cuenta')).toBe('perfil')
     expect(accountTab('#/cuenta/nope')).toBe('perfil')
   })
@@ -88,6 +90,7 @@ describe('SubscriptionsPage', () => {
     mockFetch({ 'GET /api/users/me/searches': { items: [], email_configured: true } })
     render(<SubscriptionsPage onOpenSearch={() => {}} />)
     expect(await screen.findByText(/Aún no tienes suscripciones/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Formato de los emails' })).toBeInTheDocument()
   })
 
   it('lists, pauses and reopens a subscription', async () => {
@@ -155,7 +158,7 @@ describe('Saved alert', () => {
   })
 })
 
-describe('EmailsPage', () => {
+describe('EmailFormat', () => {
   it('saves the whole format and previews it', async () => {
     const f = mockFetch((key, init) => {
       if (key === 'GET /api/users/me/emails') return SETTINGS
@@ -163,7 +166,7 @@ describe('EmailsPage', () => {
       if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
       return {}
     })
-    render(<EmailsPage />)
+    render(<EmailFormat />)
     fireEvent.click(await screen.findByRole('radio', { name: 'PLACSP' }))
     fireEvent.click(screen.getByRole('button', { name: 'Lugar' }))
     await screen.findByText('Guardado', {}, { timeout: 2000 })

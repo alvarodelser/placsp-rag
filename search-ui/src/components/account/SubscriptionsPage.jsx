@@ -1,6 +1,6 @@
-// Suscripciones: the saved searches and how often each emails its new results. Searches are
-// added from the search page ("Guardar búsqueda"); here they are renamed, rescheduled, previewed,
-// sent on demand, reopened in the search or deleted.
+// Suscripciones y emails: the saved searches and how often each emails its new results, then the
+// format of every email (EmailFormat). Searches are added from the search page ("Guardar búsqueda");
+// here they are renamed, rescheduled, previewed, sent on demand, reopened in the search or deleted.
 import { useEffect, useState } from 'react'
 import { listSearches, updateSearch, deleteSearch, previewSearch, sendSearchNow, emailPreviewUrl } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
@@ -8,6 +8,7 @@ import { Bell, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, Clock 
 import { money } from '../../format.js'
 import SearchSummary from './SearchSummary.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
+import EmailFormat from './EmailFormat.jsx'
 import { scheduleText, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
 import { goAccount, goSearch } from './route.js'
 
@@ -190,7 +191,7 @@ export default function SubscriptionsPage({ onOpenSearch }) {
     <div className="acc-page">
       <div className="acc-page-head">
         <div>
-          <h2>Suscripciones</h2>
+          <h2>Suscripciones y emails</h2>
           <p className="muted">
             Novedades de tus búsquedas guardadas, a <b>{user.email}</b>
             {items.length > 0 && ` · ${nActive} de ${items.length} activas`}
@@ -218,6 +219,8 @@ export default function SubscriptionsPage({ onOpenSearch }) {
           onDelete={(id) => setItems((xs) => xs.filter((x) => x.id !== id))}
           onOpen={onOpenSearch} />
       ))}
+
+      <EmailFormat />
     </div>
   )
 }

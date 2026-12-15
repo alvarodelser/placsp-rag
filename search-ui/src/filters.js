@@ -2,7 +2,8 @@
 //
 // The filter state is an OR of filtros (groups, named Filtro A, B, C…), each an AND of condiciones
 // (criteria), the PLACSP freshness limit (`updated_months`) among them:
-//   { groups: [group, ...], sort: 'publication_date desc' }
+//   { groups: [group, ...], sort: '' }   (sort: one of SORTS; '' = by relevance, or newest published when
+//   nothing scores)
 // Older saved states carry one top-level `updated_months` for all filtros: groupMonths() falls back to it.
 // A group holds the flat criterion fields (cpv, nuts, ..., budget_max) and `soft`:
 // { criterionKey: penalty } for criteria that only lower the score instead of excluding.
@@ -45,8 +46,16 @@ export function groupMonths(group, state) {
 export const EXPLORE = {
   ...EMPTY,
   groups: [{ ...EMPTY_GROUP, status: ['PUB', 'PRE'] }],
-  sort: 'publication_date desc',
 }
+
+// The orders of the result list: [API sort, label]. '' is by relevance: the API orders a search with
+// terms (or flexible criteria) by its score, a plain browse newest published first.
+export const SORTS = [
+  ['', 'Relevancia'],
+  ['updated desc', 'Última actualización'],
+  ['publication_date desc', 'Publicación más reciente'],
+  ['budget_amount desc', 'Mayor importe'],
+]
 
 // criterion key -> the group fields that make it up (mirrors CRITERIA in filters.py)
 export const CRITERIA = {

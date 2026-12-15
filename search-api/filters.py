@@ -7,7 +7,7 @@ unit-testable without a running Weaviate.
 import json
 
 SORT_FIELDS = {
-    "publication_date", "submission_deadline", "award_date",
+    "updated", "publication_date", "submission_deadline", "award_date",
     "budget_amount", "estimated_value",
 }
 _DEFAULT_SORT = [{"path": ["publication_date"], "order": "desc"}]

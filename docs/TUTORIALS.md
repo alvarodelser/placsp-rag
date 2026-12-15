@@ -162,7 +162,7 @@ Hay una por tutorial (M1–M6).
   Para el texto se usa la búsqueda sugerida del usuario cuando la hay.
 
 Las piezas copian las de la aplicación: la tarjeta de resultado (`ResultCard`: etiquetas, puntuación,
-marca redondeada del filtro, «Cumple ● Filtro A», «No cumple Presupuesto (×0,70)», marcador de Guardar), el panel de
+marca redondeada del filtro, «No cumple Presupuesto (×0,70)», marcador de Guardar), el panel de
 filtros (`FilterWorkspace`: pestañas de filtro sobre banda gris, criterios a la izquierda, recuento y «Ver
 resultados» abajo), el email de avisos (`digest.py`) y la ficha de la Red (`red/Details`). **Nada de
 tooltips negros**: lo que se explica lo dice la propia interfaz, como en la aplicación.
@@ -170,12 +170,12 @@ tooltips negros**: lo que se explica lo dice la propia interfaz, como en la apli
 **Icono de la caja de frase:** `ListFilterPlus` (una lista de filtro con un «+»: tu frase añade criterios),
 el mismo que en la aplicación (`NlWords`). No usamos ✨ ni varitas: lo dicen todos y no explican nada.
 
-**Versión compacta** (caja de menos de 330 px: la cabecera de Perfil › Guía, tarjetas estrechas): en vez de
+**Versión compacta** (caja de menos de 280 px: la de la bienvenida en Perfil › Guía): en vez de
 encoger el escenario entero a la mitad, se mira por una ventana de 300 × 188 que sigue la acción
 (`cam` de cada demo: puntos [segundo, x, y] por los que pasa, con el mismo suavizado que el cursor), y el
 rótulo pasa a su versión corta (`short`): «Otras palabras, erratas, idiomas», «Exige o solo prefiere»,
 «Dos filtros, una lista», «Dilo en una frase», «Lo nuevo y lo que cambia», «Quién gana con quién».
-Así el texto se lee a 240 px.
+Así el texto se lee a 240 px. El escenario se escala con `zoom` (no con `transform`), para que el texto salga nítido.
 
 ### M1 · Buscar por significado (tutorial 1, escaparate)
 
@@ -207,10 +207,10 @@ Rótulo: **Dos filtros, una sola lista**
 
 | s | Qué pasa |
 |---|---|
-| 0–1 | Pestaña «● Filtro A»; tres tarjetas con su marca azul (redondeada, separada del borde, como en la app) y «Cumple ● Filtro A» |
+| 0–1 | Pestaña «● Filtro A»; tres tarjetas con su marca azul (redondeada, separada del borde, como en la app) |
 | 1–1,5 | El cursor pulsa «+», justo a la derecha de las pestañas, como en la aplicación: se abre hueco y salta «● Filtro B», con la línea «Contratos que cumplen Filtro A o Filtro B» |
-| 1,9–2,3 | Se abre hueco y entra una tarjeta cian, «Cumple ● Filtro B» |
-| 2,5–3,4 | Una tarjeta azul gana la segunda marca y «y ● Filtro B» |
+| 1,9–2,3 | Se abre hueco y entra una tarjeta con la marca cian |
+| 2,5–3,4 | Una tarjeta azul gana la segunda marca, cian |
 | 3,4–5,6 | Quieta |
 
 Colores: los dos primeros reales de `INCLUDE_COLORS` (azul y cian).
@@ -586,5 +586,4 @@ que es otra forma de mirar los datos.
 | Varios filtros | Dos búsquedas en una sola lista. |
 | Red de contratación | Quién gana con quién, y por cuánto. |
 
-- **Ajustes:**
-  - Botón: «Reiniciar la guía», con el subtexto «Los tutoriales vuelven a empezar, y la bienvenida sale otra vez.»
+- **Sin botón de reinicio:** cada tutorial se puede repetir desde su tarjeta; no hace falta reiniciar la guía.

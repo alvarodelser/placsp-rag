@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getDocument } from './pilotApi.js'
 import { dmy, docDateTip, nodeInfo, roleEs } from './labels.js'
-import Tip from './Tip.jsx'
+import Tip from '../components/tender/Tip.jsx'
 import { ChevronLeft, ChevronRight, X } from '../icons.js'
 import { ErrorNote, ExtLink, Loading, SourceRef, Tabs, sourceText } from './ui.jsx'
 import NodePanel from './NodePanel.jsx'

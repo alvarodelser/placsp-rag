@@ -1,4 +1,5 @@
 // search-ui/src/pilot/labels.js — names and colours for the pilot graph's node types and roles
+export { dmy, tenderState } from '../components/tender/codes.jsx'
 
 export const NODE = {
   Tender:              { es: 'Expediente',           color: '#374151' },
@@ -43,20 +44,6 @@ export const roleEs = (r) => ROLE[r] || r || '—'
 export const COMPANY_ROLE = {
   winner: 'adjudicataria', bidder: 'licitadora', contractor: 'contratista', ute_member: 'miembro UTE',
   authority: 'órgano de contratación', mentioned: 'mencionada',
-}
-
-// Where a tender stands, from its feed status and its deadline: open (offers can still be sent),
-// in evaluation, closed (awarded, resolved…) or void. `cls` is the badge's class.
-export function tenderState(t) {
-  const x = (t?.status || '').toUpperCase()
-  const deadline = typeof t?.deadline === 'string' ? t.deadline : t?.deadline?.date
-  const past = deadline ? new Date(`${deadline.slice(0, 10)}T23:59:59`) < new Date() : false
-  if (/ANULAD|DESIERT|DESIST|RENUNCIA/.test(x)) return { key: 'void', cls: 'st-void', es: x.includes('DESIERT') ? 'Desierto' : 'Anulado' }
-  if (/PLAZO|PUBLICAD/.test(x)) return past ? { key: 'pending', cls: 'st-pending', es: 'Plazo cerrado' } : { key: 'open', cls: 'st-open', es: 'Abierto' }
-  if (/PENDIENTE|EVALUACI/.test(x)) return { key: 'pending', cls: 'st-pending', es: 'En evaluación' }
-  if (x.includes('ADJUDIC')) return { key: 'done', cls: 'st-done', es: 'Adjudicado' }
-  if (x.includes('RESUEL')) return { key: 'done', cls: 'st-done', es: 'Resuelto' }
-  return x ? { key: 'done', cls: 'st-done', es: x.charAt(0) + x.slice(1).toLowerCase() } : null
 }
 
 export const CHANNEL = {
@@ -131,11 +118,6 @@ const DATE_SOURCE = {
 export const docDateTip = (d) => DATE_SOURCE[d?.date_source] || 'Fecha del documento en el expediente.'
 
 // Every date in the pilot reads the same: dd/mm/aaaa. Takes '2026-01-10', a timestamp, or {date}.
-export function dmy(d) {
-  const x = typeof d === 'string' ? d : d?.date
-  if (!x || !/^\d{4}-\d{2}-\d{2}/.test(x)) return x || ''
-  return x.slice(0, 10).split('-').reverse().join('/')
-}
 
 // A graph relation as the panels name it, outgoing and (with " ←", as the node endpoint marks it)
 // incoming. Unknown relations fall back to the raw name, lower-cased.

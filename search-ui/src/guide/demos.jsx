@@ -165,13 +165,6 @@ function RCard({ top, h, badges = ['Licitación', 'En plazo'], score, bands, sty
   )
 }
 
-/** «Cumple ● Filtro A y ● Filtro B», as ResultCard's match line. */
-const Met = ({ gs, style }) => (
-  <span className="gd-match" style={style}>Cumple {gs.map(([name, color, st], i) => (
-    <span key={name} className="gd-match-g" style={{ '--g': color, ...st }}>{i > 0 && <span className="gd-match-sep">y</span>}<i />{name}</span>
-  ))}</span>
-)
-
 /** FilterWorkspace: the filtro tabs on a grey band, the criteria down the side, the count and «Ver resultados» below. */
 function Workspace({ style, count, badge, children }) {
   return (
@@ -286,9 +279,9 @@ function M3({ t }) {
   const both = t > 2.5
   const ins = smooth(k01(t, 1.9, 0.4))
   const rows = [
-    { y: 74, gs: [['Filtro A', BLUE]], w: 260 },
-    { y: 74 + 46 * (1 + ins), gs: [['Filtro A', BLUE], ...(both ? [['Filtro B', CYAN, pop(t, 2.5)]] : [])], w: 230, both: true },
-    { y: 74 + 46 * (2 + ins), gs: [['Filtro A', BLUE]], w: 200 },
+    { y: 74, w: 260 },
+    { y: 74 + 46 * (1 + ins), w: 230, both: true },
+    { y: 74 + 46 * (2 + ins), w: 200 },
   ]
   return (
     <>
@@ -303,12 +296,12 @@ function M3({ t }) {
       {rows.map((r, i) => (
         <RCard key={i} top={r.y} h={40} badges={null} bands={r.both && both ? [BLUE, { color: CYAN, style: pop(t, 2.5) }] : [BLUE]}
           style={r.both ? { borderColor: `rgba(37, 99, 235, ${0.35 * Math.sin(Math.PI * k01(t, 2.5, 0.9))})` } : null}>
-          <Met gs={r.gs} />
+          <Bar w={r.w + 90} style={{ background: 'var(--accent-soft)' }} />
           <Bar w={r.w} />
         </RCard>
       ))}
       <RCard top={120} h={40} badges={null} bands={[CYAN]} style={{ opacity: clamp((ins - 0.7) / 0.3), transform: `scale(${0.96 + 0.04 * ins})` }}>
-        <Met gs={[['Filtro B', CYAN]]} />
+        <Bar w={310} style={{ background: 'var(--accent-soft)' }} />
         <Bar w={220} />
       </RCard>
       <Cursor t={t} acts={[[1.0, 138, 27]]} />
@@ -477,12 +470,12 @@ function M6({ t }) {
   )
 }
 
-// Compact (a box narrower than COMPACT_MIN px): the stage is seen through a 300×188 window that follows the
+// Compact (a box narrower than COMPACT_MIN px, like the 240 px welcome box): the stage is seen through a 300×188 window that follows the
 // action, so the text stays readable instead of shrinking to half. `cam`: [time, x, y] of the window's centre
 // on the 480×260 scene, eased from one to the next. `short`: the caption, for the narrower bar.
 const CW = 300
 const CH = 188
-const COMPACT_MIN = 330
+const COMPACT_MIN = 280
 
 export const DEMOS = {
   M1: { C: M1, short: 'Otras palabras, erratas, idiomas', cam: [[0, 160, 94], [1.9, 160, 94], [2.5, 160, 160]], T: 6.2, caption: 'Por significado: otras palabras, erratas, otros idiomas', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
@@ -520,7 +513,7 @@ export default function Demo({ id, query, paused = false, at = null, compact: fo
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    const fit = () => setBw(el.clientWidth || W)
+    const fit = () => { if (el.clientWidth) setBw(el.clientWidth) }
     fit()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(fit)
@@ -530,25 +523,24 @@ export default function Demo({ id, query, paused = false, at = null, compact: fo
   if (!d) return null
   const { C } = d
   const fade = p(t, 0, 0.25) * (1 - p(t, d.T - 0.35, 0.3))
-  if (forced ?? bw < COMPACT_MIN) {
-    const [x, y] = camAt(t, d.cam)
-    return (
-      <div className="gd compact" ref={box} role="img" aria-label={d.label}>
-        <div className="gd-stage" style={{ width: CW, height: CH + 40, transform: `scale(${bw / CW})` }}>
+  // One root that never changes, so the size watcher keeps watching the box when the layout switches.
+  const compact = forced ?? bw < COMPACT_MIN
+  const [x, y] = compact ? camAt(t, d.cam) : [0, 0]
+  return (
+    <div className={`gd${compact ? ' compact' : ''}`} ref={box} role="img" aria-label={d.label}>
+      {compact ? (
+        <div className="gd-stage" style={{ width: CW, height: CH + 40, zoom: bw / CW }}>
           <div className="gd-view">
             <div className="gd-scene" style={{ opacity: fade, transform: `translate(${-x}px, ${-y}px)` }}><C t={t} query={query} /></div>
           </div>
           <div className="gd-cap">{d.short}</div>
         </div>
-      </div>
-    )
-  }
-  return (
-    <div className="gd" ref={box} role="img" aria-label={d.label}>
-      <div className="gd-stage" style={{ transform: `scale(${bw / W})` }}>
-        <div className="gd-scene" style={{ opacity: fade }}><C t={t} query={query} /></div>
-        <div className="gd-cap">{d.caption}</div>
-      </div>
+      ) : (
+        <div className="gd-stage" style={{ zoom: bw / W }}>
+          <div className="gd-scene" style={{ opacity: fade }}><C t={t} query={query} /></div>
+          <div className="gd-cap">{d.caption}</div>
+        </div>
+      )}
     </div>
   )
 }

@@ -20,9 +20,10 @@
 // along, its other neighbours a little, on springs; an expanded node stays), drag the
 // background to pan, wheel to zoom; click a DEALT link to choose it. Keyboard (the canvas takes focus):
 // arrows go through the nodes, Enter loads the selected one's neighbours (or opens a "+N"), Esc lets go,
-// +/− zoom, 0 fits. The panel beside the canvas lists the same things as buttons and links, for screen
-// readers. `api` (a ref) gets {focus(id), hint(id)}: centre the camera on a node, or point it out.
-import { useEffect, useMemo, useRef } from 'react'
+// +/− zoom, 0 fits. `popup` is drawn beside what is selected and follows it (the page's detail card, which
+// says the same in buttons and links, for screen readers). `api` (a ref) gets {focus(id), hint(id)}: centre
+// the camera on a node, or point it out.
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { forceSimulation, forceCollide, forceX, forceY } from 'd3-force'
 import { shortOrg } from '../pilot/labels.js'
 import { KIND, linkStyle, pairKey } from './model.js'
@@ -52,9 +53,10 @@ const radius = (n) => (n.kind === 'contract' ? 3 + Math.min(6, Math.max(0, (Math
   : n.kind === 'lot' ? 3.5 : n.kind === 'more' ? PILL_H / 2 : 5 + 2 * Math.log2(1 + n.deg))
 const raf = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0)
 
-export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, path, hint, api, tools, children, height = 600, label }) {
+export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, path, hint, api, tools, children, popup, height = 600, label }) {
   const canvas = useRef(null)
   const menu = useRef(null)
+  const pop = useRef(null)
   const st = useRef({ x: 0, y: 0, k: 1, hover: null, drag: null, pan: null, touched: false, nodes: [], links: [], adj: {}, ghosts: [], mem: new Map(),
     sig: new Map(), dial: new Map(), owner: new Map() })
   st.current.selected = selected
@@ -185,6 +187,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   }, [nodes, links]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { draw() }, [selected, busy, path, hint]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { place() })              // the popup's size may have changed with what it says
   useEffect(() => {
     const on = () => draw()
     window.addEventListener('resize', on)
@@ -203,6 +206,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         if (reduced()) { Object.assign(s, to); draw() } else { s.cam = { from: { x: s.x, y: s.y, k: s.k }, to, t0: performance.now() }; frame() }
       },
       hint(id) { st.current.hint = id; draw() },
+      focusCanvas() { canvas.current?.focus() },
     }
   }
 
@@ -279,6 +283,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (s.drag === n && s.moved) n.sc *= 1.1
       if (!more && moving(n, now)) more = true
     }
+    place()
 
     // What went: its links and itself, shrinking toward where it hung.
     for (const g of s.ghosts) {
@@ -389,6 +394,29 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       shown++
     }
     ctx.globalAlpha = 1
+  }
+
+  // The popup beside what is selected: right of it, or left when there is no room, kept inside the canvas.
+  // Placed every frame, so it follows the node while it moves and the camera while it pans or zooms.
+  function place() {
+    const el = pop.current, c = canvas.current, s = st.current
+    if (!el || !c) return
+    let ax = null, ay = null, r = 0
+    if (s.selected?.startsWith('edge:')) {
+      const l = s.links.find((x) => x.key === s.selected.slice(5))
+      if (l) { ax = ((l.source.dx ?? l.source.x) + (l.target.dx ?? l.target.x)) / 2; ay = ((l.source.dy ?? l.source.y) + (l.target.dy ?? l.target.y)) / 2; r = 4 }
+    } else {
+      const n = s.byId?.[s.selected]
+      if (n && n.x != null) { ax = n.dx ?? n.x; ay = n.dy ?? n.y; r = n.kind === 'more' ? n.w / 2 : n.r * (n.sc || 1) }
+    }
+    const W = c.clientWidth, H = c.clientHeight, w = el.offsetWidth, h = el.offsetHeight
+    if (ax == null) { el.style.transform = `translate(${Math.max(10, W - w - 10)}px, 10px)`; return }   // not drawn: top right
+    const sx = s.x + s.k * ax, sy = s.y + s.k * ay, gap = r * s.k + 14
+    let left = sx + gap
+    if (left + w > W - 10) left = sx - gap - w
+    left = Math.max(10, Math.min(left, W - w - 10))
+    const top = Math.max(10, Math.min(sy - 24, H - h - 10))
+    el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
   }
 
   function at(e) {
@@ -519,6 +547,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         onMouseLeave={() => { up(); setHover(null) }}
         onKeyDown={keys} />
       <div className="rg-bar" ref={menu}>{tools}{children}</div>
+      {popup && <div className="rg-pop" ref={pop}>{popup}</div>}
       <div className="rg-corner">
         <div className="rg-tools">
           <button type="button" onClick={() => zoom(1.25)} aria-label="Acercar">+</button>

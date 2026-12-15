@@ -1,4 +1,4 @@
-// search-ui/src/pilot/Tip.jsx — a short explanation on hover (or focus), in a card fixed to the
+// search-ui/src/components/tender/Tip.jsx — a short explanation on hover (or focus), in a card fixed to the
 // window so a scrolling panel never clips it.
 import { useRef, useState } from 'react'
 

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { getNode } from './pilotApi.js'
 import { DATE_FIELD, dmy, fieldEs, nodeInfo, relEs, roleEs, tenderState } from './labels.js'
-import Tip from './Tip.jsx'
+import Tip from '../components/tender/Tip.jsx'
 import cpvMap from '../codelists/cpv.json'
 import { money } from '../format.js'
 import { X, ArrowRight } from '../icons.js'

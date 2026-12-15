@@ -9,7 +9,7 @@ import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed,
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
 import { arrange } from './GraphCanvas.jsx'
-import Details from './Details.jsx'
+import { keyFacts } from './Details.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
 
@@ -246,6 +246,11 @@ describe('RedApp', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Limpieza de colegios' })).toBeInTheDocument())
+    // The popup: the contract's few facts, the way to its licitación, and its links in words on demand.
+    const pop = screen.getByRole('dialog', { name: 'Contrato: Limpieza de colegios' })
+    expect(within(pop).getByRole('link', { name: /Ver la licitación/ })).toHaveAttribute('href', '#/licitacion/c1')
+    expect(within(pop).queryByRole('button', { name: /LIMPIEZAS SL/ })).toBeNull()
+    fireEvent.click(within(pop).getByRole('button', { name: /3 vínculos en la red/ }))
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', limit: 20, offset: 0, sort: 'recent', bidders: 'winners', view: 'contracts' }))
     expect(screen.queryByRole('checkbox', { name: /licitadores/i })).toBeNull()      // bidders are always drawn
     expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. Adjudicataria\. Seleccionar/ })).toBeInTheDocument()
@@ -300,11 +305,13 @@ describe('RedApp', () => {
     fireEvent.change(box, { target: { value: 'empresas que ganaron desde 2025 con Madrid' } })
     await act(async () => { fireEvent.submit(box.closest('form')) })
 
-    // The screen closes; what was understood is listed, and the criteria are the filter in force (as chips).
+    // The screen closes; what was understood is listed, and the criteria are the filter in force (the tally).
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByText('adjudicados desde 2025-01-01')).toBeInTheDocument()
     expect(screen.queryByText(/MATCH/)).toBeNull()                                  // no Cypher for the reader
-    expect(screen.getByText('Adjudicación')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filtro A (1 condición)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtro A (1 condición)' }))
+    expect(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).toHaveTextContent('Adjudicación')
     expect(screen.getByText('Órgano «madrid»')).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Añadir SERVICIOS SA a la red' })) })
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: { award_from: '2025-01-01', authority_name: 'madrid' } }))   // the model's date_from: the award range
@@ -333,7 +340,8 @@ describe('RedApp', () => {
     neighbourhood.mockClear()
     await act(async () => { window.location.hash = redHref('contract', 'c1'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: SOLO_F })))
-    fireEvent.click(within(screen.getByText('Un solo licitador').closest('.af-chip') || document.body).getAllByRole('button', { name: 'Quitar' })[0])
+    fireEvent.click(screen.getByRole('button', { name: /Filtro A/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).getByRole('button', { name: /^Quitar/ }))
     expect(setFilter).toHaveBeenCalled()
   })
   it('keeps the filter when arriving from outside the network: it is the one shared with the search', async () => {
@@ -346,7 +354,7 @@ describe('RedApp', () => {
     fireEvent.click(within(d).getByRole('button', { name: /^Avanzado/ }))
     fireEvent.click(within(d).getByRole('button', { name: 'Un solo licitador' }))
     await act(async () => { fireEvent.click(within(d).getByRole('button', { name: 'Aplicar a la red' })) })
-    expect(screen.getByText('Un solo licitador')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filtro A (1 condición)' })).toBeInTheDocument()
 
     // Within the network: the filter stays and goes with the load.
     await act(async () => { window.location.hash = redHref('contract', 'c1'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
@@ -359,7 +367,8 @@ describe('RedApp', () => {
     await act(async () => { window.location.hash = redHref('company', 'A2'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'SERVICIOS SA' })).toBeInTheDocument())
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: SOLO_F }))
-    expect(screen.getByText('Un solo licitador')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtro A (1 condición)' }))
+    expect(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).toHaveTextContent('Un solo licitador')
     const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
@@ -611,6 +620,7 @@ describe('RedApp pages, views and kinds', () => {
     await act(async () => { render(<RedApp host={{ active: false, showTenders }} />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
     expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '20 de 30 contratos')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /vínculos en la red/ }))
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+10 más' })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 20, sort: 'recent' }))
@@ -618,9 +628,10 @@ describe('RedApp pages, views and kinds', () => {
     expect(screen.queryByRole('button', { name: /más$/ })).toBeNull()
 
     // Another order: the first page again, in it
-    await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: /Orden/ }), { target: { value: 'amount' } }) })
-    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 20, sort: 'amount' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Orden/ }))
     expect(screen.queryByRole('option', { name: 'Más frecuentes' })).toBeNull()             // only for organizations
+    await act(async () => { fireEvent.click(screen.getByRole('option', { name: 'Mayor importe' })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 20, sort: 'amount' }))
 
     // Choose one: the next ones are listed, each added alone
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Elegir…' })) })
@@ -656,6 +667,7 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /vínculos en la red/ }))
     // the first contract left one bidder out: its card says so and loads them all
     fireEvent.click(screen.getAllByRole('button', { name: /^Contrato 0\./ })[0])
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mostrar todos' })) })
@@ -663,34 +675,18 @@ describe('RedApp pages, views and kinds', () => {
   })
 })
 
-describe('the side panel\'s file', () => {
-  it('shows a contract in full, and a winner\'s name adds that company to the network', async () => {
-    const { details } = await import('./redApi.js')
-    details.mockResolvedValueOnce({ kind: 'contract', id: 'c9', expediente: 'EXP-9', contract_type_code: '2', procedure_code: '1', status_code: 'RES',
-      budget_amount: 1000, awarded: 30, award_date: '2025-06-01', nuts: ['ES300'], cpv: ['90910000'], n_bidders: 3,
-      authority: { id: 'L1', name: 'Ayuntamiento de Madrid' },
-      lots: [{ key: 'c9:1', name: 'Norte', amount: 10, winners: [{ nif: 'B1', name: 'LIMPIEZAS SL', amount: 10 }] },
-        { key: 'c9:2', name: 'Sur', amount: 20, winners: [] }] })
-    const onOrg = vi.fn()
-    render(<Details n={{ kind: 'contract', key: 'c9', name: 'Limpieza' }} onOrg={onOrg} />)
-    expect(await screen.findByText('Exp. EXP-9')).toBeInTheDocument()
-    expect(screen.getByText('Servicios')).toBeInTheDocument()
-    expect(screen.getByText('Abierto')).toBeInTheDocument()
-    expect(screen.getByText('01/06/2025')).toBeInTheDocument()
-    expect(screen.getByText('Norte')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Ver la licitación completa/ })).toHaveAttribute('href', '#/licitacion/c9')
-    fireEvent.click(screen.getByTitle('Añadir LIMPIEZAS SL a la red'))
-    expect(onOrg).toHaveBeenCalledWith({ kind: 'company', key: 'B1', name: 'LIMPIEZAS SL' })
+describe('the popup\'s facts', () => {
+  it('says a contract in a few words: expediente, state, type and amount', () => {
+    const n = { kind: 'contract', key: 'c9', name: 'Limpieza', expediente: 'EXP-9', amount: 900 }
+    expect(keyFacts(n, null)).toEqual(['Exp. EXP-9', expect.stringMatching(/900/)])
+    const d = { kind: 'contract', id: 'c9', expediente: 'EXP-9', contract_type_code: '2', status_code: 'RES', budget_amount: 1000, awarded: 30 }
+    expect(keyFacts(n, d)).toEqual(['Exp. EXP-9', expect.any(String), 'Servicios', expect.stringMatching(/30/)])
   })
 
-  it('shows a company\'s totals and the authorities it won with most', async () => {
-    const { details } = await import('./redApi.js')
-    details.mockResolvedValueOnce({ kind: 'company', id: 'B2', name: 'SER SA', won: 4, lots_won: 6, took_part: 9, awarded: 5000,
-      first: '2024-01-01', last: '2025-01-01', n_authorities: 2, cpv: [{ code: '90000000', n: 3 }],
-      top_authorities: [{ id: 'L1', name: 'Ayuntamiento de Madrid', contracts: 3, amount: 4000 }] })
-    render(<Details n={{ kind: 'company', key: 'B2', name: 'SER SA' }} onOrg={() => {}} />)
-    expect(await screen.findByText('4 (6 lotes)')).toBeInTheDocument()
-    expect(screen.getByTitle('Añadir Ayuntamiento de Madrid a la red')).toBeInTheDocument()
-    expect(screen.getByText('01/01/2024 – 01/01/2025')).toBeInTheDocument()
+  it('says an organization\'s totals: contracts or wins, amount and period', () => {
+    expect(keyFacts({ kind: 'company', key: 'B2', name: 'SER SA' }, { won: 4, took_part: 9, awarded: 5000 }))
+      .toEqual(['NIF B2', '4 ganados de 9', expect.stringMatching(/ ganados$/)])
+    expect(keyFacts({ kind: 'authority', key: 'L1', name: 'Ay' }, { contracts: 3, awarded: 10, first: '2021-01-01', last: '2025-02-01' }))
+      .toEqual(['3 contratos', expect.stringMatching(/adjudicados/), '2021–2025'])
   })
 })

@@ -9,10 +9,10 @@ import {
 const ref = new Date('2025-06-23T00:00:00Z')
 
 describe('EXPLORE preset', () => {
-  it('is one condición with PUB+PRE, latest first, freshness 4 months', () => {
+  it('is one condición with PUB+PRE, by relevance, freshness 4 months', () => {
     expect(EXPLORE.groups).toHaveLength(1)
     expect(EXPLORE.groups[0].status).toEqual(['PUB', 'PRE'])
-    expect(EXPLORE.sort).toBe('publication_date desc')
+    expect(EXPLORE.sort).toBe('')
     expect(EXPLORE.groups[0].updated_months).toBe(4)
   })
 })
@@ -26,7 +26,8 @@ describe('stateToParams', () => {
   })
   it('sends the whole expression as one JSON filter', () => {
     const p = stateToParams(EXPLORE, ref)
-    expect(p.sort).toBe('publication_date desc')
+    expect(p.sort).toBeUndefined()
+    expect(stateToParams({ ...EXPLORE, sort: 'updated desc' }, ref).sort).toBe('updated desc')
     expect(JSON.parse(p.filter)).toEqual({
       groups: [{ status: ['PUB', 'PRE'], updated_from: '2025-02-23' }],
     })

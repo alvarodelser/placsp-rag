@@ -10,6 +10,7 @@ import { formatDate } from './schedule.js'
 import { goSearch } from './route.js'
 import { deadlineInfo, licitacionHref } from '../licitacion/facts.js'
 import SavedAlert from './SavedAlert.jsx'
+import Select from '../Select.jsx'
 
 const SORTS = [
   ['saved', 'Más recientes'],
@@ -93,9 +94,7 @@ export default function SavedPage() {
           <div className="saved-tools">
             <input type="search" placeholder="Filtrar" value={query}
               onChange={(e) => setQuery(e.target.value)} aria-label="Filtrar guardadas" />
-            <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Ordenar">
-              {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+            <Select label="Ordenar" value={sort} options={SORTS} onChange={setSort} align="right" />
           </div>
           {shown.length === 0 && <div className="empty">Ninguna guardada coincide con «{query}».</div>}
           {shown.map((item) => {

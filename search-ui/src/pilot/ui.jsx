@@ -1,15 +1,7 @@
-// search-ui/src/pilot/ui.jsx — the pilot's small shared pieces, so the same thing looks the same on
-// every page: loading and errors, a tender's state, where a passage comes from, tabs, links out.
+// search-ui/src/pilot/ui.jsx — the pilot's small pieces: a tender's state, where a passage comes from.
+// Loading, errors, tabs and links out are the shared tender pieces (../components/tender/ui.jsx).
 import { tenderState, roleEs } from './labels.js'
-import { LoaderCircle, ArrowUpRight } from '../icons.js'
-
-export function Loading({ size = 22 }) {
-  return <div className="loading-state"><LoaderCircle size={size} className="spinner" /></div>
-}
-
-export function ErrorNote({ children }) {
-  return <div className="err">{children}</div>
-}
+export { ErrorNote, ExtLink, Loading, Tabs } from '../components/tender/ui.jsx'
 
 // A tender's state as a coloured dot and a word; the feed's raw status on hover.
 export function StatusBadge({ t, label }) {
@@ -34,21 +26,3 @@ export function SourceRef({ role, seq, page, pageTo, num, className = '', title 
 // The same as a string, for places only text can go (a frame's tag drawn by CSS).
 export const sourceText = (role, seq, page) =>
   [roleEs(role), seq != null ? `doc ${seq}` : null, page ? `pág. ${page}` : null].filter(Boolean).join(' · ')
-
-// Underlined tabs: `items` is [key, label]; anything after them (a link out) goes in `extra`.
-export function Tabs({ items, value, onChange, extra, className = '' }) {
-  return (
-    <nav className={`tabs ${className}`} role="tablist">
-      {items.map(([k, label]) => (
-        <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}</button>
-      ))}
-      {extra && <span className="tabs-extra">{extra}</span>}
-    </nav>
-  )
-}
-
-// A link out of the pilot (the Plataforma, an original): always with the same arrow.
-export function ExtLink({ href, children, className = '' }) {
-  if (!href) return null
-  return <a className={`ext ${className}`} href={href} target="_blank" rel="noreferrer">{children} <ArrowUpRight size={13} className="ico" /></a>
-}

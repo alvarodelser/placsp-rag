@@ -3,10 +3,10 @@ import { money } from '../format.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
 import { Bookmark, ExternalLink, FileText } from '../icons.js'
-import { licitacionHref } from './licitacion/facts.js'
+import { formatDate, licitacionHref } from './licitacion/facts.js'
 import PliegosModal from './PliegosModal.jsx'
 import { redHref } from '../red/model.js'
-import { groupColor, groupName, CRITERION_LABELS } from '../filters.js'
+import { groupColor, CRITERION_LABELS } from '../filters.js'
 
 const nif = (s) => (s ? s.replace(/[\s.-]/g, '').toUpperCase() : null)   // as the graph spells it (graph_ops.normalize_nif)
 
@@ -30,22 +30,13 @@ function GroupBands({ met, groups }) {
   )
 }
 
-/** Why this result is here and where its score comes from (re-ranked searches, several condiciones). */
-function MatchLine({ m, showGroup, groups }) {
+/** Where a re-ranked result's score comes from: criterios it misses, per-term relevance. */
+function MatchLine({ m }) {
   if (!m) return null
   const pen = m.penalized || []
-  const met = showGroup ? metGroups(m) : []
-  if (!met.length && pen.length === 0 && (m.terms || []).length < 2) return null
+  if (pen.length === 0 && (m.terms || []).length < 2) return null
   return (
     <div className="match">
-      {met.length > 0 && (
-        <span className="match-group">Cumple {met.map((gi, k) => (
-          <span key={gi} className="match-g" style={{ '--g': groupColor(gi, groups) }}>
-            {k > 0 && <span className="match-sep">{k === met.length - 1 ? ' y ' : ', '}</span>}
-            <span className="ws-dot" /> {groupName(gi)}
-          </span>))}
-        </span>
-      )}
       {pen.length > 0 && (
         <span className="match-pen" title="Criterios flexibles que no cumple: no lo excluyen, pero bajan su puntuación">
           No cumple {pen.map((k) => CRITERION_LABELS[k]).join(', ')} (×{m.multiplier.toFixed(2)})
@@ -69,7 +60,7 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
     ['Adjudicación', r.awarded_amount],
   ].map(([label, v]) => [label, money(v)]).filter(([, v]) => v)
   const nutsLabel = r.nuts_label || nutsMap[r.nuts] || r.city
-  const loc = [nutsLabel, r.publication_date].filter(Boolean).join(' · ')
+  const loc = [nutsLabel, formatDate(r.publication_date)].filter(Boolean).join(' · ')
 
   return (
     <div className="card">
@@ -83,13 +74,9 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           {r.contract_type && <span className="badge">{r.contract_type}</span>}
           {r.status_label && <span className="badge estado">{r.status_label}</span>}
         </div>
-        <MatchLine m={r._match} showGroup={showGroup} groups={groups} />
+        <MatchLine m={r._match} />
         <h2>
           {licitacionHref(r) ? <a href={licitacionHref(r)}>{title}</a> : title}
-          {r.source_url && (
-            <a className="card-ext" href={r.source_url} target="_blank" rel="noopener noreferrer"
-              aria-label="Abrir en PLACSP" title="Abrir en PLACSP"><ExternalLink size={14} /></a>
-          )}
         </h2>
         {r.contracting_authority && (
           <div className="row"><b>Órgano:</b> <NetName kind="authority" id={r.contracting_authority_id} name={r.contracting_authority} />
@@ -100,12 +87,12 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           <div className="money">{moneys.map(([label, v]) => (
             <span key={label}><b>{label}:</b> {v}</span>))}</div>
         )}
+        {r.adjudicatario && <div className="row"><b>Adjudicatario:</b> <NetName kind="company" id={nif(r.adjudicatario_nif)} name={r.adjudicatario} /></div>}
         {Array.isArray(r.cpv) && r.cpv.length > 0 && (
           <div className="chips">{r.cpv.slice(0, 8).map((c) => (
             <span className="chip" key={c} title={cpvMap[c] || ''}>
               {c}{cpvMap[c] ? ` · ${cpvMap[c]}` : ''}</span>))}</div>
         )}
-        {r.adjudicatario && <div className="row"><b>Adjudicatario:</b> <NetName kind="company" id={nif(r.adjudicatario_nif)} name={r.adjudicatario} /></div>}
         {loc && <div className="row">{loc}</div>}
         {r.content && <div className="snippet">{r.content}</div>}
         {r.syndication_id && (
@@ -116,16 +103,24 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           </div>
         )}
       </div>
-      <button
-        type="button"
-        className={`relgutter${saved ? ' on' : ''}`}
-        onClick={onToggleSave}
-        aria-pressed={saved}
-        title={saved ? 'En tus licitaciones guardadas: pulsa para quitarla' : 'Guardar en tus licitaciones guardadas'}
-      >
-        <Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
-        <span>{saved ? 'Guardado' : 'Guardar'}</span>
-      </button>
+      <div className="card-side">
+        {r.source_url && (
+          <a className="relgutter ext" href={r.source_url} target="_blank" rel="noopener noreferrer" title="Abrir en PLACSP">
+            <ExternalLink size={20} />
+            <span>PLACSP</span>
+          </a>
+        )}
+        <button
+          type="button"
+          className={`relgutter save${saved ? ' on' : ''}`}
+          onClick={onToggleSave}
+          aria-pressed={saved}
+          title={saved ? 'En tus licitaciones guardadas: pulsa para quitarla' : 'Guardar en tus licitaciones guardadas'}
+        >
+          <Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
+          <span>{saved ? 'Guardado' : 'Guardar'}</span>
+        </button>
+      </div>
       {pliegos && <PliegosModal syndicationId={r.syndication_id} title={title} onClose={() => setPliegos(false)} />}
     </div>
   )

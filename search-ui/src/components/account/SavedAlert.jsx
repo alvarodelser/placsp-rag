@@ -5,6 +5,7 @@ import { getEmailSettings, updateEmailSettings, sendSavedAlertNow } from '../../
 import { useAuth } from '../../AuthContext.jsx'
 import { Bell, Check, LoaderCircle, Send } from '../../icons.js'
 import ScheduleFields from './ScheduleFields.jsx'
+import Select from '../Select.jsx'
 import { DEFAULT_SCHEDULE, scheduleText } from './schedule.js'
 import { goAccount } from './route.js'
 
@@ -67,7 +68,7 @@ export default function SavedAlert() {
               {busy === 'send' ? <LoaderCircle size={13} className="spinner" /> : <Send size={13} />} Enviar ahora
             </button>
           )}
-          <button type="button" className="btn-link" onClick={() => goAccount('emails')}>Formato</button>
+          <button type="button" className="btn-link" onClick={() => goAccount('suscripciones?formato')}>Formato</button>
         </div>
       )}
 
@@ -89,9 +90,8 @@ export default function SavedAlert() {
           </div>
           <div className="em-row">
             <span className="em-label">Cierre</span>
-            <select aria-label="Recordar el cierre" value={edit.remind_days} onChange={(e) => setEdit({ ...edit, remind_days: Number(e.target.value) })}>
-              {REMIND.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+            <Select label="Recordar el cierre" value={edit.remind_days} options={REMIND}
+              onChange={(v) => setEdit({ ...edit, remind_days: v })} />
           </div>
           <div className="acc-form-actions">
             <button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancelar</button>

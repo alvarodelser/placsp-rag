@@ -117,7 +117,7 @@ export const TUTORIALS = [
         doIt: (c) => c.actions.applyFilters(withNuts(c.filters, province(c).nuts)),
       },
       {
-        target: '.results .card .relgutter',
+        target: '.results .card .relgutter.save',
         optional: true,
         skip: 'Ahora no',
         title: 'Guarda las que vas a preparar',

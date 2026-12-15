@@ -82,3 +82,16 @@ def test_company_correction_is_reported(api, monkeypatch):
     r = client.get("/api/search", params={"terms": json.dumps([{"text": "acmee", "target": "company"}]),
                                           "filter": json.dumps({"groups": [{"status": ["PUB"]}]})}).json()
     assert r["terms"] == [{"text": "acmee", "target": "company", "corrected": "acme"}]
+
+
+def test_a_term_with_a_chosen_order_goes_in_that_order(api, monkeypatch):
+    client, _ = api
+    import search_api
+    hits = [doc(1, "72000000", "2026-10-01", score=0.9), doc(2, "45000000", "2026-12-01", score=0.6),
+            doc(3, "45000000", "2026-12-01", score=0.8)]
+    monkeypatch.setattr(search_api, "_get", lambda *a, **kw: ([dict(h) for h in hits], None))
+    params = {"terms": json.dumps([{"text": "limpieza", "target": "all"}]),
+              "filter": json.dumps({"groups": [{"status": ["PUB"]}]})}
+    r = client.get("/api/search", params={**params, "sort": "publication_date desc"}).json()
+    assert r["ranked"]
+    assert [h["_id"] for h in r["results"]] == ["d3", "d2", "d1"]  # newest first, the score breaking the tie

@@ -3,11 +3,12 @@ import { search, facets, nlSearch } from './api.js'
 import { createSearchCache } from './searchCache.js'
 import {
   EMPTY, EXPLORE, EMPTY_GROUP, stateToParams, termsToParams,
-  activeFilterList, conditionsOf, groupColor, groupName, narrowTo,
+  activeFilterList, conditionsOf, groupColor, groupName, narrowTo, SORTS,
 } from './filters.js'
 import SearchBar from './components/SearchBar.jsx'
 import FilterWorkspace from './components/FilterWorkspace.jsx'
 import FilterTally from './components/FilterTally.jsx'
+import Select from './components/Select.jsx'
 import NlWords from './components/NlWords.jsx'
 import ResultCard from './components/ResultCard.jsx'
 import Pager from './components/Pager.jsx'
@@ -34,7 +35,6 @@ const NEW_TERM = { text: '', target: 'all' }
 
 const resultId = (r) => r._id || r.syndication_id
 
-const n = (x) => x.toLocaleString('es-ES')
 
 /** The filters without the condiciones left with no criteria (one empty one stays if all are). */
 export function pruneEmpty(f) {
@@ -57,14 +57,6 @@ export function paging(data, shown, k) {
 }
 
 /** "1.234 contratos", "Más de 200 contratos", … with the range shown. */
-export function countText(data, shown, k) {
-  const offset = data.offset || 0
-  const range = shown ? ` · ${n(offset + 1)}–${n(offset + shown)}` : ''
-  if (data.total == null) return shown ? `Resultados ${n(offset + 1)}–${n(offset + shown)}` : 'Sin resultados'
-  if (data.total_exact === false) return `Más de ${n(data.total)} contratos${range}`
-  if (data.total_kind === 'scope') return `${n(data.total)} contratos con estos filtros, por relevancia${range}`
-  return `${n(data.total)} contrato${data.total === 1 ? '' : 's'}${range}`
-}
 
 // One filter for both views («el filtro dice qué contratos; la vista dice lista o red»): `filters` is what the
 // filter screen edits, live; `applied` what the results were last searched with, and what the network (RedApp,
@@ -245,6 +237,11 @@ export default function App() {
     </>
   }
 
+  // The order of the list. By relevance only means something when the results are scored (terms, flexible
+  // criteria); a plain browse is otherwise newest published first, and says so.
+  const scored = !!(state.data?.ranked || state.data?.terms?.length)
+  const sortShown = filters.sort || (scored ? '' : 'publication_date desc')
+  function resort(sort) { const f = { ...filters, sort }; setFilters(f); run(0, f) }
   const nActive = filters.groups.reduce((n, g) => n + conditionsOf(g, filters).length, 0)
   const data = state.data || {}
   const results = data.results || []
@@ -301,14 +298,11 @@ export default function App() {
                 aria-busy={state.status === 'loading'}>
                 <div className="meta">
                   <span>
-                  {countText(data, results.length, K)}{' '}
-                  <FilterTally state={filters} onEdit={editGroup} />
-                  {data.ranked && (
-                    <span className="meta-ranked" title={`Se toman los ${data.pool} mejores candidatos de cada consulta y se reordenan`}>
-                      {' '}· ordenados por puntuación combinada
-                      {filters.groups.some((g) => Object.keys(g.soft || {}).length) && ' (criterios flexibles penalizan)'}
-                    </span>
-                  )}
+                    <FilterTally state={filters} onEdit={editGroup} lead={<span className="meta-lead">Filtrado por </span>} />
+                  </span>
+                  <span className="meta-sort">Ordenar por
+                    <Select label="Ordenar por" size="sm" align="right" value={sortShown}
+                      options={scored ? SORTS : SORTS.filter(([v]) => v)} onChange={resort} />
                   </span>
                   <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
                     title="Recibe por email las licitaciones nuevas de esta búsqueda">

@@ -14,7 +14,7 @@ const DATA = {
     document_urls: ['https://x/pliego.pdf'], status_history: [{ code: 'PUB', date: '2026-11-01' }, { code: 'EV', date: '2026-12-01' }],
     cpv: ['90910000'], source_url: 'https://placsp/1' },
   pliego: { criterios_adjudicacion: [{ nombre: 'Precio', ponderacion: 60 }, { nombre: 'Memoria', ponderacion: 40 }],
-    pdf_links: [{ url: 'https://x/pliego.pdf', nombre: 'Pliego administrativo' }] },
+    pdf_links: [{ url: 'https://x/pliego.pdf', nombre: 'Pliego de cláusulas administrativas (PCAP): pliego.pdf' }] },
   award: { n_bidders: 3, lots: [{ key: 'k:1', winners: [{ nif: 'B123', name: 'Limpiezas SL', amount: 100000 }], n_bids: 3 }] },
   pilot: { id: SID, documents: 4 },
 }
@@ -37,22 +37,36 @@ describe('licitación facts', () => {
 })
 
 describe('LicitacionPage', () => {
-  it('shows everything stored, once each', async () => {
+  beforeEach(() => { window.location.hash = '' })
+
+  it('reads like the pilot: head, then tabs, with everything stored', async () => {
     render(<LicitacionPage id={SID} />)
     expect(await screen.findByRole('heading', { name: 'Limpieza de colegios' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ayto. Soria' })).toHaveAttribute('href', '#/red/authority/A1')
+    expect(screen.getByRole('link', { name: /Ver en la red/ })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent(SID)}`)
+    // Resumen: the award, the timeline
     expect(screen.getByText('Limpiezas SL').closest('a')).toHaveAttribute('href', '#/red/company/B123')
     expect(screen.getByText('3 empresas participaron')).toBeInTheDocument()
+    expect(screen.getByText('Pendiente de adjudicacion')).toBeInTheDocument()
+    // nothing that needs the documents read by AI
+    expect(screen.queryByText(/Análisis de los documentos/)).toBeNull()
+    expect(screen.queryByRole('tab', { name: /Preguntar/ })).toBeNull()
+    // Lotes: the pliego's criteria
+    fireEvent.click(screen.getByRole('tab', { name: /Lotes/ }))
     expect(screen.getByText('Precio')).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: /pliego/i })).toHaveLength(1)          // the same URL once
-    expect(screen.getByRole('link', { name: /Análisis de los documentos/ })).toHaveAttribute('href', `#/pilot/t/${encodeURIComponent(SID)}`)
-    expect(screen.getByRole('link', { name: /Ver en la red/ })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent(SID)}`)
-    expect(screen.getByText('Pendiente de adjudicacion')).toBeInTheDocument()       // status history
+    // Documentos: the same URL once
+    fireEvent.click(screen.getByRole('tab', { name: /Documentos/ }))
+    expect(screen.getAllByRole('link', { name: /Pliego|pliego/ })).toHaveLength(1)
+    expect(screen.getByText('PCAP')).toBeInTheDocument()
+    // Similares
+    fireEvent.click(screen.getByRole('tab', { name: 'Similares' }))
     expect(await screen.findByText('Limpieza de piscinas')).toBeInTheDocument()
   })
 
   it('asks for similar open ones', async () => {
     const f = globalThis.fetch
     render(<LicitacionPage id="u1" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Similares' }))
     fireEvent.click(await screen.findByRole('radio', { name: 'En plazo' }))
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('/similar?open=true'))).toBe(true))
   })

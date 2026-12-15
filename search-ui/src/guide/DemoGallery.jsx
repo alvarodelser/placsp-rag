@@ -3,6 +3,7 @@
 // guide.css show at once (hot reload).
 import { useState } from 'react'
 import Demo, { DEMOS } from './demos.jsx'
+import Select from '../components/Select.jsx'
 import { TUTORIALS } from './tutorials.js'
 
 const WHERE = Object.fromEntries(Object.keys(DEMOS).map((id) => [id, [
@@ -43,14 +44,11 @@ export default function DemoGallery() {
       <header className="dg-head">
         <h1>Minidemos</h1>
         <label>Búsqueda del usuario (M1, M5) <input value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-        <label>Ancho
-          <select value={width} onChange={(e) => setWidth(Number(e.target.value))}>
-            <option value={240}>240 px (perfil, bienvenida)</option>
-            <option value={320}>320 px (pista, escaparate)</option>
-            <option value={480}>480 px (tamaño de diseño)</option>
-            <option value={720}>720 px</option>
-          </select>
-        </label>
+        <span className="dg-width">Ancho
+          <Select label="Ancho" value={width} onChange={setWidth} options={[
+            [240, '240 px (perfil, bienvenida)'], [320, '320 px (pista, escaparate)'],
+            [480, '480 px (tamaño de diseño)'], [720, '720 px']]} />
+        </span>
       </header>
       {Object.keys(DEMOS).map((id) => <Row key={id} id={id} query={query} width={width} />)}
     </main>

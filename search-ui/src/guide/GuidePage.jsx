@@ -1,6 +1,6 @@
 // search-ui/src/guide/GuidePage.jsx — Perfil › Guía y tutoriales (#/cuenta/guia): the welcome tour again,
 // the tutorials by topic, from the basics to the advanced (tutorials.js LEVELS), each with its minidemo
-// (still until hovered), and a reset. Copy: docs/TUTORIALS.md.
+// (still until hovered). Copy: docs/TUTORIALS.md.
 import { useState } from 'react'
 import { useGuide } from './GuideContext.jsx'
 import { LEVELS, suggested, tutorialById } from './tutorials.js'
@@ -11,7 +11,6 @@ const fmt = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { d
 export default function GuidePage() {
   const g = useGuide()
   const [hover, setHover] = useState(null)
-  const [reset, setReset] = useState(false)
   if (!g) return null
   const done = g.state.done || {}
   const welcome = g.tutorials[0]
@@ -57,15 +56,6 @@ export default function GuidePage() {
         )
       })}
 
-      <section className="guide-settings">
-        <div className="guide-reset">
-          <span>
-            <b>Reiniciar la guía</b>
-            <small className="muted">Los tutoriales vuelven a empezar, y la bienvenida sale otra vez.</small>
-          </span>
-          <button type="button" className="btn-ghost" onClick={() => { g.resetAll(); setReset(true) }}>{reset ? 'Hecho' : 'Reiniciar'}</button>
-        </div>
-      </section>
     </div>
   )
 }

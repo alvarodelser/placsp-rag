@@ -1,16 +1,16 @@
 // search-ui/src/components/account/route.js — hash routes of the user space: #/cuenta/<tab>
 export const ACCOUNT_TABS = [
   ['perfil', 'Mi perfil'],
-  ['suscripciones', 'Suscripciones'],
+  ['suscripciones', 'Suscripciones y emails'],
   ['guardadas', 'Licitaciones guardadas'],
-  ['emails', 'Emails'],
   ['guia', 'Guía y tutoriales'],
 ]
 
 export const isAccount = (hash = window.location.hash) => hash.startsWith('#/cuenta')
 
 export function accountTab(hash = window.location.hash) {
-  const tab = hash.replace(/^#\/cuenta\/?/, '').split(/[/?]/)[0]
+  let tab = hash.replace(/^#\/cuenta\/?/, '').split(/[/?]/)[0]
+  if (tab === 'emails') tab = 'suscripciones' // the old Emails tab, now the format block of Suscripciones
   return ACCOUNT_TABS.some(([t]) => t === tab) ? tab : 'perfil'
 }
 

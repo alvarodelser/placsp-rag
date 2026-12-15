@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import Pager, { pageList } from './Pager.jsx'
-import { paging, countText } from '../App.jsx'
+import { paging } from '../App.jsx'
 
 describe('pageList', () => {
   it('shows the ends and the neighbours with gaps', () => {
@@ -12,11 +12,10 @@ describe('pageList', () => {
   })
 })
 
-describe('paging and countText', () => {
+describe('paging', () => {
   it('pages an exact total', () => {
     const d = { total: 100, total_kind: 'exact', offset: 15, page_limit: 10000 }
     expect(paging(d, 15, 15)).toEqual({ page: 2, last: 7, hasNext: true })
-    expect(countText(d, 15, 15)).toBe('100 contratos · 16–30')
   })
   it('stops at the page limit', () => {
     expect(paging({ total: 50000, offset: 0, page_limit: 10000 }, 15, 15).last).toBe(667)
@@ -24,15 +23,10 @@ describe('paging and countText', () => {
   it('pages while full when there is no total', () => {
     expect(paging({ total: null, offset: 30 }, 15, 15)).toEqual({ page: 3, last: null, hasNext: true })
     expect(paging({ total: null, offset: 30 }, 4, 15).hasNext).toBe(false)
-    expect(countText({ total: null, offset: 30 }, 4, 15)).toBe('Resultados 31–34')
   })
-  it('says "más de" for a capped ranked search and keeps going', () => {
+  it('keeps going on a capped ranked search', () => {
     const d = { total: 200, total_exact: false, offset: 195 }
     expect(paging(d, 15, 15).hasNext).toBe(true)
-    expect(countText(d, 15, 15)).toMatch(/^Más de 200 contratos/)
-  })
-  it('says the scope of a relevance search', () => {
-    expect(countText({ total: 12345, total_kind: 'scope', offset: 0 }, 15, 15)).toMatch(/12\.345 contratos con estos filtros, por relevancia/)
   })
 })
 

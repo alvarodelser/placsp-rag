@@ -1,16 +1,16 @@
 // search-ui/src/pilot/TenderView.jsx — the unified tender: summary, lots, documents in order, questions.
 // The head reads title (id on hover), authority and money (figures on hover), state and dates; the summary the object (what, where,
 // how long), guarantees, the timeline (each document previewed on hover) and the record's details.
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getTender } from './pilotApi.js'
 import { CHANNEL, dmy, docDateTip, nodeInfo, roleEs, shortTitle, tenderState } from './labels.js'
-import Tip from './Tip.jsx'
+import Tip from '../components/tender/Tip.jsx'
 import { money } from '../format.js'
 import { Trophy } from '../icons.js'
-import { ErrorNote, ExtLink, Loading, Tabs } from './ui.jsx'
-import cpvMap from '../codelists/cpv.json'
-import nutsMap from '../codelists/nuts.json'
-import NodePanel from './NodePanel.jsx'
+import { DocCard, ErrorNote, ExtLink, Facts, Loading, Seg, Tabs, Timeline } from '../components/tender/ui.jsx'
+import TenderHead, { daysLeft } from '../components/tender/Head.jsx'
+import Criteria, { sortCriteria } from '../components/tender/Criteria.jsx'
+import { CpvCodes, CpvList, Money, fmtDuration, fmtNum, nutsLabel, placeName } from '../components/tender/codes.jsx'
 import AskView from './AskView.jsx'
 import DocHover from './DocHover.jsx'
 import SourceHover from './SourceHover.jsx'
@@ -40,28 +40,11 @@ export default function TenderView({ id, tab: asked }) {
 
   return (
     <div className="tv">
-      <div className="tv-head">
-        <div className="hp tv-title" tabIndex={0}>
-          <div className="tv-kicker"><span className="chip">{CHANNEL[t.channel] || t.channel || 'Expediente'}</span>
-            {(t.expediente || t.folder_id) && <span className="mono">{t.expediente || t.folder_id}</span>}</div>
-          <h2>{shortTitle(t)}</h2>
-          {shortTitle(t) !== t.name && <div className="tv-fullname">{t.name}</div>}
-          <div className="hp-card">
-            <div><span>ID</span><b>{t.tender_id}</b></div>
-            {(t.expediente || t.folder_id) && <div><span>Expediente</span><b>{t.expediente || t.folder_id}</b></div>}
-          </div>
-        </div>
-        <div className="tv-mid">
-          {t.authority && (
-            <div className="tv-auth">
-              <span className="tv-lbl">Órgano de contratación</span>
-              <button type="button" className="linkish" onClick={() => go(`/c/${encodeURIComponent(t.authority.id)}`)}>{t.authority.name}</button>
-            </div>
-          )}
-          <HeadMoney value={t.value} budget={typeof t.budget === 'object' ? t.budget?.amount_tax_excl : t.budget} />
-        </div>
-        <Period t={t} />
-      </div>
+      <TenderHead kicker={CHANNEL[t.channel] || t.channel || 'Expediente'} code={t.expediente || t.folder_id}
+        title={shortTitle(t)} fullName={t.name} ids={[['ID', t.tender_id], ['Expediente', t.expediente || t.folder_id]]}
+        authority={t.authority && { name: t.authority.name, onClick: () => go(`/c/${encodeURIComponent(t.authority.id)}`) }}
+        money={[['Presupuesto base sin IVA', typeof t.budget === 'object' ? t.budget?.amount_tax_excl : t.budget], ['Valor estimado', t.value]]}
+        period={period(t)} />
 
       <Tabs items={TENDER_TABS} value={tab} onChange={setTab} extra={<ExtLink href={t.source_url}>Ver en PLACSP</ExtLink>} />
 
@@ -75,8 +58,6 @@ export default function TenderView({ id, tab: asked }) {
 
 const STAGE = ['preparación', 'anuncio previo', 'anuncio de licitación', 'pliegos', 'aclaraciones',
   'evaluación', 'propuesta', 'adjudicación', 'formalización', 'ejecución']
-const UNIT = { MON: 'meses', ANN: 'años', DAY: 'días', WEE: 'semanas' }
-const UNIT1 = { MON: 'mes', ANN: 'año', DAY: 'día', WEE: 'semana' }
 
 function Summary({ t }) {
   const docs = Object.fromEntries((t.documents || []).map((d) => [d.sha256, d]))
@@ -86,14 +67,11 @@ function Summary({ t }) {
         <section className="tv-card">
           <h3>Objeto</h3>
           <p className="tv-desc">{t.description || 'Sin descripción consolidada.'}</p>
-          <dl className="tv-facts">
-            {(t.cpv || []).length > 0 && (
-              <div><dt>CPV</dt><dd>{t.cpv.map((c) => <div key={c} title={c}>{cpvLabel(c) || c}
-                {cpvDivision(c) && <span className="muted"> · {cpvDivision(c)}</span>}</div>)}</dd></div>
-            )}
-            {t.nuts && <div><dt>Lugar</dt><dd title={t.nuts}>{nutsLabel(t.nuts)}</dd></div>}
-            {t.duration && <div><dt>Duración</dt><dd>{fmtDuration(t.duration)}{t.extension && <div className="muted small">Prórrogas: {t.extension}</div>}</dd></div>}
-          </dl>
+          <Facts rows={[
+            ['CPV', (t.cpv || []).length > 0 && <CpvList codes={t.cpv} />],
+            ['Lugar', t.nuts && <span title={t.nuts}>{nutsLabel(t.nuts)}</span>],
+            ['Duración', t.duration && <>{fmtDuration(t.duration)}{t.extension && <div className="muted small">Prórrogas: {t.extension}</div>}</>],
+          ]} />
           {t.analysable === false && <p className="row">No analizable: {t.skip_reason}</p>}
         </section>
         <section className="tv-card">
@@ -107,38 +85,33 @@ function Summary({ t }) {
         </section>
         <section className="tv-card">
           <h3>Cronología</h3>
-          <ol className="timeline">
-            {timeline(t).map((e, i) => {
-              const d = e.sha256 && docs[e.sha256]
-              return (
-                <li key={i}><time>{dmy(e.date) || '—'}</time>
-                  {d ? (
-                    <DocHover tenderId={t.tender_id} sha={d.sha256}>
-                      <button type="button" className="linkish tl-doc" onClick={() => go(`/t/${t.tender_id}/d/${d.sha256}`)}>
-                        <span className="chip">{roleEs(d.role)}</span><span>{d.filename || d.title}</span>
-                      </button>
-                    </DocHover>
-                  ) : <span>{e.event}</span>}
-                </li>
-              )
-            })}
-          </ol>
+          <Timeline items={timeline(t).map((e) => {
+            const d = e.sha256 && docs[e.sha256]
+            return {
+              date: dmy(e.date),
+              children: d ? (
+                <DocHover tenderId={t.tender_id} sha={d.sha256}>
+                  <button type="button" className="linkish tl-doc" onClick={() => go(`/t/${t.tender_id}/d/${d.sha256}`)}>
+                    <span className="chip">{roleEs(d.role)}</span><span>{d.filename || d.title}</span>
+                  </button>
+                </DocHover>
+              ) : <span>{e.event}</span>,
+            }
+          })} />
         </section>
       </div>
       <aside className="tv-card tv-ficha">
         <h3>Ficha</h3>
-        <dl className="tv-facts">
-          {[
+        <Facts rows={[
             ['ID', t.tender_id], ['Expediente', t.expediente || t.folder_id], ['Canal', CHANNEL[t.channel] || t.channel],
-            ['Tipo de contrato', t.contract_type], ['CPV', cpvCodes(t.cpv)], ['Procedimiento', t.procedure],
+            ['Tipo de contrato', t.contract_type], ['CPV', <CpvCodes codes={t.cpv} />], ['Procedimiento', t.procedure],
             ['Regulación armonizada', t.sara == null ? null : t.sara ? 'Sí' : 'No'],
             ['Legislación', t.terms?.national_legislation?.label], ['Financiación', t.terms?.funding?.label],
             ['Variantes', t.terms?.variants_allowed == null ? null : t.terms.variants_allowed ? 'Admitidas' : 'No admitidas'],
             ['Subcontratación', t.subcontracting?.rate_pct != null ? `hasta ${t.subcontracting.rate_pct}%` : t.subcontracting?.text ? 'Ver condiciones' : null],
             ['Lotes', t.counts?.lots], ['Documentos', t.counts?.documents], ['Anuncios', t.counts?.notices],
             ['Fragmentos', t.counts?.chunks?.toLocaleString('es-ES')], ['Entidades', t.counts?.entities],
-          ].filter(([, v]) => v != null && v !== '').map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-        </dl>
+          ].map(([k, v]) => [k, k === 'CPV' && !(t.cpv || []).length ? null : v])} />
         <ExtLink href={t.source_url} className="small">Ver en PLACSP</ExtLink>
       </aside>
     </div>
@@ -153,57 +126,24 @@ function guaranteeName(name) {
 
 // Valor estimado: everything the contract can reach (extensions, modifications, options), no VAT.
 // Presupuesto base: the most the authority pays for the base contract, no VAT; the bids' ceiling.
-// Without extensions or options they are the same figure, shown once.
 // A lot's amount: the figure alone; what each figure is, on hover.
-function Money({ value, budget }) {
-  const head = budget ?? value
-  if (head == null) return null
-  const rows = [budget != null && ['Presupuesto base sin IVA', budget], value != null && ['Valor estimado', value]].filter(Boolean)
-  return <Tip tip={<span className="tip-rows">{rows.map(([k, v]) => <span key={k}>{k} <b>{money(v)}</b></span>)}</span>}><b>{money(head)}</b></Tip>
-}
-
-// The headline figure is the bids' ceiling (presupuesto base) when there is one; the hover card
-// gives every figure the record has, each with what it means.
-function HeadMoney({ value, budget }) {
-  const head = budget ?? value
-  if (head == null) return null
-  const rows = []
-  if (budget != null) rows.push(['Presupuesto base sin IVA', budget])
-  if (value != null) rows.push(['Valor estimado', value])
-  return (
-    <div className="hp tv-money" tabIndex={0}>
-      <b>{money(head)}</b>
-      <div className="hp-card right">
-        {rows.map(([k, v]) => <div key={k} className="hp-money"><span>{k}</span><b>{money(v)}</b></div>)}
-      </div>
-    </div>
-  )
-}
+const lotMoney = (l) => <Money rows={[['Presupuesto base sin IVA', l.budget], ['Valor estimado', l.value]]} />
 
 // One line for where the tender stands: awarded (publication → award), open (publication → deadline,
 // with the days left), or otherwise its status over the same span.
-function Period({ t }) {
+function period(t) {
   const deadline = typeof t.deadline === 'string' ? t.deadline : t.deadline?.date
   const award = (t.lots || []).map((l) => l.result?.date).filter(Boolean).sort()[0]
-  const days = deadline ? Math.ceil((new Date(`${deadline}T23:59:59`) - new Date()) / 86400000) : NaN
-  const open = !award && days >= 0
+  const left = award ? null : daysLeft(deadline)
   const st = tenderState(t)
-  const label = award ? 'Adjudicada' : open ? 'Abierta' : st?.es
-  const cls = award ? 'st-done' : open ? 'st-open' : st?.cls
-  const end = award || deadline
-  if (!label && !t.published && !end) return null
-  const left = !open ? null : days === 0 ? 'hoy' : days === 1 ? 'mañana' : `en ${days} días`
-  return (
-    <div className="tv-period">
-      {label && <span className={`status ${cls}`} title={t.status || undefined}>{label}</span>}
-      <span className="tv-range">
-        {t.published ? <Tip tip="Publicación del primer anuncio en la Plataforma de Contratación">{dmy(t.published)}</Tip> : '…'}
-        {' '}<span className="muted">→</span>{' '}
-        {end ? <Tip tip={award ? 'Fecha de adjudicación' : 'Fin del plazo de presentación de ofertas'}>{dmy(end)}</Tip> : '…'}
-      </span>
-      {left && <span className="dl-open">({left})</span>}
-    </div>
-  )
+  return {
+    label: award ? 'Adjudicada' : left ? 'Abierta' : st?.es,
+    cls: award ? 'st-done' : left ? 'st-open' : st?.cls,
+    title: t.status,
+    from: t.published && dmy(t.published), fromTip: 'Publicación del primer anuncio en la Plataforma de Contratación',
+    to: (award || deadline) && dmy(award || deadline), toTip: award ? 'Fecha de adjudicación' : 'Fin del plazo de presentación de ofertas',
+    left,
+  }
 }
 
 // The same document can enter the timeline through several notices: each once, at its first date.
@@ -217,41 +157,6 @@ function timeline(t) {
   })
 }
 
-const placeName = (s) => s.replace(/\b([A-ZÁÉÍÓÚÑ'][A-ZÁÉÍÓÚÑ' ]+)\b/g, (w) => (w.length > 3 ? w.charAt(0) + w.slice(1).toLowerCase() : w))
-
-// The codes alone, each named (and its sector) on hover.
-function cpvCodes(codes) {
-  if (!(codes || []).length) return null
-  return (
-    <span className="cpv-codes">
-      {codes.map((c) => {
-        const label = cpvLabel(c), div = cpvDivision(c)
-        return <Tip key={c} tip={label ? <>{label}{div && <span className="muted"> · {div}</span>}</> : null}><span className="mono">{c}</span></Tip>
-      })}
-    </span>
-  )
-}
-
-function cpvLabel(code) {
-  return (cpvMap[String(code).slice(0, 8)] || '').replace(/\.$/, '')
-}
-// The division (first two digits) names the sector in words.
-function cpvDivision(code) {
-  const div = String(code).slice(0, 2).padEnd(8, '0')
-  return div !== String(code).slice(0, 8) ? (cpvMap[div] || '').replace(/\.$/, '') : ''
-}
-function nutsLabel(code) {
-  const parent = code.length > 4 && nutsMap[code.slice(0, 4)]          // a province: say its region too
-  return [nutsMap[code] || code, parent].filter(Boolean).join(', ')
-}
-function fmtDuration(d) {
-  if (typeof d !== 'object') return String(d)
-  const n = d.amount ?? d.value
-  const unit = (n === 1 ? UNIT1 : UNIT)[d.unit] || d.unit_label || d.unit
-  const span = [d.start, d.end].filter(Boolean).map(dmy).join(' → ')
-  return [n != null ? Number(n).toLocaleString('es-ES') : null, unit].filter((x) => x != null && x !== '').join(' ') + (span ? ` (${span})` : '')
-}
-
 function Lots({ t }) {
   const lots = t.lots || []
   const [i, setI] = useState(0)
@@ -261,23 +166,14 @@ function Lots({ t }) {
   return (
     <div className="lv">
       {lots.length > 1 && (
-        <nav className="seg" aria-label="Lotes">
-          {lots.map((x, k) => (
-            <button key={x.number || k} type="button" className={k === i ? 'on' : ''} title={x.name || ''} onClick={() => setI(k)}>
-              Lote {x.number || k + 1}
-            </button>
-          ))}
-        </nav>
+        <Seg label="Lotes" value={i} onChange={setI} items={lots.map((x, k) => [k, `Lote ${x.number || k + 1}`, x.name])} />
       )}
       <section className="tv-card">
         <h3>{l.implicit || lots.length === 1 ? 'Lote único' : `Lote ${l.number}`}{l.name && !/^lote\s*\d*$/i.test(l.name.trim()) && <span className="muted"> · {l.name}</span>}</h3>
         {l.description && <p className="tv-desc">{l.description}</p>}
         <dl className="tv-facts">
-          {(l.value != null || l.budget != null) && <div><dt>Importe</dt><dd><Money value={l.value} budget={l.budget} /></dd></div>}
-          {(l.cpv || []).length > 0 && (
-            <div><dt>CPV</dt><dd>{l.cpv.map((c) => <div key={c} title={c}>{cpvLabel(c) || c}
-              {cpvDivision(c) && <span className="muted"> · {cpvDivision(c)}</span>}</div>)}</dd></div>
-          )}
+          {(l.value != null || l.budget != null) && <div><dt>Importe</dt><dd>{lotMoney(l)}</dd></div>}
+          {(l.cpv || []).length > 0 && <div><dt>CPV</dt><dd><CpvList codes={l.cpv} /></dd></div>}
           {(l.place || l.nuts) && <div><dt>Lugar</dt><dd title={l.nuts || ''}>{l.place ? placeName(l.place) : nutsLabel(l.nuts)}</dd></div>}
           {(l.awarded_to || []).length > 0 && <div><dt>Adjudicataria</dt><dd>{l.awarded_to.map((o) => (
             <button key={o.id} type="button" className="linkish" onClick={() => go(`/c/${encodeURIComponent(o.id)}`)}>{o.name}</button>))}</dd></div>}
@@ -301,27 +197,22 @@ function Lots({ t }) {
           <Requirements reqs={reqs.filter((r) => !['Requirement', 'TechnicalRequirement'].includes(r.label))} title="Garantías y otras exigencias" />
         </section>
       )}
-      <Criteria lot={l} />
+      <LotCriteria lot={l} />
     </div>
   )
 }
 
-const CRIT_KIND = { JUDGEMENT: 'Juicio de valor', FORMULA: 'Fórmula' }
-const CRIT_GROUP = { JUDGEMENT: 'Evaluables mediante juicio de valor', FORMULA: 'Evaluables mediante fórmulas', OTHER: 'Sin tipo' }
-const CRIT_ORDER = ['JUDGEMENT', 'FORMULA', 'OTHER']
-const CRIT_COLOR = { JUDGEMENT: '#b4637a', FORMULA: '#6d5bd0' }
-const kindOf = (c) => (CRIT_KIND[c.subtype] ? c.subtype : 'OTHER')
-
-// Criteria grouped by how they are scored (judgement, then formulas), each with its weight in the
-// lot's total; the bar and the rows light each other up on hover. A criterion's name shows where
-// it was found on hover; its formula (from the pipeline, or found in its text) opens below it.
-// The calculator holds the values of every formula (the same ones an opened formula shows) and
-// an estimate for each judged one.
-function Criteria({ lot }) {
-  const cs = useMemo(() => [...(lot.award_criteria || [])]
-    .sort((x, y) => CRIT_ORDER.indexOf(kindOf(x)) - CRIT_ORDER.indexOf(kindOf(y))), [lot])
+// The shared criteria table, with what only the pilot has: where each criterion was found (on hover
+// over its name), its formula (from the pipeline, or found in its text) opened under it, and the
+// calculator, which holds the values of every formula (the same ones an opened formula shows) and an
+// estimate for each judged one.
+function LotCriteria({ lot }) {
+  const cs = useMemo(() => sortCriteria(lot.award_criteria || []).map((c) => ({
+    ...c,
+    note: c.formula && !c.formula_model ? c.formula : null,
+    warn: c.conflicts ? `Discrepancia: ${Object.entries(c.conflicts).map(([key, vs]) => `${key} ${vs.map((v) => v.value).join(' / ')}`).join('; ')}` : null,
+  })), [lot])
   const [open, setOpen] = useState(null)
-  const [hot, setHot] = useState(null)
   const [calc, setCalc] = useState(false)
   const models = useMemo(() => cs.map((c) => {
     const model = c.formula_model || guessModel([c.detail?.formula, c.formula].filter(Boolean).join('\n'))
@@ -331,66 +222,18 @@ function Criteria({ lot }) {
   const [vals, setVals] = useState({})
   const valuesOf = (k) => vals[k] || (models[k]?.parsed ? startValues(models[k].model, models[k].parsed, cs[k].points) : {})
   const setValuesOf = (k) => (v) => setVals((x) => ({ ...x, [k]: v }))
-  if (!cs.length) return null
   const total = cs.reduce((n, c) => n + (c.points || 0), 0)
-  const pct = (p) => (total ? (100 * (p || 0)) / total : 0)
-  const groups = CRIT_ORDER.map((kind) => ({ kind, items: cs.map((c, k) => ({ c, k })).filter(({ c }) => kindOf(c) === kind) }))
-    .filter((g) => g.items.length)
-  const color = (c) => CRIT_COLOR[c.subtype] || '#94a3b8'
   return (
-    <section className="tv-card">
-      <div className="cr-head">
-        <h3>Criterios de adjudicación <span className="muted">· {fmtNum(total)} puntos</span></h3>
-        <button type="button" className="linkish small" onClick={() => setCalc(!calc)}>{calc ? 'Cerrar calculadora' : 'Calcular una puntuación'}</button>
-      </div>
-      {calc && <Calculator cs={cs} models={models} valuesOf={valuesOf} setValuesOf={setValuesOf} total={total} />}
-      {total > 0 && (
-        <div className={`cr-bar ${hot != null ? 'has-hot' : ''}`} role="img" aria-label="Peso de cada criterio" onMouseLeave={() => setHot(null)}>
-          {cs.map((c, k) => c.points ? (
-            <span key={k} className={hot === k ? 'hot' : ''} onMouseEnter={() => setHot(k)}
-              style={{ width: `${pct(c.points)}%`, background: color(c) }}
-              title={`${c.name}: ${fmtNum(c.points)} puntos (${fmtNum(pct(c.points))} %)`} />
-          ) : null)}
-        </div>
+    <Criteria cs={cs}
+      headExtra={<button type="button" className="linkish small" onClick={() => setCalc(!calc)}>{calc ? 'Cerrar calculadora' : 'Calcular una puntuación'}</button>}
+      before={calc && <Calculator cs={cs} models={models} valuesOf={valuesOf} setValuesOf={setValuesOf} total={total} />}
+      wrapName={(c, name) => (c.id ? <SourceHover id={c.id} block>{name}</SourceHover> : name)}
+      action={(c, k) => models[k]?.model && (
+        <button type="button" className="linkish small" onClick={() => setOpen(open === k ? null : k)}>{open === k ? 'Ocultar' : 'Ver fórmula'}</button>
       )}
-      <table className="ptable cr-table">
-        <thead><tr><th>Criterio</th><th className="num">Puntos</th><th>Peso</th><th /></tr></thead>
-        {groups.map((g) => {
-          const pts = g.items.reduce((n, { c }) => n + (c.points || 0), 0)
-          return (
-            <tbody key={g.kind}>
-              <tr className="cr-group"><td colSpan={4}>
-                <i style={{ background: CRIT_COLOR[g.kind] || '#94a3b8' }} />{CRIT_GROUP[g.kind]}
-                <span className="muted"> · {fmtNum(pts)} puntos{total ? ` (${fmtNum(pct(pts))} %)` : ''}</span>
-              </td></tr>
-              {g.items.map(({ c, k }) => {
-                const model = models[k]?.model
-                const isOpen = open === k
-                const name = (
-                  <div className="cr-cell">
-                    <span className="cr-name">{c.name}</span>
-                    {c.description && <span className="cr-desc">{c.description}</span>}
-                    {c.formula && !c.formula_model && <span className="cr-raw">{c.formula}</span>}
-                    {c.conflicts && <span className="small warn-text">Discrepancia: {Object.entries(c.conflicts).map(([key, vs]) => `${key} ${vs.map((v) => v.value).join(' / ')}`).join('; ')}</span>}
-                  </div>
-                )
-                return (
-                  <Fragment key={k}>
-                    <tr className={`cr-row ${hot === k ? 'hot' : ''}`} style={{ '--cr': color(c) }} onMouseEnter={() => setHot(k)} onMouseLeave={() => setHot(null)}>
-                      <td>{c.id ? <SourceHover id={c.id} block>{name}</SourceHover> : name}</td>
-                      <td className="num cr-pts">{c.points != null ? fmtNum(c.points) : '—'}</td>
-                      <td className="cr-w">{c.points ? <><span className="cr-wbar"><i style={{ width: `${pct(c.points)}%`, background: color(c) }} /></span> {fmtNum(pct(c.points))} %</> : null}</td>
-                      <td>{model && <button type="button" className="linkish small" onClick={() => setOpen(isOpen ? null : k)}>{isOpen ? 'Ocultar' : 'Ver fórmula'}</button>}</td>
-                    </tr>
-                    {isOpen && model && <tr className="cr-fx"><td colSpan={4}><FormulaView model={model} points={c.points} values={models[k]?.parsed ? valuesOf(k) : undefined} onValues={setValuesOf(k)} /></td></tr>}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          )
-        })}
-      </table>
-    </section>
+      below={(c, k) => open === k && models[k]?.model && (
+        <FormulaView model={models[k].model} points={c.points} values={models[k]?.parsed ? valuesOf(k) : undefined} onValues={setValuesOf(k)} />
+      )} />
   )
 }
 
@@ -443,8 +286,6 @@ function Calculator({ cs, models, valuesOf, setValuesOf, total }) {
     </div>
   )
 }
-
-const fmtNum = (x) => Number(x || 0).toLocaleString('es-ES', { maximumFractionDigits: 1 })
 
 // Requirement types, in the order they are listed: the refinement's (entities.py REFINE_SCHEMAS)
 // and the feed's (graph.py _feed_req_kind), which share a heading where they mean the same.
@@ -504,33 +345,24 @@ function Requirements({ reqs, title }) {
 // A document is one card: anywhere on it opens its text; the one link out is to the original where
 // it was published.
 function Documents({ t }) {
-  const docs = t.documents || []
   const read = (d) => go(`/t/${t.tender_id}/d/${d.sha256}`)
   return (
     <ol className="docs">
-      {docs.map((d) => (
-        <li key={d.sha256} className="tv-card doc is-link" tabIndex={0}
-          onClick={(e) => { if (!e.target.closest('a, button')) read(d) }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) read(d) }}>
-          <div className="doc-seq">{d.seq}</div>
-          <div className="doc-main">
-            <div className="doc-meta">
-              <span className="chip">{roleEs(d.role)}</span>
-              <Tip tip={docDateTip(d)}><time>{dmy(d.effective_date) || 'sin fecha'}</time></Tip>
-              <span className="muted">{STAGE[d.stage]}</span>
-              {d.chars ? <span className="muted">{Math.round(d.chars / 1000)}k caracteres</span> : null}
-              {d.ner_chunks ? <span className="muted">{d.ner_chunks} fragmentos</span> : null}
-              {d.entities ? <span className="muted">{d.entities} entidades</span> : null}
-            </div>
-            <DocHover tenderId={t.tender_id} sha={d.sha256} className="doc-title">
-              <button type="button" className="linkish" onClick={() => go(`/t/${t.tender_id}/d/${d.sha256}`)}>{d.filename || d.title}</button>
-            </DocHover>
-            {d.summary && <p className="doc-sum">{d.summary}</p>}
-            <div className="doc-links">
-              <ExtLink href={d.url}>Original</ExtLink>
-            </div>
-          </div>
-        </li>
+      {(t.documents || []).map((d) => (
+        <DocCard key={d.sha256} seq={d.seq} onOpen={() => read(d)}
+          meta={<>
+            <span className="chip">{roleEs(d.role)}</span>
+            <Tip tip={docDateTip(d)}><time>{dmy(d.effective_date) || 'sin fecha'}</time></Tip>
+            <span className="muted">{STAGE[d.stage]}</span>
+            {d.chars ? <span className="muted">{Math.round(d.chars / 1000)}k caracteres</span> : null}
+            {d.ner_chunks ? <span className="muted">{d.ner_chunks} fragmentos</span> : null}
+            {d.entities ? <span className="muted">{d.entities} entidades</span> : null}
+          </>}
+          title={<DocHover tenderId={t.tender_id} sha={d.sha256}>
+            <button type="button" className="linkish" onClick={() => read(d)}>{d.filename || d.title}</button>
+          </DocHover>}
+          summary={d.summary}
+          links={<ExtLink href={d.url}>Original</ExtLink>} />
       ))}
     </ol>
   )

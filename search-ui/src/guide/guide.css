@@ -176,7 +176,7 @@
 .gd.compact { aspect-ratio: 300 / 228; }
 .gd-view { position: absolute; left: 0; top: 0; width: 300px; height: 188px; overflow: hidden; }
 .gd.compact .gd-scene { inset: auto; left: 0; top: 0; width: 480px; height: 260px; will-change: transform; }
-.gd-stage { position: absolute; top: 0; left: 0; width: 480px; height: 300px; transform-origin: 0 0; font-family: var(--font); color: var(--ink); }
+.gd-stage { position: absolute; top: 0; left: 0; width: 480px; height: 300px; font-family: var(--font); color: var(--ink); }
 .gd-scene { position: absolute; inset: 0 0 40px; }
 .gd-scene > * { position: absolute; box-sizing: border-box; }
 .gd-cap {
@@ -271,9 +271,6 @@
 .gd-rrow b { color: var(--ink); font-weight: 600; }
 .gd-gutter { flex: 0 0 32px; border-left: 1.5px solid var(--line); background: #fafbfc; color: var(--muted); display: grid; place-items: center; }
 .gd-match { display: flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 600; color: var(--muted); white-space: nowrap; transform-origin: 0 50%; }
-.gd-match-g { display: inline-flex; align-items: center; gap: 4px; color: var(--g); font-weight: 700; }
-.gd-match-g i { width: 7px; height: 7px; border-radius: 50%; background: var(--g); }
-.gd-match-sep { color: var(--muted); font-weight: 400; margin-right: 2px; }
 .gd-match-pen { color: #b45309; }
 .gd-note { font-size: 11.5px; color: var(--muted); }
 

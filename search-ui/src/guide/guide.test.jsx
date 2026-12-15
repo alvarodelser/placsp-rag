@@ -161,15 +161,14 @@ describe('the Red tutorial', () => {
 })
 
 describe('Perfil › Guía y tutoriales', () => {
-  it('lists the tutorials with their state and resets the guide', async () => {
+  it('lists the tutorials by topic with their state, and has no reset', async () => {
     api.getGuide.mockResolvedValue({ state: { welcome: 'started', done: { filtros: '2026-12-01' } } })
     render(<GuideProvider><Host initial={{ page: 'account' }} /><GuidePage /></GuideProvider>)
     expect(await screen.findByText('Recorrido de bienvenida')).toBeInTheDocument()
     expect(screen.getByText('sin hacer', { exact: false })).toBeInTheDocument()
     for (const t of TUTORIALS.slice(1)) expect(screen.getByRole('heading', { level: 4, name: t.title })).toBeInTheDocument()
     expect(screen.getAllByText('Visto')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar' }))
-    expect(api.putGuide).toHaveBeenLastCalledWith({ welcome: 'dismissed' })
+    expect(screen.queryByRole('button', { name: 'Reiniciar' })).toBeNull()
   })
 })
 

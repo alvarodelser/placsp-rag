@@ -9,6 +9,7 @@ import { CHANNEL, dmy, nodeInfo, orgKindEs, shortTitle } from './labels.js'
 import { money } from '../format.js'
 import { Landmark, Building2, FileText, Search, X } from '../icons.js'
 import { ErrorNote, Loading, SourceRef, StatusBadge } from './ui.jsx'
+import { TenderItem } from '../components/tender/ui.jsx'
 import TenderView from './TenderView.jsx'
 import CompanyView from './CompanyView.jsx'
 import DocView from './DocView.jsx'
@@ -16,6 +17,7 @@ import ForceCanvas from './ForceCanvas.jsx'
 import NodePanel from './NodePanel.jsx'
 import Nav, { NavNames } from './Nav.jsx'
 import { go, parse, track, useHash } from './route.js'
+import '../components/tender/tender.css'
 import './pilot.css'
 
 // The filters a search can take, each in the colour its nodes have on the graph. No filter searches all.
@@ -141,16 +143,14 @@ function ResultList({ res, current, onOrg }) {
         {!latest && tenders.length > 0 && organizations.length > 0 && <li className="plist-sec">Expedientes</li>}
         {tenders.map((t) => (
           <li key={t.tender_id}>
-            <button type="button" className={`pitem ${current === t.tender_id ? 'on' : ''}`} onClick={() => go(`/t/${t.tender_id}`)}>
-              <span className="pitem-top"><span className="chip">{CHANNEL[t.channel] || t.channel}</span>
-                <time>{dmy(t.published)}</time><StatusBadge t={t} /></span>
-              <span className="pitem-name" title={t.name}>{shortTitle(t)}</span>
-              <span className="pitem-sub">{t.authority?.name}</span>
-              <span className="pitem-sub tabular">{t.value != null && <><b>{money(t.value)}</b> · </>}{t.counts?.documents ?? 0} docs · {t.counts?.lots ?? 0} lotes</span>
+            <TenderItem on={current === t.tender_id} onClick={() => go(`/t/${t.tender_id}`)}
+              top={<><span className="chip">{CHANNEL[t.channel] || t.channel}</span><time>{dmy(t.published)}</time><StatusBadge t={t} /></>}
+              name={shortTitle(t)} nameTitle={t.name}
+              sub={[t.authority?.name, <span key="n" className="tabular">{t.value != null && <><b>{money(t.value)}</b> · </>}{t.counts?.documents ?? 0} docs · {t.counts?.lots ?? 0} lotes</span>]}>
               {(t.passages || []).slice(0, 1).map((p, i) => (
                 <span key={i} className="pitem-hit"><SourceRef role={p.doc_role} page={p.page_from} />{p.text.slice(0, 200)}…</span>
               ))}
-            </button>
+            </TenderItem>
           </li>
         ))}
         {tenders.length > 0 && organizations.length > 0 && <li className="plist-sec">Organizaciones</li>}

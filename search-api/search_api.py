@@ -417,8 +417,12 @@ def _rank_candidates(spec: dict, terms: list[dict], alpha: float, sort: str | No
         h["_match"] = {"group": gi, "groups": filt.met_groups(h, spec), "penalized": failed,
                        "multiplier": round(mult, 4), "terms": [round(p, 4) for p in parts]}
         ranked.append(h)
-    ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
-    ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
+    if sort:   # an order was chosen: the candidates by it, the score breaking ties
+        ranked.sort(key=lambda h: -(h["_score"] or 0.0))
+        ranked = _in_order(ranked, sort)
+    else:      # by relevance, ties newest first
+        ranked = _in_order(ranked, sort)
+        ranked.sort(key=lambda h: -(h["_score"] or 0.0))
     return {"ranked": ranked, "more": more, "pool": pool, "errors": errors}
 
 
@@ -434,7 +438,8 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
     Score of a candidate = mean over terms of (its score for the term / best score for the
     term; 0 when the term did not retrieve it) × product of (1 − penalty) of the soft
     criteria it fails in its best-matching condición. Without terms the relevance part is 1
-    and ties keep the chosen sort order.
+    and ties keep the chosen sort order. When a `sort` is given the candidates go in its order
+    instead, the score only breaking ties (missing values last).
     The scored candidates are cached (RANK_CACHE_TTL): another page of the same search is a
     slice of them, plus one Get for the page's result-card fields."""
     # The pool grows with the page asked for (one page beyond it, to know whether there is a
@@ -481,7 +486,9 @@ def search(
     if not term_list and where is None:
         return {"query": None, "mode": "browse", "count": 0, "results": [], "errors": None}
 
-    if len(term_list) > 1 or filt.has_soft(spec):
+    # Weaviate does not sort a scored query: a term with a chosen order takes the ranked path too,
+    # its best candidates in that order.
+    if len(term_list) > 1 or filt.has_soft(spec) or (term_list and sort):
         return _ranked(spec, term_list, alpha, sort, k, offset)
 
     # Fast path: Weaviate filters and pages exactly.
