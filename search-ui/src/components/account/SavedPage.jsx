@@ -46,6 +46,7 @@ export default function SavedPage() {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('saved')
   const [pliego, setPliego] = useState(null)
+  const [notice, setNotice] = useState(null)
 
   useEffect(() => { loadAll().then(setItems).catch((e) => setError(e.message)) }, [])
 
@@ -58,14 +59,14 @@ export default function SavedPage() {
   }, [items, query, sort])
 
   async function remove(item) {
+    setNotice(null)
     setItems((xs) => xs.filter((x) => x.item_id !== item.item_id))
     try {
       await unsaveItem(item.item_id)
       forgetSaved(item.item_id)
     } catch (e) {
       setItems((xs) => [item, ...xs])  // put it back
-      setError(null)
-      window.alert(`No se pudo quitar: ${e.message}`)
+      setNotice(`No se pudo quitar: ${e.message}`)
     }
   }
 
@@ -91,6 +92,7 @@ export default function SavedPage() {
       ) : (
         <>
           <SavedAlert />
+          {notice && <div className="err small" role="alert">{notice}</div>}
           <div className="saved-tools">
             <input type="search" placeholder="Filtrar" value={query}
               onChange={(e) => setQuery(e.target.value)} aria-label="Filtrar guardadas" />
@@ -108,7 +110,9 @@ export default function SavedPage() {
                 <div className="saved-card-main">
                   <div className="badges">
                     {s.contract_type && <span className="badge">{s.contract_type}</span>}
-                    {s.status_label && <span className="badge estado">{s.status_label}</span>}
+                    {/* past the deadline the chip beside says it; PLACSP's «En plazo» would contradict it */}
+                    {s.status_label && !(dl?.cls === 'closed' && /PLAZO|PUBLICAD/i.test(s.status_label))
+                      && <span className="badge estado">{s.status_label}</span>}
                     {dl && <span className={`deadline ${dl.cls}`}>{dl.text}</span>}
                   </div>
                   <h3><a href={licitacionHref(item)}>{title}</a></h3>

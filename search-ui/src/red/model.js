@@ -19,7 +19,7 @@ export const KIND = {
 const DARK = '#475569', GREY = '#94a3b8', LIGHT = '#cbd5e1'
 const DASH = [5, 4]
 export const OUTCOME = {
-  won: { es: 'Adjudicataria', color: DARK, width: 2.6 },
+  won: { es: 'Adjudicataria', color: DARK, width: 1.6 },
   lost: { es: 'No adjudicataria', color: GREY, width: 1.6, dash: DASH },
   excluded: { es: 'Excluida', color: GREY, width: 1.6, dash: DASH },
   unknown: { es: 'Resultado desconocido', color: GREY, width: 1.6, dash: DASH },
@@ -180,7 +180,7 @@ export function clusters(graph, loads, { hidden, selected } = {}) {
   }
   if (!hidden?.has('company')) {
     for (const n of graph.nodes) {
-      const left = n.kind === 'contract' && n.id === selected && !all.has(n.id) ? n.n_hidden_bidders || 0 : 0
+      const left = n.kind === 'contract' && (n.id === selected || selected === `more:${n.id}:bidders`) && !all.has(n.id) ? n.n_hidden_bidders || 0 : 0
       if (left) add({ id: `more:${n.id}:bidders`, of: 'company', bidders: n.id, count: left, name: `+${nf(left)} ${noun('bidder', left)}` }, n.id)
     }
   }

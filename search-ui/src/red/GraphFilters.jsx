@@ -1,67 +1,41 @@
 // search-ui/src/red/GraphFilters.jsx — the network's filters, on the tender search's own filter screen
-// (components/FilterWorkspace, mode "graph") and on the same filter: one state for both views (filters.js),
-// so the tabs, their order and their names are the search's. What only the search understands (Estado,
-// Resultado, Presentación, Última actualización) shows greyed with the reason; Avanzado (Cypher) and the
-// company's role are the network's own. On top, the filter written in words (components/NlWords, the model
-// of search-api/nl_filter.py, target "graph"). At the bottom, what the filter is for: the network (which
-// contracts it draws) or a list of authorities, companies or contracts to add to it.
+// (components/FilterWorkspace, mode "graph") and in its shape (filters.js); the state is the network's own,
+// apart from the search's. Only the tabs that mean something in the network show (no Estado, Resultado,
+// Presentación or Última actualización); Avanzado (Cypher) and the company's role are the network's own.
+// On top, the filter written in words (components/NlWords, the model of search-api/nl_filter.py, target
+// "graph"): what it lists shows above the graph (FoundList).
 import { useState } from 'react'
 import FilterWorkspace from '../components/FilterWorkspace.jsx'
 import NlWords from '../components/NlWords.jsx'
 import { EMPTY } from '../filters.js'
 import { money } from '../format.js'
-import { Plus, LoaderCircle, X, Network } from '../icons.js'
+import { Plus, LoaderCircle, X } from '../icons.js'
 import { nl } from './redApi.js'
 import { KIND } from './model.js'
 
-// The empty filter is the search's: switching view keeps one filter, and clearing it clears it for both.
+// The network starts with no criteria (the search starts with what is open: EXPLORE).
 export const EMPTY_GRAPH_FILTER = EMPTY
 
-export const TARGETS = [['red', 'La red', null], ['authority', 'Órganos', 'authority'], ['company', 'Empresas', 'company'], ['contract', 'Contratos', 'contract']]
-
 /**
- * state/setState: the filter being edited (filters.js: an OR of filtros). listing: {entity, name, min_contracts}.
- * onApply(target): 'red' redraws the network with the filter, an entity lists it. onWords(result): a sentence
- * the model read as a filter ({kind: 'filter', filter, description, results}). groupIndex/setGroupIndex (the
- * filtro being edited) and onClear are optional: without them the screen keeps the index and clears to EMPTY.
+ * state/setState: the filter being edited (filters.js: an OR of filtros). onApply() redraws the network with
+ * it. onWords(result): a sentence the model read as a filter ({kind: 'filter', filter, description, results}).
+ * groupIndex/setGroupIndex (the filtro being edited) and onClear are optional: without them the screen keeps
+ * the index and clears to EMPTY.
  */
-export default function GraphFilters({ state, setState, listing, setListing, onApply, onWords, onClose, initialTab, groupIndex, setGroupIndex, onClear }) {
+export default function GraphFilters({ state, setState, onApply, onWords, onClose, initialTab, groupIndex, setGroupIndex, onClear }) {
   const [gi, setGi] = useState(0)
-  const target = listing.entity || 'red'
-  const set = (k, v) => setListing((l) => ({ ...l, [k]: v }))
   const clear = onClear || (() => setState(EMPTY_GRAPH_FILTER))
   return (
     <FilterWorkspace mode="graph" title="Filtros de la red" initialTab={initialTab || 'cpv'}
       state={state} setState={setState} groupIndex={groupIndex ?? gi} setGroupIndex={setGroupIndex || setGi}
       onClose={onClose} onClear={clear}
       intro={<NlWords ask={(text) => nl(text)} onResult={onWords}
-        placeholder="O escríbelo con palabras: «órganos con contratos el año pasado», «empresas que ganaron obras en Andalucía»…" />}
+        placeholder="O con palabras: «empresas con obras en Andalucía»…" />}
       footer={(
-        <div className="ws-foot rws-foot">
-          <div className="rws-target" role="radiogroup" aria-label="Para qué es el filtro">
-            {TARGETS.map(([k, l, kind]) => (
-              <label key={k} className={target === k ? 'on' : ''} style={kind ? { '--k': KIND[kind].color } : undefined}>
-                <input type="radio" name="rws-target" value={k} checked={target === k} onChange={() => set('entity', k === 'red' ? undefined : k)} />
-                {kind ? <i className={`kind-mark k-${kind}`} aria-hidden="true" /> : <Network size={14} aria-hidden="true" />} {l}
-              </label>
-            ))}
-          </div>
-          {target !== 'red' && (
-            <div className="rws-listing">
-              <label>Nombre contiene <input type="text" value={listing.name || ''} onChange={(e) => set('name', e.target.value || undefined)}
-                placeholder={target === 'authority' ? 'ayuntamiento' : target === 'company' ? 'limpiezas' : 'mantenimiento'} /></label>
-              {target !== 'contract' && (
-                <label>con al menos <input type="number" min={1} className="rws-short" value={listing.min_contracts || ''}
-                  onChange={(e) => set('min_contracts', e.target.value ? Number(e.target.value) : undefined)} /> contratos</label>
-              )}
-            </div>
-          )}
-          <div className="rws-buttons">
-            <button type="button" className="ws-clear" onClick={clear}>Limpiar</button>
-            <button type="button" className="ws-apply" onClick={() => onApply(target)}>
-              {target === 'red' ? 'Aplicar a la red' : `Listar ${TARGETS.find(([k]) => k === target)[1].toLowerCase()}`}
-            </button>
-          </div>
+        <div className="ws-foot">
+          <div className="ws-foot-count" />
+          <button type="button" className="ws-clear" onClick={clear}>Limpiar</button>
+          <button type="button" className="ws-apply" onClick={() => onApply()}>Aplicar a la red</button>
         </div>
       )}
     />

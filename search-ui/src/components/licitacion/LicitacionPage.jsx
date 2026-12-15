@@ -4,22 +4,25 @@
 //   Resumen     the object, the award, guarantees and conditions, the timeline; the record's facts beside.
 //   Lotes       each lot: amount, winners and offers (graph), solvency and award criteria (platform pliego).
 //   Documentos  the pliegos and the licitación's documents, each opening the original.
-//   Similares   the licitaciones closest in meaning (the stored vectors), all or only those still open.
+//   Similares   the licitaciones closest in meaning (the stored vectors), all or only those still open, as
+//               the search's result cards with how alike each is, in a list that scrolls and loads on.
 // Only what the platform and the graph publish: nothing that needs the documents to be read by AI.
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getLicitacion, getSimilar } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
 import { money } from '../../format.js'
 import { ArrowLeft, Bookmark, Network, Trophy } from '../../icons.js'
 import { redHref } from '../../red/model.js'
-import UserMenu from '../UserMenu.jsx'
+import AppHeader from '../AppHeader.jsx'
+import ResultCard from '../ResultCard.jsx'
 import { goSearch } from '../account/route.js'
 import TenderHead, { daysLeft } from '../tender/Head.jsx'
 import Criteria, { sortCriteria } from '../tender/Criteria.jsx'
-import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, Tabs, TenderItem, Timeline } from '../tender/ui.jsx'
+import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, Tabs, Timeline } from '../tender/ui.jsx'
 import { CpvCodes, CpvList, Money, dmy, nutsLabel, tenderState } from '../tender/codes.jsx'
 import '../tender/tender.css'
-import { docName, licitacionHref, statusLabel } from './facts.js'
+import { docName, statusLabel } from './facts.js'
+import { flyToProfile } from '../../flyToProfile.js'
 
 const nif = (s) => (s ? s.replace(/[\s.-]/g, '').toUpperCase() : null)   // as the graph spells it
 const DESC_CUT = 600
@@ -53,17 +56,7 @@ export default function LicitacionPage({ id }) {
 
   return (
     <>
-      <header>
-        <div className="wrap">
-          <div className="header-top">
-            <div className="brand">
-              <h1>Búsqueda de licitaciones · PLACSP</h1>
-              <div className="sub">Licitación</div>
-            </div>
-            <UserMenu />
-          </div>
-        </div>
-      </header>
+      <AppHeader />
       <main className="tsheet">
         <div className="wrap tv">
           <div><button type="button" className="pnav-back" onClick={back}><ArrowLeft size={15} /> Volver</button></div>
@@ -95,7 +88,8 @@ function Licitacion({ doc, pliego, award, tab, setTab, saved, onSave }) {
           ['Importe adjudicado', doc.awarded_amount ?? award?.awarded]]}
         period={period(doc, award)}
         actions={<>
-          <button type="button" className={`linkish tv-act${saved ? ' on' : ''}`} aria-pressed={saved} onClick={onSave}>
+          <button type="button" className={`linkish tv-act${saved ? ' on' : ''}`} aria-pressed={saved}
+            onClick={(e) => { if (!saved) flyToProfile(e.currentTarget, 'licitacion'); onSave() }}>
             <Bookmark size={14} fill={saved ? 'currentColor' : 'none'} /> {saved ? 'Guardada' : 'Guardar'}
           </button>
           {doc.syndication_id && <a className="tv-act" href={redHref('contract', doc.syndication_id)}><Network size={14} /> Ver en la red</a>}
@@ -331,41 +325,79 @@ function Documents({ docs }) {
   )
 }
 
-/** The licitaciones closest in meaning (the stored vectors), optionally only those still open. */
+const SIM_PAGE = 15
+
+/**
+ * The licitaciones closest in meaning (the stored vectors), all or only those still open: the search's own
+ * result cards in one column that scrolls on its own, each with how alike it is; the next ones load as the
+ * end of the list comes into view (or with «Mostrar más»).
+ */
 function Similar({ id }) {
+  const { savedIds, toggleSave } = useAuth()
   const [open, setOpen] = useState(false)
-  const [limit, setLimit] = useState(12)
-  const [state, setState] = useState({ loading: true })
+  const [state, setState] = useState({ items: [], loading: true, more: false })
+  const boxRef = useRef(null)
+  const endRef = useRef(null)
+  const seq = useRef(0)
+  const load = useCallback((offset, only) => {
+    const n = ++seq.current
+    setState((s) => ({ ...s, loading: true, reset: !offset, error: null }))
+    getSimilar(id, { open: only, limit: SIM_PAGE, offset })
+      .then((d) => n === seq.current && setState((s) => ({
+        items: offset ? [...s.items, ...d.results] : d.results, more: !!d.more, loading: false,
+      })))
+      .catch((e) => n === seq.current && setState((s) => ({ ...s, loading: false, error: e.message })))
+  }, [id])
+  useEffect(() => { boxRef.current?.scrollTo?.({ top: 0 }); load(0, open) }, [load, open])
+  const { items, loading, reset, more, error } = state
+  const next = () => { if (!loading && more) load(items.length, open) }
+  const nextRef = useRef(next)
+  nextRef.current = next
+  // The list fills the window below where it starts (never less than a few cards), so its end is in view
+  // and the page itself does not have to scroll.
+  const hasItems = items.length > 0
   useEffect(() => {
-    let alive = true
-    setState((s) => ({ ...s, loading: true }))
-    getSimilar(id, { open, limit }).then((d) => alive && setState({ items: d.results }))
-      .catch((e) => alive && setState({ error: e.message }))
-    return () => { alive = false }
-  }, [id, open, limit])
-  const items = state.items || []
+    const box = boxRef.current
+    if (!box) return
+    const fit = () => {
+      const room = window.innerHeight - (box.getBoundingClientRect().top + window.scrollY) - 16
+      box.style.maxHeight = `${Math.max(420, room)}px`
+      const over = document.documentElement.scrollHeight - window.innerHeight   // the page's own bottom space
+      if (over > 0) box.style.maxHeight = `${Math.max(420, room - over)}px`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [hasItems])
+  useEffect(() => {
+    const el = endRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) nextRef.current() },
+      { root: boxRef.current, rootMargin: '0px 0px 400px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasItems])
   return (
     <div className="lv">
       <div className="tv-sim-head">
-        <Seg label="Similares" value={open} onChange={(v) => { setOpen(v); setLimit(12) }} items={[[false, 'Todas'], [true, 'En plazo']]} />
-        <span className="muted small">Las más parecidas por su objeto, de más a menos</span>
+        <Seg label="Similares" value={open} onChange={setOpen} items={[[false, 'Todas'], [true, 'En plazo']]} />
+        <span className="muted small">Ordenadas por parecido con el objeto de esta licitación, de más a menos</span>
       </div>
-      {state.error && <ErrorNote>{state.error}</ErrorNote>}
-      {!state.error && !items.length && (state.loading ? <Loading /> : <p className="empty">Ninguna {open ? 'en plazo ' : ''}por ahora.</p>)}
-      <div className={`tv-sim${state.loading ? ' stale' : ''}`}>
-        {items.map((h) => {
-          const st = tenderState({ status: h.status_label, deadline: h.submission_deadline })
-          return (
-            <TenderItem key={h._id} href={licitacionHref(h)} name={h.title || h.expediente}
-              top={<>{h.contract_type && <span className="chip">{h.contract_type}</span>}
-                {h.publication_date && <time>{dmy(h.publication_date)}</time>}
-                {st && <span className={`status ${st.cls}`}>{st.es}</span>}</>}
-              sub={[h.contracting_authority, h.budget_amount != null && <b key="m">{money(h.budget_amount)}</b>]} />
-          )
-        })}
-      </div>
-      {items.length >= limit && limit < 48 && (
-        <button type="button" className="more" onClick={() => setLimit(limit + 12)}>Mostrar más</button>
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!error && !items.length && (loading ? <Loading /> : <p className="empty">Ninguna {open ? 'en plazo ' : ''}por ahora.</p>)}
+      {items.length > 0 && (
+        <div ref={boxRef} className={`tv-simlist results${loading && reset ? ' stale' : ''}`} role="list" aria-label="Licitaciones similares">
+          {items.map((h, i) => (
+            <div role="listitem" key={h._id}>
+              <ResultCard r={h} rank={i + 1} saved={savedIds.has(h._id)} onToggleSave={() => toggleSave(h)} />
+            </div>
+          ))}
+          <div ref={endRef} className="tv-simlist-end">
+            {loading && !reset ? <Loading /> : more
+              ? <button type="button" className="more" onClick={next}>Mostrar más</button>
+              : <span className="muted small">{items.length} {items.length === 1 ? 'similar' : 'similares'}: no hay más cercanas.</span>}
+          </div>
+        </div>
       )}
     </div>
   )

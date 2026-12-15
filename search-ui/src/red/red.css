@@ -163,8 +163,11 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 /* The search bar's scopes (components/SearchBar): the pilot's, above the box. */
 .osearch-scopes { display: flex; gap: 2px; align-items: center; height: 22px; }
 .osearch-scopes button { background: none; border: none; color: var(--muted); font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 4px; display: inline-flex; gap: 5px; align-items: center; animation: os-in .24s ease both; }
+.osearch-scopes .osearch-scope { color: var(--k, var(--muted)); font-weight: 600; }
 .osearch-scopes .osearch-scope svg { color: var(--k); }
-.osearch-scopes button:hover:not(:disabled) { background: var(--chip); color: var(--ink); }
+.osearch-scopes .osearch-scope.both { color: var(--muted); gap: 3px; }
+.osearch-scopes .osearch-scope.both > span { margin-left: 2px; }
+.osearch-scopes button:hover:not(:disabled) { background: var(--chip); }
 @keyframes os-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .osearch-scopes button { animation: none; } }
 form.osearch-bar { position: relative; }
@@ -206,47 +209,36 @@ header .red-trail ol { margin-top: 8px; }
 .rf-meta { color: #4b5563; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .red .btn.sm { padding: 2px 6px; }
 
-/* OrgListPicker: matches and chosen ones in panels that stay open below the search bar */
-.orglist { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0; height: 100%; min-height: 0; }
-.orglist-find { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding-right: 20px; }
-.orglist-picked { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding-left: 20px; border-left: 1px solid var(--line); }
-.orglist-n { display: inline-block; min-width: 20px; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; text-align: center; }
-.orglist-head { display: flex; align-items: center; justify-content: space-between; height: 44px; font-size: 13px; font-weight: 700; color: var(--ink); }
-.orglist-chosen { margin: 0; padding: 0; list-style: none; flex: 1; min-height: 0; overflow-y: auto; }
-.orglist-pick { display: flex; align-items: center; gap: 8px; padding: 8px 2px 8px 0; }
-.orglist-pick + .orglist-pick { border-top: 1px solid var(--line); }
-.orglist-pick .orglist-x { opacity: .55; }
-.orglist-pick:hover .orglist-x, .orglist-pick .orglist-x:focus-visible { opacity: 1; }
-.orglist-pick .orglist-x:hover:not(:disabled) { color: #b91c1c; background: #fef2f2; }
-@media (max-width: 800px) {
-  .orglist { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: auto; gap: 14px; }
-  .orglist-picked { order: -1; padding: 0 0 12px; border-left: none; border-bottom: 1px solid var(--line); }
-  .orglist-chosen { max-height: 160px; flex: none; }
-  .orglist-find { padding: 0; }
-  .orglist-head { height: auto; }
-}
-.orglist-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 44px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; cursor: text; transition: border-color .15s, box-shadow .15s; }
-.orglist-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.orglist-search input[type=search] { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: 0; font-size: 15px; background: transparent; box-shadow: none; }
-.orglist-search input[type=search]:focus, .orglist-search input[type=search]:focus-visible { outline: none; box-shadow: none; }
+/* OrgListPicker: the CPV picker's layout (.cpv-miller, .cm-*): search on top, then one box with
+   "Añadidos" on the left and the matches on the right. Fills the filter's height when it has one. */
+.orglist { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.orglist-search { cursor: text; flex: none; }
+.orglist-search input[type=search] { min-width: 0; }
 .orglist-search input[type=search]::-webkit-search-cancel-button { display: none; }
-.orglist-icon { color: var(--muted); flex: none; }
-.orglist-x { background: none; border: 0; padding: 4px; color: var(--muted); line-height: 0; border-radius: 6px; }
+.orglist-panes { flex: 1; min-height: 240px; }
+.orglist-panes .cm-pane { max-height: none; min-height: 0; }
+.orglist-panes .cm-added { flex: 0 0 34%; }
+.orglist-find { flex: 1 1 0; min-width: 0; }
+.orglist-panes .cm-pane-title { justify-content: space-between; }
+.orglist-chosen, .orglist-results { margin: 0; padding: 0; list-style: none; }
+.orglist-pick { cursor: default; }
+.orglist-x { background: none; border: 0; padding: 2px; color: var(--muted); line-height: 0; border-radius: 4px; }
 button.orglist-x:hover:not(:disabled) { background: var(--chip); color: var(--ink); }
-.orglist-clear { background: none; border: 0; padding: 3px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
-@media (max-width: 800px) { .orglist-results { max-height: 50vh; } }
+.orglist-clear { background: none; border: 0; padding: 0; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: none; letter-spacing: 0; }
 button.orglist-clear:hover:not(:disabled) { background: none; color: var(--ink); text-decoration: underline; }
-.orglist-results { margin: 0; padding: 0; list-style: none; flex: 1; min-height: 0; overflow-y: auto; }
-.orglist-results > li + li { border-top: 1px solid var(--line); }
-.orglist-note { padding: 4px 2px; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.orglist-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 9px 10px; color: var(--ink); font: inherit; cursor: pointer; }
-button.orglist-row:hover:not(:disabled), .orglist-row.on { background: var(--bg); color: var(--ink); }
+.orglist-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 5px 8px; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+button.orglist-row:hover:not(:disabled), .orglist-row.on { background: var(--accent-soft); color: var(--ink); }
 .orglist-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.orglist-name { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
-.orglist-meta { font-size: 12px; color: var(--muted); }
-.orglist-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 999px; color: var(--muted); }
-.orglist-row:hover .orglist-mark, .orglist-row.on .orglist-mark { color: var(--accent); }
-.orglist-row.added .orglist-mark { background: var(--accent); color: #fff; }
+.orglist-name { line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orglist-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orglist-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--accent); }
+.orglist-row.added .orglist-mark { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (max-width: 800px) {
+  .orglist { height: auto; }
+  .orglist-panes { min-height: 0; }
+  .orglist-panes .cm-added { max-height: 120px; }
+  .orglist-find { max-height: 50vh; }
+}
 
 /* The filter's Avanzado tab: conditions in Cypher */
 .cy-tab { display: flex; flex-direction: column; gap: 12px; }
@@ -314,3 +306,4 @@ button.red-more:hover:not(:disabled) { background: none; color: var(--ink); }
 .red-pop .red-pages { margin-top: 8px; padding: 6px 0 0; background: none; border: 0; border-top: 1px solid #eef0f4; border-radius: 0; }
 .red-pop .red-pages .red-actions { margin-top: 4px; }
 .red-pop .red-pages + .red-actions, .red-pop .red-count + .red-actions { margin-top: 10px; }
+.red-line { margin: 0; font-size: 13px; color: #4b5563; font-variant-numeric: tabular-nums; }

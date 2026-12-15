@@ -62,7 +62,7 @@ export default function AskView({ t }) {
           <div ref={end} />
         </div>
         <form className="pbar ask-form" onSubmit={(e) => { e.preventDefault(); run() }}>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Pregunta sobre los documentos de este expediente…" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Pregunta sobre estos documentos…" />
           <button type="submit" disabled={busy || !q.trim()}>Preguntar</button>
         </form>
       </div>

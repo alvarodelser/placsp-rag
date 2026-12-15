@@ -119,7 +119,7 @@ function SearchBar({ query, onSearch }) {
       </div>
       <form className="pbar psearch" onSubmit={(e) => { e.preventDefault(); onSearch({ ...query, q }) }}>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar"
-          placeholder="Buscar por significado: «servicio de limpieza», «solvencia volumen de negocios», una empresa…" />
+          placeholder="Por significado: «limpieza», una empresa…" />
         {q && <button type="button" className="icon-btn" aria-label="Borrar" onClick={() => { setQ(''); onSearch({ ...query, q: '' }) }}><X size={16} /></button>}
         <button ref={btn} type="submit" className="pgo" style={scope ? { '--k': nodeInfo(node).color } : undefined}>
           {scope ? <><Icon size={15} /> {label}</> : <><Search size={15} /> Buscar</>}

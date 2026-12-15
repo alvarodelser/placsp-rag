@@ -11,7 +11,7 @@ const POP_W = 380
 /**
  * The filters in force, as one line: «Filtro A (3 condiciones) o Filtro B (1 condición) excepto Filtro C
  * (2 condiciones)». A filtro is one tab of the workspace (its colour is the tab's); its condiciones are what
- * it asks (Estado, CPV…, and how recently it was updated). Each filtro is its own button: a click opens that
+ * it asks (Estado, CPV…, and how recently it was updated). Each filtro is its own button: hovering it shows that
  * filtro's details under it, one line per condición; a line opens the workspace on that filtro and that tab.
  *
  * mode 'graph' (the network): only what applies there is counted; what does not is listed greyed with its
@@ -24,6 +24,12 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
   const [pos, setPos] = useState(null)
   const rootRef = useRef(null)
   const btnRefs = useRef([])
+  // Hover shows a filtro's details; leaving it (or the popover) hides them after a beat, so the pointer can
+  // cross the gap into the popover. A click or focus shows them too, for touch and the keyboard.
+  const timer = useRef(null)
+  const show = (i) => { clearTimeout(timer.current); setOpen(i) }
+  const hideSoon = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(null), 180) }
+  useEffect(() => () => clearTimeout(timer.current), [])
   useEffect(() => {
     if (open == null) return
     const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(null) }
@@ -42,7 +48,7 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
     setPos({ top: b.bottom - p.top + 6, left: Math.max(0, Math.min(b.left - p.left, p.width - w)) })
   }, [open])
 
-  const edit = (i, tab) => { setOpen(null); onEdit(i, tab) }
+  const edit = (i, tab) => { clearTimeout(timer.current); setOpen(null); onEdit(i, tab) }
   const count = (g) => (view === 'graph' ? criteriaOf(g).length - inapplicable('graph', g).length : conditionsOf(g, state).length)
 
   const g = open != null ? state.groups[open] : null  // gone when its filtro was removed
@@ -51,14 +57,14 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
     const items = groupItems(g)
     const cats = CAT_ORDER.filter((c) => items[c]?.length)
     const months = groupMonths(g, state)
-    const freshNa = notApplicable(view, 'updated')
     body = (
-      <div className="tally-pop" role="dialog" aria-label={`${groupName(open)}: condiciones`} style={pos || undefined}>
+      <div className="tally-pop" role="dialog" aria-label={`${groupName(open)}: condiciones`} style={pos || undefined}
+        onMouseEnter={() => show(open)} onMouseLeave={hideSoon}>
         <section className="tp-group" style={{ '--g': groupColor(open, state.groups) }}>
           <button type="button" className="tp-gname" onClick={() => edit(open, cats[0] || 'cpv')}>
             <span className="tally-dot" aria-hidden="true" />{groupName(open)}{g.negate && <span className="tp-neg"> excluye</span>}
           </button>
-          {!cats.length && !months && <p className="tp-empty">Sin condiciones: todos los contratos.</p>}
+          {!cats.length && (!months || view === 'graph') && <p className="tp-empty">Sin condiciones: todos los contratos.</p>}
           {cats.map((c) => {
             const vals = items[c].map(labelFor)
             const na = notApplicable(view, c, g)
@@ -69,7 +75,7 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
                 <button type="button" className="tp-row" onClick={() => edit(open, c)}>
                   <span className="tp-k">{CRITERION_LABELS[c] || c}
                     {pen != null && <span className="tp-soft"> ≈−{Math.round(pen * 100)}%</span>}
-                    {na && <span className="tp-na">{naShort(view)}</span>}
+                    {na && <span className="tp-na">{naShort(view, c, g)}</span>}
                   </span>
                   <span className="tp-v">{vals.slice(0, MAX_VALUES).join(', ')}{vals.length > MAX_VALUES && <span className="tp-more"> +{vals.length - MAX_VALUES}</span>}</span>
                 </button>
@@ -80,10 +86,10 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
               </div>
             )
           })}
-          {months > 0 && (
-            <div className={`tp-line${freshNa ? ' na' : ''}`} title={freshNa || undefined}>
+          {months > 0 && view !== 'graph' && (
+            <div className="tp-line">
               <button type="button" className="tp-row" onClick={() => edit(open, 'updated')}>
-                <span className="tp-k">Actualizado{freshNa && <span className="tp-na">{naShort(view)}</span>}</span>
+                <span className="tp-k">Actualizado</span>
                 <span className="tp-v">en los últimos {freshnessLabel(months)}</span>
               </button>
             </div>
@@ -94,13 +100,13 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
   }
 
   return (
-    <span className="tally" ref={rootRef}>
+    <span className="tally" ref={rootRef} onBlur={(e) => { if (!rootRef.current?.contains(e.relatedTarget)) setOpen(null) }}>
       {lead ?? <span className="tally-sep" aria-hidden="true">·</span>}
       {state.groups.map((gr, i) => (
         <span key={i} style={{ '--g': groupColor(i, state.groups) }}>
           {groupJoin(gr, i) && <span className="tally-or"> {groupJoin(gr, i)} </span>}
           <button type="button" className="tally-btn" ref={(el) => { btnRefs.current[i] = el }}
-            aria-expanded={open === i} aria-haspopup="dialog" onClick={() => setOpen(open === i ? null : i)}>
+            aria-expanded={open === i} aria-haspopup="dialog" onMouseEnter={() => show(i)} onMouseLeave={hideSoon} onFocus={() => show(i)} onClick={() => show(i)}>
             <span className="tally-dot" aria-hidden="true" /><b>{groupName(i)}</b> ({nCond(count(gr))})
           </button>
         </span>

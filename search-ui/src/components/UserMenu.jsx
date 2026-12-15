@@ -44,7 +44,7 @@ export default function UserMenu() {
           </div>
           <hr />
           <button type="button" role="menuitem" onClick={go('perfil')}><UserRound size={16} /> Mi perfil</button>
-          <button type="button" role="menuitem" onClick={go('suscripciones')}><Bell size={16} /> Suscripciones y emails</button>
+          <button type="button" role="menuitem" onClick={go('suscripciones')}><Bell size={16} /> Búsquedas guardadas y suscripciones</button>
           <button type="button" role="menuitem" onClick={go('guardadas')}><Bookmark size={16} /> Licitaciones guardadas</button>
           <hr />
           <button

@@ -294,10 +294,16 @@ button.pitem:hover:not(:disabled) { background: #fff; border-color: var(--line-2
 :is(.pilot, .tsheet) a.doc-link { color: var(--ink); }
 .tv-card.doc.is-link:hover a.doc-link { color: var(--accent); }
 
-/* Similar tenders: a grid of list items, dimmed while the next ones load. */
+/* Similar tenders: the search's result cards in one column that scrolls on its own, below the head; the
+   next ones load at its end. */
 .tv-sim-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.tv-sim { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; transition: opacity .15s; }
-.tv-sim.stale { opacity: .5; }
+.tv-simlist { max-height: calc(100vh - var(--head-h, 76px) - 150px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 0; padding: 2px 6px 2px 0; scroll-padding-top: 8px; transition: opacity .15s; }
+.tv-simlist.stale { opacity: .5; }
+.tv-simlist .card { margin: 0 0 10px; }
+.tv-simlist-end { display: flex; justify-content: center; padding: 8px 0 14px; }
+.tv-simlist-end .more { margin: 0; }
+.tv-simlist-end .loading-state { padding: 12px 0; }
 :is(.pilot, .tsheet) a.pitem { color: var(--ink); text-decoration: none; transition: border-color .12s; }
 :is(.pilot, .tsheet) a.pitem:hover { border-color: var(--line-2); text-decoration: none; }
 a.pitem:hover .pitem-name { color: var(--accent); }

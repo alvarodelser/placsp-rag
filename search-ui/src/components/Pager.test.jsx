@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import Pager, { pageList } from './Pager.jsx'
-import { paging } from '../App.jsx'
+import { paging, countText } from '../App.jsx'
 
 describe('pageList', () => {
   it('shows the ends and the neighbours with gaps', () => {
@@ -27,6 +27,15 @@ describe('paging', () => {
   it('keeps going on a capped ranked search', () => {
     const d = { total: 200, total_exact: false, offset: 195 }
     expect(paging(d, 15, 15).hasNext).toBe(true)
+  })
+})
+
+describe('countText', () => {
+  it('says how many contracts, «más de» when capped, nothing when unknown', () => {
+    expect(countText({ total: 12345 })).toBe('12.345 contratos')
+    expect(countText({ total: 1 })).toBe('1 contrato')
+    expect(countText({ total: 200, total_exact: false })).toBe('Más de 200 contratos')
+    expect(countText({ total: null })).toBe('')
   })
 })
 

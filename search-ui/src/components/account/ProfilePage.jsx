@@ -6,6 +6,7 @@ import { updateProfile, changePassword, logoutAll, deleteAccount, exportUrl } fr
 import { UserRound, Bell, KeyRound, Monitor, Download, Trash2, Check, LoaderCircle, Bookmark, Clock, Building2 } from '../../icons.js'
 import { formatDate, formatDateTime } from './schedule.js'
 import { goAccount } from './route.js'
+import ConfirmDialog from '../ConfirmDialog.jsx'
 
 function Section({ icon: Icon, title, desc, children, danger = false }) {
   return (
@@ -57,6 +58,7 @@ export default function ProfilePage() {
   const [nif, setNif] = useState(user?.company_nif || '')
   const pwAct = useAction()
   const sessAct = useAction()
+  const [confirmAll, setConfirmAll] = useState(false)
   const delAct = useAction()
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' })
   const [del, setDel] = useState({ open: false, password: '', confirm: '' })
@@ -93,7 +95,7 @@ export default function ProfilePage() {
     if (r) { setPw({ current: '', next: '', confirm: '' }); reloadUser().catch(() => {}) }
   }
   async function closeAll() {
-    if (!window.confirm('Se cerrará la sesión en todos los dispositivos, también en este. ¿Continuar?')) return
+    setConfirmAll(false)
     const r = await sessAct.run(() => logoutAll(), 'Sesiones cerradas')
     if (r) setUser(null)
   }
@@ -224,8 +226,13 @@ export default function ProfilePage() {
       <Section icon={Monitor} title="Sesiones" desc="Dispositivos con la sesión iniciada.">
         <div className="acc-inline">
           <span><b>{stats.sessions ?? '–'}</b> {stats.sessions === 1 ? 'sesión activa' : 'sesiones activas'}</span>
-          <button type="button" className="btn-ghost" onClick={closeAll} disabled={sessAct.busy}>Cerrar sesión en todos los dispositivos</button>
+          <button type="button" className="btn-ghost" onClick={() => setConfirmAll(true)} disabled={sessAct.busy}>Cerrar sesión en todos los dispositivos</button>
         </div>
+        {confirmAll && (
+          <ConfirmDialog title="¿Cerrar todas las sesiones?" confirmLabel="Cerrar sesiones" onConfirm={closeAll} onCancel={() => setConfirmAll(false)}>
+            Se cerrará la sesión en todos los dispositivos, también en este.
+          </ConfirmDialog>
+        )}
         <Status state={sessAct.state} />
       </Section>
 

@@ -24,7 +24,7 @@ const LIMIT = 3
 // A criterion that does not apply in this view (filters.notApplicable) is shown greyed, «no aplica en …»,
 // with the reason as its tooltip: it is kept, and applies again in the other view. `note` is how one that
 // applies is applied differently here (a flexible criterion is strict in the network).
-function CategoryGroup({ field, items, penalty, onRemove, label, na, note, view }) {
+function CategoryGroup({ field, items, penalty, onRemove, label, na, note, view, group }) {
   const [expanded, setExpanded] = useState(false)
   const visible = expanded ? items : items.slice(0, LIMIT)
   const extra = items.length - LIMIT
@@ -37,7 +37,7 @@ function CategoryGroup({ field, items, penalty, onRemove, label, na, note, view 
         {soft && !na && <span className="af-soft" title={note || `Flexible: si no se cumple, la puntuación baja un ${Math.round(penalty * 100)}%`}>
           ≈ {note ? 'obligatorio aquí' : `−${Math.round(penalty * 100)}%`}{note && <span className="sr-only"> {note}</span>}</span>}
         {!soft && note && <span className="af-note" title={note}>ⓘ<span className="sr-only"> {note}</span></span>}
-        {na && <span className="af-na">{naShort(view)}</span>}
+        {na && <span className="af-na">{naShort(view, field, group)}</span>}
       </span>
       <div className="af-items">
         {visible.map((e) => (
@@ -87,7 +87,6 @@ export default function ActiveFilters({
 }) {
   const graph = mode === 'graph'
   const view = graph ? 'graph' : 'search'
-  const freshNa = notApplicable(view, 'updated')
   const multi = state.groups.length > 1
   const m = groupMonths(state.groups.find((g) => !g.negate), state)  // the network's own screen; the search shows FilterTally
   // No criteria at all: no empty "Sin criterios" box on the search page, just the button.
@@ -117,7 +116,7 @@ export default function ActiveFilters({
                   </button>
                 )}
                 {cats.map((cat) => (
-                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.negate ? undefined : g.soft?.[cat]} view={view}
+                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.negate ? undefined : g.soft?.[cat]} view={view} group={g}
                     na={notApplicable(view, cat, g)} note={applyNote(view, cat, g)}
                     onRemove={(field, value) => onRemove(gi, field, value)} />
                 ))}
@@ -125,14 +124,6 @@ export default function ActiveFilters({
             </div>
           )
         })}
-        {graph && m > 0 && (
-          <div className="af-cond af-fresh-block">
-            <div className="af-group na" title={freshNa}>
-              <span className="af-cat"><History size={12} /> Última actualización <span className="af-na">{naShort(view)}</span></span>
-              <div className="af-items"><span className="af-chip">{m === 1 ? 'Último mes' : `Últimos ${freshnessLabel(m)}`}</span></div>
-            </div>
-          </div>
-        )}
         {!graph && <>
         <button type="button" className="af-add" onClick={onAddGroup}
           title={noFilters ? 'Filtra los contratos por categoría, lugar, estado, importe…'

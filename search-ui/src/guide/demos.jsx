@@ -5,7 +5,7 @@
 // digest email (search-api/digest.py) and the network's side panel (red/Details).
 // With «reducir movimiento», or `paused`, the hold frame shows, still.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bell, Bookmark, Euro, FileSignature, Layers, ListChecks, ListFilterPlus, LoaderCircle, MapPin, Search } from '../icons.js'
+import { Bell, Bookmark, Euro, FileSignature, Layers, ListChecks, LoaderCircle, MapPin, Search, Sparkles } from '../icons.js'
 import { INCLUDE_COLORS } from '../filters.js'
 
 const W = 480
@@ -203,7 +203,7 @@ function M1({ t }) {
       {rows.map((r, i) => {
         const lit = p(t, 2.1 + i * 0.35, 0.35)
         return (
-          <RCard key={i} top={66 + i * 64} h={60} score={r.s} badges={['Licitación', 'Servicios', 'En plazo']} style={enter(t, 1.5 + i * 0.12)}>
+          <RCard key={i} top={60 + i * 66} h={62} score={r.s} badges={['Licitación', 'Servicios', 'En plazo']} style={enter(t, 1.5 + i * 0.12)}>
             <span className="gd-rtitle">{r.parts.map(([w, hl], j) => (hl ? <mark key={j} className="gd-hl" style={{ backgroundSize: `${lit * 100}% 100%` }}>{w}</mark> : w))}</span>
             <span className="gd-rrow"><b>Órgano:</b> {r.org}</span>
           </RCard>
@@ -323,10 +323,9 @@ function M4({ t }) {
     <>
       <Workspace count={roll(t, 4.0, 0.6, 48210, 312)}>
         <div className="gd-search gd-nl" style={{ left: 12, top: 36, width: 424, height: 34 }}>
-          <ListFilterPlus size={14} className="gd-spark" aria-hidden="true" />
           <span className="gd-search-txt">{typed(t, 0.2, 1.3, text)}<i className="gd-caret" style={{ opacity: t < 1.5 ? 1 : 0 }} /></span>
           <span className={`gd-go${busy ? ' busy' : ''}`}>
-            {busy ? <LoaderCircle size={12} aria-hidden="true" style={{ transform: `rotate(${(t - 1.75) * 720}deg)` }} /> : <ListFilterPlus size={12} aria-hidden="true" />} Interpretar
+            {busy ? <LoaderCircle size={12} aria-hidden="true" style={{ transform: `rotate(${(t - 1.75) * 720}deg)` }} /> : <Sparkles size={12} aria-hidden="true" />} Interpretar
           </span>
         </div>
         <div className="gd-understood" style={{ left: 12, top: 76, ...enter(t, 2.3, 0.25, 4) }}>
@@ -362,6 +361,8 @@ function M5({ t, query }) {
   const fold = smooth(k01(t, 2.15, 0.45))
   const daily = t > 1.4
   const adj = t > 4.4
+  // At the end it is filed away: it slides off to the right, gathering speed, and the list is back.
+  const out = k01(t, 6.75, 0.45)
   return (
     <>
       <div className="gd-meta" style={{ left: 24, top: 18, width: 432 }}>
@@ -382,7 +383,9 @@ function M5({ t, query }) {
         <div className={`gd-field${daily ? ' on' : ''}`}><small>Avisos por email</small><span>{daily ? 'Cada día · 8:00' : 'Cada semana'}</span></div>
         <span className={`gd-btn${t > 2.0 && t < 2.3 ? ' down' : ''}`}>Guardar</span>
       </div>
-      <div className="gd-mail" style={{ left: 60, top: 6, width: 360, height: 248, ...enter(t, 2.9, 0.35, -14) }}>
+      <div className="gd-mail" style={out > 0
+        ? { left: 60, top: 6, width: 360, height: 248, opacity: 1 - out * out, transform: `translateX(${out * out * 220}px) rotate(${out * 3}deg)` }
+        : { left: 60, top: 6, width: 360, height: 248, ...enter(t, 2.9, 0.35, -14) }}>
         <div className="gd-mail-kick">Suscripción diaria · 3 novedades</div>
         <div className="gd-mail-title">{q}</div>
         <div className="gd-mail-sec" style={enter(t, 3.2, 0.25, 3)}>Nuevas publicaciones (2)</div>
@@ -470,40 +473,19 @@ function M6({ t }) {
   )
 }
 
-// Compact (a box narrower than COMPACT_MIN px, like the 240 px welcome box): the stage is seen through a 300×188 window that follows the
-// action, so the text stays readable instead of shrinking to half. `cam`: [time, x, y] of the window's centre
-// on the 480×260 scene, eased from one to the next. `short`: the caption, for the narrower bar.
-const CW = 300
-const CH = 188
-const COMPACT_MIN = 280
-
 export const DEMOS = {
-  M1: { C: M1, short: 'Otras palabras, erratas, idiomas', cam: [[0, 160, 94], [1.9, 160, 94], [2.5, 160, 160]], T: 6.2, caption: 'Por significado: otras palabras, erratas, otros idiomas', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
-  M2: { C: M2, short: 'Exige o solo prefiere', cam: [[0, 150, 100], [1.95, 150, 100], [2.25, 330, 170], [3.4, 330, 170], [3.6, 160, 160]], T: 6.6, caption: 'Exige un criterio, o solo prefiérelo', label: 'En el panel de filtros se pide un presupuesto de más de 100.000 €: quedan 310. Al hacerlo flexible vuelven las 1.240, y las que no lo cumplen bajan en la lista con su puntuación multiplicada por 0,70.' },
-  M3: { C: M3, short: 'Dos filtros, una lista', cam: [[0, 150, 100], [2.3, 150, 100], [2.8, 150, 150]], T: 5.6, caption: 'Dos filtros, una sola lista', label: 'Al añadir un segundo filtro, sus licitaciones se intercalan en la lista con su color; una que cumple los dos lleva ambas marcas.' },
-  M4: { C: M4, short: 'Dilo en una frase', cam: [[0, 160, 100], [1.3, 160, 100], [1.55, 310, 100], [2.25, 310, 100], [2.7, 175, 170]], T: 6.4, caption: 'Dilo en una frase y el filtro se rellena', label: 'La frase «obras en plazo en Madrid» se convierte en tres criterios, tipo, estado y ubicación, y la lista baja a 312 resultados.' },
-  M5: { C: M5, short: 'Lo nuevo y lo que cambia', cam: [[0, 300, 100], [0.6, 300, 100], [0.9, 240, 132], [2.6, 240, 132], [2.9, 210, 100], [3.8, 210, 100], [4.2, 210, 160]], T: 6.8, caption: 'Lo nuevo y lo que cambia, en tu email', label: 'Se guarda una búsqueda con avisos diarios; el email trae dos licitaciones nuevas y una que ha cambiado de estado: ahora está adjudicada.' },
-  M6: { C: M6, short: 'Quién gana con quién', cam: [[0, 150, 130], [3.9, 150, 130], [4.4, 330, 130]], T: 6.4, caption: 'Quién gana con quién, y por cuánto', label: 'Un órgano de contratación y las empresas a las que adjudica, del tamaño de lo adjudicado; al abrir la mayor se ve su ficha y aparecen sus otros órganos.' },
-}
-
-/** The window's top-left corner on the scene at time t (compact): the track's centres, eased, kept inside. */
-function camAt(t, cam) {
-  let [, x, y] = cam[0]
-  for (let i = 1; i < cam.length; i++) {
-    const [t0, x0, y0] = cam[i - 1]
-    const [t1, x1, y1] = cam[i]
-    if (t <= t0) break
-    const k = smooth(k01(t, t0, t1 - t0))
-    x = lerp(x0, x1, k)
-    y = lerp(y0, y1, k)
-  }
-  return [Math.max(0, Math.min(W - CW, x - CW / 2)), Math.max(0, Math.min(H - 40 - CH, y - CH / 2))]
+  M1: { C: M1, T: 6.2, caption: 'Por significado: otras palabras, erratas, otros idiomas', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
+  M2: { C: M2, T: 6.6, caption: 'Exige un criterio, o solo prefiérelo', label: 'En el panel de filtros se pide un presupuesto de más de 100.000 €: quedan 310. Al hacerlo flexible vuelven las 1.240, y las que no lo cumplen bajan en la lista con su puntuación multiplicada por 0,70.' },
+  M3: { C: M3, T: 5.6, caption: 'Dos filtros, una sola lista', label: 'Al añadir un segundo filtro, sus licitaciones se intercalan en la lista con su color; una que cumple los dos lleva ambas marcas.' },
+  M4: { C: M4, T: 6.4, caption: 'Dilo en una frase y el filtro se rellena', label: 'La frase «obras en plazo en Madrid» se convierte en tres criterios, tipo, estado y ubicación, y la lista baja a 312 resultados.' },
+  M5: { C: M5, T: 7.6, caption: 'Lo nuevo y lo que cambia, en tu email', label: 'Se guarda una búsqueda con avisos diarios; el email trae dos licitaciones nuevas y una que ha cambiado de estado: ahora está adjudicada.' },
+  M6: { C: M6, T: 6.4, caption: 'Quién gana con quién, y por cuánto', label: 'Un órgano de contratación y las empresas a las que adjudica, del tamaño de lo adjudicado; al abrir la mayor se ve su ficha y aparecen sus otros órganos.' },
 }
 
 /** A minidemo filling the width of its box. `paused`: shows the hold frame (the profile's cards until hovered).
- * `at`: shows that second of the loop, still (the gallery's scrubber, demos.html). `compact`: the small-box
- * version; by default, when the box is narrower than COMPACT_MIN. */
-export default function Demo({ id, query, paused = false, at = null, compact: forced }) {
+ * `at`: shows that second of the loop, still (the gallery's scrubber, demos.html). It scales with the box,
+ * smoothly, at any width: the whole scene, never a crop. */
+export default function Demo({ id, query, paused = false, at = null }) {
   const d = DEMOS[id]
   const box = useRef(null)
   const [bw, setBw] = useState(W)
@@ -523,24 +505,12 @@ export default function Demo({ id, query, paused = false, at = null, compact: fo
   if (!d) return null
   const { C } = d
   const fade = p(t, 0, 0.25) * (1 - p(t, d.T - 0.35, 0.3))
-  // One root that never changes, so the size watcher keeps watching the box when the layout switches.
-  const compact = forced ?? bw < COMPACT_MIN
-  const [x, y] = compact ? camAt(t, d.cam) : [0, 0]
   return (
-    <div className={`gd${compact ? ' compact' : ''}`} ref={box} role="img" aria-label={d.label}>
-      {compact ? (
-        <div className="gd-stage" style={{ width: CW, height: CH + 40, zoom: bw / CW }}>
-          <div className="gd-view">
-            <div className="gd-scene" style={{ opacity: fade, transform: `translate(${-x}px, ${-y}px)` }}><C t={t} query={query} /></div>
-          </div>
-          <div className="gd-cap">{d.short}</div>
-        </div>
-      ) : (
-        <div className="gd-stage" style={{ zoom: bw / W }}>
-          <div className="gd-scene" style={{ opacity: fade }}><C t={t} query={query} /></div>
-          <div className="gd-cap">{d.caption}</div>
-        </div>
-      )}
+    <div className="gd" ref={box} role="img" aria-label={d.label}>
+      <div className="gd-stage" style={{ zoom: bw / W }}>
+        <div className="gd-scene" style={{ opacity: fade }}><C t={t} query={query} /></div>
+        <div className="gd-cap">{d.caption}</div>
+      </div>
     </div>
   )
 }

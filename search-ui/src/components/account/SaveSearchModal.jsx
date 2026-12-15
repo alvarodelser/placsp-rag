@@ -9,6 +9,7 @@ import ScheduleFields from './ScheduleFields.jsx'
 import SearchSummary from './SearchSummary.jsx'
 import { DEFAULT_SCHEDULE, defaultName, scheduleText, summaryLines } from './schedule.js'
 import { goAccount } from './route.js'
+import { flyToProfile } from '../../flyToProfile.js'
 
 export function searchPayload(filters, terms) {
   const liveTerms = terms.filter((t) => t.text.trim())
@@ -29,9 +30,12 @@ export default function SaveSearchModal({ filters, terms, onClose }) {
 
   async function submit(e) {
     e.preventDefault()
+    const from = e.nativeEvent?.submitter || e.currentTarget.querySelector('button[type="submit"]')
     setBusy(true); setError(null)
     try {
-      setSaved(await createSearch({ name, ...schedule, ...payload }))
+      const created = await createSearch({ name, ...schedule, ...payload })
+      flyToProfile(from, 'busqueda')
+      setSaved(created)
     } catch (err) {
       setError(err.message)
     } finally {

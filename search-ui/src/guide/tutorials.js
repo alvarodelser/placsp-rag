@@ -67,6 +67,38 @@ const CRITERIA = [
 ].map(([label, tabLabel, title, body]) => ({ label, title, body, target: '.ws-body', before: tab(tabLabel) }))
 const NL_BOX = '.rws-words .ss-bar'
 
+// ── Tutorial 1, step 3: the filters, following the reader ──────────────────
+const activeTab = () => find('.ws-cat.on')?.textContent || ''
+/** Where the hand goes while the panel is open and nothing has changed: Ubicación first, then its map. */
+const UBICACION_TAB = () => (activeTab().includes('Ubicación') ? find(['.ws-view .spain-map', '.ws-view']) : byText('.ws-cat', 'Ubicación')())
+/** The figures each tab redraws as the reader chooses: the CPV counts, the map, the budget and date plots… */
+const DYNAMIC = '.ws-view .cm-count-pill, .ws-view .spain-map, .ws-view .density-svg, .ws-view .date-range svg, .ws-view .checks, .ws-view .sd-wrap, .ws-view .pa-wrap'
+/** What the panel shows the reader has chosen: the criteria badges and the count (null while it counts). */
+function panelSig() {
+  const count = find('.ws-foot-count')?.textContent || ''
+  if (!count || count.includes('Calculando')) return null
+  return [...document.querySelectorAll('.ws-panel .ws-badge')].map((b) => b.textContent).join(',') + '|' + count
+}
+/** closed → open (Ubicación) → picked («Ver resultados»); `own` when the reader went to a criterion of their own. */
+function filterStage(c, s) {
+  if (!c.filtersOpen) { s.sig = undefined; s.picked = false; return 'closed' }
+  const sig = panelSig()
+  if (sig != null) {
+    if (s.sig === undefined) s.sig = sig
+    else if (sig !== s.sig) s.picked = true
+  }
+  if (s.picked) return 'picked'
+  const tabNow = activeTab()
+  return tabNow.includes('CPV') || tabNow.includes('Ubicación') || !tabNow ? 'open' : 'own'
+}
+/** The criteria the card names, each a link that opens its tab (in the panel if open, else opening it). */
+const openTab = (id, label) => (c) => {
+  if (c.filtersOpen) click(byText('.ws-cat', label))
+  else c.actions.openFilters(id)
+}
+const FILTER_LINKS = [['nuts', 'Ubicación'], ['cpv', 'CPV'], ['budget', 'Presupuesto'], ['pub', 'Publicación'], ['status', 'Estado']]
+  .map(([id, label]) => ({ label: label === 'Publicación' ? 'Fechas' : label, act: openTab(id, label) }))
+
 export const TUTORIALS = [
   {
     id: 'primeros-pasos',
@@ -79,36 +111,46 @@ export const TUTORIALS = [
     steps: [
       {
         target: '.ss-bar',
-        title: 'Busca como lo dirías',
-        body: 'Buscamos por significado, no por palabras exactas: entendemos sinónimos, otros idiomas y erratas.',
-        task: 'escribe lo que ofrece tu empresa y pulsa Intro.',
+        title: 'Búsqueda de contratos',
+        body: 'Buscamos por significado: entendemos sinónimos, otros idiomas y erratas.',
+        task: 'escribe lo que ofrece tu empresa.',
         gesture: { kind: 'type', at: '.ss-bar input' },
         busy: SEARCHING,
+        // «Hazlo por mí» (gray) searches this; «Buscar» searches what the reader typed, and is blue only then.
         chip: (c) => ({ text: suggested(c), why: c?.suggestions?.generic === false ? c.suggestions.searches?.[0]?.why : null }),
+        typed: () => find('.ss-bar input')?.value?.trim() || '',
         done: (c, s) => !!c.term && c.term !== s.term && c.status === 'done',
       },
       {
-        target: ['.results .card .pliegos-btn', '.results .card'],
+        // A reading step: the first result lit whole, nothing asked of it. The reader may open it or not.
+        target: '.results .card',
+        dim: false,
         before: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
-        title: (c) => (c.total == null ? 'Estas licitaciones encajan'
-          : `${c.totalExact ? '' : 'Más de '}${nf(c.total)} licitaciones encajan con «${c.term}»`),
-        body: 'Ordenadas por parecido con lo que buscas. Abre los pliegos de una: criterios de adjudicación, solvencia y garantías, como los publica la plataforma, sin buscar el PDF.',
-        task: 'abre los pliegos de la que más te interese.',
-        gesture: { kind: 'click', at: '.results .card .pliegos-btn' },
+        title: 'Resultados',
+        body: (c) => (c.total == null ? 'Ordenadas por similitud semántica a tu búsqueda.'
+          : `${c.totalExact ? '' : 'Más de '}${nf(c.total)} licitaciones encajan con «${c.term}», ordenadas por similitud semántica a tu búsqueda.`),
         busy: SEARCHING,
-        done: () => exists('.pliegos-modal'),
-        doIt: () => click('.results .card .pliegos-btn'),
-        canDoIt: () => exists('.results .card .pliegos-btn'),
+        ack: 'Siguiente',
       },
       {
+        // Three stages, the hand following the reader: the Filtros button, then Ubicación (or any criterion they
+        // pick from the links), then «Ver resultados» once something changed. The count and the tab's own
+        // figures pulse as they update.
         target: ['.ws-panel', '.filtros-btn'],
-        before: () => document.querySelector('.pliegos-modal-backdrop .close-btn')?.click(),
+        dim: false,
         optional: true,
         skip: 'Así está bien',
-        title: 'Ya ves solo lo que está abierto',
-        body: 'Partimos de licitaciones en plazo y anuncios previos, de la más reciente a la más antigua. Afina por ubicación, CPV, presupuesto o fechas.',
-        task: (c) => (province(c) ? `si quieres, filtra por ${province(c).name}.` : 'si quieres, filtra por tu provincia.'),
-        gesture: { kind: 'click', at: '.filtros-btn' },
+        title: 'Filtros',
+        body: 'Ya te hemos filtrado las licitaciones en plazo. Puedes cambiarlo o afinar por:',
+        links: FILTER_LINKS,
+        stage: filterStage,
+        stages: {
+          closed: { task: 'abre el panel de filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
+          open: { task: 'elige una ubicación, o cualquier criterio de la izquierda.', gesture: { kind: 'click', at: UBICACION_TAB } },
+          own: { task: 'elige lo que quieras: el recuento de abajo te dice cuántas quedan.', gesture: null },
+          picked: { task: 'el recuento ya cuenta tu filtro. Pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' } },
+        },
+        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
         marks: 'filtered',
         busy: SEARCHING,
         done: (c, s) => !c.filtersOpen && key(c.filters) !== s.filtersKey,
@@ -117,15 +159,16 @@ export const TUTORIALS = [
         doIt: (c) => c.actions.applyFilters(withNuts(c.filters, province(c).nuts)),
       },
       {
+        // Never forced: the bookmark is lit, the page stays as it is, and «Finalizar» ends the tour either way.
         target: '.results .card .relgutter.save',
-        optional: true,
-        skip: 'Ahora no',
-        title: 'Guarda las que vas a preparar',
-        body: 'Quedan en tu perfil, en Guardadas.',
-        task: 'pulsa el marcador de una licitación.',
+        dim: false,
+        title: 'Guardar',
+        body: 'Guarda las que vas a preparar: quedan en tu perfil.',
+        task: 'si quieres, pulsa el marcador de una.',
         gesture: { kind: 'click' },
         marks: 'saved',
         done: (c, s) => c.savedCount > s.savedCount,
+        ack: 'Finalizar',
       },
     ],
   },

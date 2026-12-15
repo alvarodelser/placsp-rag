@@ -1,4 +1,4 @@
-// App and the network share one filter: what RedApp gets in `host`, and the
+// App and the network keep a filter each: what RedApp gets in `host` (no filter), and the
 // «Interpretar» box of the search's filter screen. RedApp is stood in for, to read its `host`.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
@@ -32,23 +32,25 @@ async function toRed() {
   await act(async () => { window.location.hash = '#/red'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
 }
 
-describe('App shares its filter with the network', () => {
-  it('gives the network the filter in force, follows its changes, and comes back narrowed to a company', async () => {
+describe('App and the network, each with its own filter', () => {
+  it('keeps the search\'s filter from the network, and comes back narrowed to a company from the default', async () => {
     render(<App />)
     await screen.findByText(/Sin resultados/)
-    await toRed()
-    expect(seen.host.filter.groups[0].status).toEqual(['PUB', 'PRE'])
-    const before = searches().length
-    await act(async () => { seen.host.setFilter((f) => ({ ...f, groups: [{ ...f.groups[0], cpv: ['45000000'] }] })) })
-    expect(searches().length).toBe(before)                                   // not while the network is shown
-    await act(async () => { window.location.hash = ''; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-    await waitFor(() => expect(searches().length).toBe(before + 1))           // the search follows when shown
-    expect(lastFilter().groups[0].cpv).toEqual(['45000000'])
+    // The search's own filter: works in plazo (from a sentence), applied.
+    fireEvent.click(screen.getByRole('button', { name: /^Filtros/ }))
+    const dialog = await screen.findByRole('dialog', { name: /filtros/i })
+    const box = within(dialog).getByRole('searchbox', { name: /con palabras/ })
+    fireEvent.change(box, { target: { value: 'obras de ascensores en plazo' } })
+    await act(async () => { fireEvent.submit(box.closest('form')) })
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Ver resultados' })) })
+    await waitFor(() => expect(lastFilter().groups[0].contract_type).toEqual(['3']))
 
     await toRed()
+    expect(seen.host.filter).toBeUndefined()                                  // the network keeps its own
+    expect(seen.host.setFilter).toBeUndefined()
     await act(async () => { seen.host.showTenders({ kind: 'company', id: 'B1', name: 'LIMPIEZAS SA' }) })
     expect(window.location.hash).toBe('')
-    await waitFor(() => expect(lastFilter().groups[0]).toEqual({ cpv: ['45000000'], company: ['B1'] }))
+    await waitFor(() => expect(lastFilter().groups[0]).toEqual({ company: ['B1'] }))   // not the search's obras
     expect(lastFilter().updated_from).toBeUndefined()                         // its awards can be old
   })
 

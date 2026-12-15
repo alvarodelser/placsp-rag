@@ -88,7 +88,7 @@ describe('graph model', () => {
     expect(won.color).toBe('#475569'); expect(won.dash).toBeUndefined()
     for (const o of ['lost', 'excluded', 'unknown', undefined]) {
       const s = linkStyle({ rel: 'PARTICIPATED', outcome: o })
-      expect(s.color).toBe('#94a3b8'); expect(s.dash?.length).toBe(2); expect(s.width).toBeLessThan(won.width)
+      expect(s.color).toBe('#94a3b8'); expect(s.dash?.length).toBe(2); expect(s.width).toBe(won.width)
     }
     for (const rel of ['TENDERED', 'HAS_LOT']) expect(linkStyle({ rel })).toMatchObject({ color: '#cbd5e1' })
     expect(linkStyle({ rel: 'TENDERED' }).width).toBeLessThan(linkStyle({ rel: 'PARTICIPATED' }).width)
@@ -250,7 +250,7 @@ describe('RedApp', () => {
     const pop = screen.getByRole('dialog', { name: 'Contrato: Limpieza de colegios' })
     expect(within(pop).getByRole('link', { name: /Ver la licitación/ })).toHaveAttribute('href', '#/licitacion/c1')
     expect(within(pop).queryByRole('button', { name: /LIMPIEZAS SL/ })).toBeNull()
-    fireEvent.click(within(pop).getByRole('button', { name: /3 vínculos en la red/ }))
+    fireEvent.click(within(pop).getByRole('button', { name: /Vínculos 3/ }))
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', limit: 20, offset: 0, sort: 'recent', bidders: 'winners', view: 'contracts' }))
     expect(screen.queryByRole('checkbox', { name: /licitadores/i })).toBeNull()      // bidders are always drawn
     expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. Adjudicataria\. Seleccionar/ })).toBeInTheDocument()
@@ -294,8 +294,10 @@ describe('RedApp', () => {
     for (const tab of ['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presupuesto', 'Tipo', 'Procedimiento', 'Avanzado']) {
       expect(within(dialog).getByRole('button', { name: new RegExp(`^${tab}`) })).toBeInTheDocument()
     }
-    expect(within(dialog).getByRole('button', { name: /^Estado.*no aplica/ }))        // the graph only holds awarded contracts
-      .toHaveAttribute('title', expect.stringMatching(/solo tiene contratos adjudicados/))
+    for (const tab of ['Estado', 'Resultado', 'Presentación', 'Última actualización']) {   // the graph only holds awarded contracts
+      expect(within(dialog).queryByRole('button', { name: new RegExp(`^${tab}`) })).toBeNull()
+    }
+    expect(within(dialog).queryByRole('radiogroup', { name: 'Para qué es el filtro' })).toBeNull()
     expect(within(dialog).queryByText('Obligatorio')).toBeNull()
 
     const box = within(dialog).getByRole('searchbox', { name: /con palabras/ })
@@ -318,33 +320,16 @@ describe('RedApp', () => {
 
     expect(within(dialog).queryByRole('button', { name: /^Competencia/ })).toBeNull()
 
-    // By hand: single bidder (a Cypher condition in Avanzado), list authorities.
+    // By hand: single bidder (a Cypher condition in Avanzado), applied to the network.
     fireEvent.click(screen.getByRole('button', { name: /Filtros/ }))
     const d2 = screen.getByRole('dialog', { name: 'Filtros de la red' })
     fireEvent.click(within(d2).getByRole('button', { name: /^Avanzado/ }))
     fireEvent.click(within(d2).getByRole('button', { name: 'Un solo licitador' }))
-    fireEvent.click(within(d2).getByRole('radio', { name: /Órganos/ }))
-    await act(async () => { fireEvent.click(within(d2).getByRole('button', { name: 'Listar órganos' })) })
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ entity: 'authority', ...SOLO_F, award_from: '2025-01-01', authority_name: 'madrid' }), 50)
-    expect(await screen.findByText('Ayuntamiento de Madrid')).toBeInTheDocument()
-    expect(screen.getAllByText('Un solo licitador').length).toBeGreaterThan(0)
+    await act(async () => { fireEvent.click(within(d2).getByRole('button', { name: 'Aplicar a la red' })) })
+    expect(screen.queryByRole('dialog', { name: 'Filtros de la red' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filtro A (2 condiciones)' })).toBeInTheDocument()
   })
-  it('draws with the filter the host shares, and edits it through the host', async () => {
-    const { neighbourhood } = await import('./redApi.js')
-    window.location.hash = '#/red'
-    const { default: RedApp } = await import('./RedApp.jsx')
-    const shared = { ...EMPTY_GRAPH_FILTER, groups: [{ ...EMPTY_GRAPH_FILTER.groups[0], cypher: SOLO_F.cypher }] }
-    const setFilter = vi.fn()
-    const host = { active: false, filter: shared, setFilter }
-    await act(async () => { render(<RedApp host={host} />) })
-    neighbourhood.mockClear()
-    await act(async () => { window.location.hash = redHref('contract', 'c1'); window.dispatchEvent(new HashChangeEvent('hashchange')) })
-    await waitFor(() => expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', filter: SOLO_F })))
-    fireEvent.click(screen.getByRole('button', { name: /Filtro A/ }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).getByRole('button', { name: /^Quitar/ }))
-    expect(setFilter).toHaveBeenCalled()
-  })
-  it('keeps the filter when arriving from outside the network: it is the one shared with the search', async () => {
+  it('keeps its own filter when arriving from outside the network', async () => {
     const { neighbourhood } = await import('./redApi.js')
     window.location.hash = '#/red'
     const { default: RedApp } = await import('./RedApp.jsx')
@@ -619,13 +604,9 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp host={{ active: false, showTenders }} />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
+    expect(screen.queryByText(/de 30 contratos/)).toBeNull()                                // the node's popup is short: paging is on its "+N"
+    pick(/^\+10 contratos/)
     expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '20 de 30 contratos')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /vínculos en la red/ }))
-
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+10 más' })) })
-    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 20, sort: 'recent' }))
-    expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '30 de 30 contratos')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /más$/ })).toBeNull()
 
     // Another order: the first page again, in it
     fireEvent.click(screen.getByRole('button', { name: /^Orden/ }))
@@ -638,6 +619,13 @@ describe('RedApp pages, views and kinds', () => {
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 50 }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Añadir Contrato 25 a la red' })) })
     expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '21 de 30 contratos')).toBeInTheDocument()
+
+    // The rest: the "+N" goes with the last page
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+9 más' })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 20, sort: 'amount' }))
+    expect(screen.queryByRole('heading', { level: 2, name: /^\+\d+ contratos/ })).toBeNull()
+    pick(/^Ayuntamiento de Madrid$/)
+    fireEvent.click(screen.getByRole('button', { name: /^Vínculos/ }))
 
     // Its tenders in the search
     fireEvent.click(screen.getByRole('button', { name: /Ver sus licitaciones/ }))
@@ -657,7 +645,7 @@ describe('RedApp pages, views and kinds', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. 4 contratos · 2 adjudicados/ })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'La relación entre Ayuntamiento de Madrid y LIMPIEZAS SL' }))
     expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid y LIMPIEZAS SL' })).toBeInTheDocument()
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Ver los contratos entre ambos/ })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Contratos entre ambos/ })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'contracts', filter: { company_nifs: ['B1'] } }))
   })
 
@@ -667,26 +655,31 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: /vínculos en la red/ }))
-    // the first contract left one bidder out: its card says so and loads them all
-    fireEvent.click(screen.getAllByRole('button', { name: /^Contrato 0\./ })[0])
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mostrar todos' })) })
+    // the first contract left one bidder out: its popup says so and loads them all
+    pick(/^Contrato 0$/)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '1 licitador' })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'k0', bidders: 'all' }))
   })
 })
 
+// Goes round the map with the keyboard until the popup is that node's.
+function pick(name, key = 'ArrowLeft') {
+  const c = screen.getByRole('application')
+  for (let i = 0; i < 80 && !screen.queryByRole('heading', { level: 2, name }); i++) fireEvent.keyDown(c, { key })
+  expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument()
+}
+
 describe('the popup\'s facts', () => {
-  it('says a contract in a few words: expediente, state, type and amount', () => {
+  it('says a contract in one line: state, amount and expediente', () => {
     const n = { kind: 'contract', key: 'c9', name: 'Limpieza', expediente: 'EXP-9', amount: 900 }
-    expect(keyFacts(n, null)).toEqual(['Exp. EXP-9', expect.stringMatching(/900/)])
-    const d = { kind: 'contract', id: 'c9', expediente: 'EXP-9', contract_type_code: '2', status_code: 'RES', budget_amount: 1000, awarded: 30 }
-    expect(keyFacts(n, d)).toEqual(['Exp. EXP-9', expect.any(String), 'Servicios', expect.stringMatching(/30/)])
+    expect(keyFacts(n, null)).toMatch(/^900.* · Exp\. EXP-9$/)
+    const d = { kind: 'contract', id: 'c9', expediente: 'EXP-9', status_code: 'RES', budget_amount: 1000, awarded: 30 }
+    expect(keyFacts(n, d)).toMatch(/^\S.* · 30.* · Exp\. EXP-9$/)
   })
 
-  it('says an organization\'s totals: contracts or wins, amount and period', () => {
-    expect(keyFacts({ kind: 'company', key: 'B2', name: 'SER SA' }, { won: 4, took_part: 9, awarded: 5000 }))
-      .toEqual(['NIF B2', '4 ganados de 9', expect.stringMatching(/ ganados$/)])
+  it('says an organization\'s totals in one line', () => {
+    expect(keyFacts({ kind: 'company', key: 'B2', name: 'SER SA' }, { won: 4, took_part: 9, awarded: 5000 })).toMatch(/^4 ganados de 9 · 5000/)
     expect(keyFacts({ kind: 'authority', key: 'L1', name: 'Ay' }, { contracts: 3, awarded: 10, first: '2021-01-01', last: '2025-02-01' }))
-      .toEqual(['3 contratos', expect.stringMatching(/adjudicados/), '2021–2025'])
+      .toMatch(/^3 contratos · 10.* · 2021–2025$/)
   })
 })

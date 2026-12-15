@@ -60,58 +60,93 @@ describe('welcome', () => {
     api.getGuide.mockResolvedValue({ state: {} })
     render(<GuideProvider><Host /></GuideProvider>)
     fireEvent.click(await screen.findByRole('button', { name: 'Empezar · 1 min' }))
-    expect(await screen.findByText('Busca como lo dirías')).toBeInTheDocument()
+    expect(await screen.findByText('Búsqueda de contratos')).toBeInTheDocument()
     expect(screen.getByText('Paso 1 de 4')).toBeInTheDocument()
     expect(api.putGuide).toHaveBeenCalledWith(expect.objectContaining({ welcome: 'started' }))
   })
 })
 
 describe('the welcome tour', () => {
-  it('suggests the company search, runs it, and moves on to the results with their count', async () => {
+  it('«Hazlo por mí» runs the company search; «Buscar» waits gray for the reader’s own words', async () => {
+    const bar = document.createElement('form')
+    bar.className = 'ss-bar'
+    bar.innerHTML = '<input />'
+    bar.getBoundingClientRect = () => ({ top: 0, left: 0, width: 300, height: 40, bottom: 40, right: 300 })
+    bar.querySelector('input').getBoundingClientRect = bar.getBoundingClientRect
+    document.body.appendChild(bar)
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
     expect(await screen.findByText(/Sugerida para tu empresa: 3 lotes ganados con este CPV/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '«limpieza de colegios públicos»' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
-    expect(await screen.findByText('1234 licitaciones encajan con «limpieza de colegios públicos»')).toBeInTheDocument()
+    expect(screen.getByText(/Hazlo por mí busca «limpieza de colegios públicos»/)).toBeInTheDocument()
+    const buscar = screen.getByRole('button', { name: 'Buscar' })
+    expect(buscar).toBeDisabled()
+    expect(buscar).toHaveClass('is-off')
+    bar.querySelector('input').value = 'limpieza viaria'
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Buscar' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Hazlo por mí' }))
+    expect(await screen.findByText(/1234 licitaciones encajan con «limpieza de colegios públicos», ordenadas por similitud semántica/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Paso 2 de 4\s*Resultados/ })).toBeInTheDocument()
+    bar.remove()
   })
 
   it('says «Más de» when the total is not exact', async () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
-    await screen.findByText('Busca como lo dirías')
+    await screen.findByText('Búsqueda de contratos')
     act(() => setApp((c) => ({ ...c, term: 'obras', total: 200, totalExact: false })))
-    expect(await screen.findByText('Más de 200 licitaciones encajan con «obras»')).toBeInTheDocument()
+    expect(await screen.findByText(/Más de 200 licitaciones encajan con «obras»/)).toBeInTheDocument()
   })
 
-  it('lets optional steps be skipped and ends on the showcase', async () => {
+  it('walks results → filtros → guardar without forcing anything, and ends on one next step', async () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
-    await screen.findByText('Busca como lo dirías')
+    await screen.findByText('Búsqueda de contratos')
     act(() => setApp((c) => ({ ...c, term: 'obras' })))
     await screen.findByText(/encajan con «obras»/)
-    // Step 2 waits for the pliegos to open; jump past it as the reader would by opening one.
-    const modal = document.createElement('div')
-    modal.className = 'pliegos-modal'
-    modal.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 100 })
-    document.body.appendChild(modal)
-    expect(await screen.findByText('Ya ves solo lo que está abierto')).toBeInTheDocument()
-    modal.remove()
-    expect(screen.getByRole('button', { name: 'Filtrar por Madrid' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    expect(await screen.findByText(/Ya te hemos filtrado las licitaciones en plazo/)).toBeInTheDocument()
+    expect(screen.getByText(/abre el panel de filtros/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ubicación' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Filtrar por Madrid' })).toHaveClass('gt-quiet')
     fireEvent.click(screen.getByRole('button', { name: 'Así está bien' }))
-    expect(await screen.findByText('Guarda las que vas a preparar')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /Paso 4 de 4\s*Guardar/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Finalizar' })).toBeInTheDocument()
     act(() => setApp((c) => ({ ...c, savedCount: 1 })))
-    expect(await screen.findByText('Esto es lo básico. Hay más:')).toBeInTheDocument()
+    expect(await screen.findByText('Ya tienes lo básico')).toBeInTheDocument()
     expect(screen.getByText(/Tienes licitaciones guardadas/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Recibir avisos de «obras»' })).toBeInTheDocument()
+    expect(document.querySelectorAll('.gt-final .gd')).toHaveLength(1)
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
     expect(api.putGuide).toHaveBeenCalledWith(expect.objectContaining({ done: { 'primeros-pasos': expect.any(String) } }))
+  })
+
+  it('«Finalizar» ends the tour without saving anything', async () => {
+    render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start primeros-pasos'))
+    await screen.findByText('Búsqueda de contratos')
+    act(() => setApp((c) => ({ ...c, term: 'obras' })))
+    fireEvent.click(await screen.findByRole('button', { name: 'Siguiente' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Así está bien' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar' }))
+    expect(await screen.findByText('Ya tienes lo básico')).toBeInTheDocument()
+  })
+
+  it('steps aside while the reader is on another page, and offers the way back', async () => {
+    render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start primeros-pasos'))
+    await screen.findByText('Búsqueda de contratos')
+    act(() => setApp((c) => ({ ...c, page: 'licitacion' })))
+    expect(await screen.findByText('Recorrido de bienvenida: en pausa')).toBeInTheDocument()
+    expect(screen.queryByText('Búsqueda de contratos')).toBeNull()
+    act(() => setApp((c) => ({ ...c, page: 'search' })))
+    expect(await screen.findByText('Búsqueda de contratos')).toBeInTheDocument()
   })
 
   it('«Salir del recorrido» closes it and says once where to take it up again', async () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
     fireEvent.click(await screen.findByRole('button', { name: 'Salir del recorrido' }))
-    expect(screen.queryByText('Busca como lo dirías')).toBeNull()
+    expect(screen.queryByText('Búsqueda de contratos')).toBeNull()
     expect(screen.getByRole('status')).toHaveTextContent('Puedes retomarlo en Perfil › Guía y tutoriales.')
     expect(api.putGuide).toHaveBeenCalledWith(expect.objectContaining({ exitNotice: 1 }))
   })
@@ -121,7 +156,7 @@ describe('the step card', () => {
   it('puts the step and its title on one line and the action at the foot, with a spinner while searching', async () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
-    const title = await screen.findByRole('heading', { name: /Paso 1 de 4\s*Busca como lo dirías/ })
+    const title = await screen.findByRole('heading', { name: /Paso 1 de 4\s*Búsqueda de contratos/ })
     expect(title).toBeInTheDocument()
     expect(screen.getByText('Tu turno:')).toBeInTheDocument()
     act(() => setApp((c) => ({ ...c, status: 'loading' })))
@@ -161,13 +196,24 @@ describe('the Red tutorial', () => {
 })
 
 describe('Perfil › Guía y tutoriales', () => {
-  it('lists the tutorials by topic with their state, and has no reset', async () => {
-    api.getGuide.mockResolvedValue({ state: { welcome: 'started', done: { filtros: '2026-12-01' } } })
+  it('lists the tutorials by topic, shows which are done, and folds a topic', async () => {
+    localStorage.removeItem('guide.folded')
+    api.getGuide.mockResolvedValue({ state: { welcome: 'started', done: { filtros: '2026-12-01', 'varios-filtros': '2026-12-02' } } })
     render(<GuideProvider><Host initial={{ page: 'account' }} /><GuidePage /></GuideProvider>)
     expect(await screen.findByText('Recorrido de bienvenida')).toBeInTheDocument()
-    expect(screen.getByText('sin hacer', { exact: false })).toBeInTheDocument()
-    for (const t of TUTORIALS.slice(1)) expect(screen.getByRole('heading', { level: 4, name: t.title })).toBeInTheDocument()
-    expect(screen.getAllByText('Visto')).toHaveLength(1)
+    expect(screen.getByText('2 de 6')).toBeInTheDocument()
+    // Empezar and Red are open; Filtros, all done, starts folded.
+    const filtros = screen.getByRole('button', { name: /Filtros/ })
+    expect(filtros).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('heading', { level: 4, name: 'Varios filtros a la vez' })).toBeNull()
+    fireEvent.click(filtros)
+    expect(filtros).toHaveAttribute('aria-expanded', 'true')
+    for (const t of TUTORIALS) expect(screen.getByRole('heading', { level: 4, name: t.title })).toBeInTheDocument()
+    expect(screen.getAllByText('Hecho')).toHaveLength(2)
+    expect(screen.getByText(/hecho el 1 de diciembre/)).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('guide.folded'))).toEqual({ filtros: true })
+    fireEvent.click(screen.getByRole('button', { name: /Empezar/ , expanded: true }))
+    expect(screen.queryByRole('heading', { level: 4, name: 'Autofiltros' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reiniciar' })).toBeNull()
   })
 })

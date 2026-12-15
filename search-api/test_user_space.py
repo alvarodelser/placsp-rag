@@ -1,5 +1,6 @@
 """User space: profile and account endpoints, saved searches, subscription digests."""
 import importlib
+from urllib.parse import unquote
 import json
 from datetime import datetime, timezone
 
@@ -334,6 +335,7 @@ def test_email_format_preview(env):
     client, _, _ = env
     r = client.get("/api/users/me/emails/preview", params={"kind": "search", "prefs": json.dumps({"links": "placsp"})})
     assert r.status_code == 200 and r.headers["x-email-sample"] == "1" and "Servicio de limpieza" in r.text
+    assert unquote(r.headers["x-email-subject"]) == "3 licitaciones nuevas · Limpieza de edificios"
     r = client.get("/api/users/me/emails/preview", params={"kind": "saved"})
     assert "Tus licitaciones guardadas" in r.text and "Adjudicada" in r.text
     assert client.get("/api/users/me/emails/preview", params={"prefs": "{bad"}).status_code == 422
@@ -361,11 +363,18 @@ def test_licitacion_by_index_id_or_syndication_id(env, monkeypatch):
 def test_similar_leaves_itself_out_and_can_keep_open_ones(env, monkeypatch):
     client, _, api = env
     seen = []
-    monkeypatch.setattr(api, "_run_get", lambda gql: seen.append(gql) or ([{"_id": "b", "title": "B", "content": "long"}], None))
+    monkeypatch.setattr(api, "_run_get", lambda gql: seen.append(gql) or (
+        [{"_id": "b", "title": "B", "content": " long " + "x" * 500, "_score": None, "_distance": 0.125}], None))
     uid = "0b6e7f5e-1d2c-5a3b-9c4d-1e2f3a4b5c6d"
-    r = client.get(f"/api/licitacion/{uid}/similar", params={"open": "true", "limit": 3})
-    assert r.json() == {"results": [{"_id": "b", "title": "B"}]}
-    assert f'nearObject: {{ id: "{uid}" }}' in seen[0] and "NotEqual" in seen[0] and '"PUB"' in seen[0] and "limit: 3" in seen[0]
+    r = client.get(f"/api/licitacion/{uid}/similar", params={"open": "true", "limit": 1})
+    hit = r.json()["results"][0]
+    assert hit["_id"] == "b" and hit["_similarity"] == 0.875 and len(hit["content"]) == 400 and "_score" not in hit
+    assert r.json()["more"] is True   # a full page: there may be more
+    assert f'nearObject: {{ id: "{uid}" }}' in seen[0] and "NotEqual" in seen[0] and '"PUB"' in seen[0]
+    assert "limit: 1, offset: 0" in seen[0]
+    r = client.get(f"/api/licitacion/{uid}/similar", params={"limit": 30, "offset": 100})
+    assert "limit: 20, offset: 100" in seen[1] and r.json()["more"] is False   # SIMILAR_MAX caps the scroll
+    assert client.get(f"/api/licitacion/{uid}/similar", params={"offset": 120}).json() == {"results": [], "more": False}
 
 
 # ── Saved alerts ───────────────────────────────────────────────────────────

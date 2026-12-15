@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import FilterTally from './FilterTally.jsx'
 import { EMPTY, EMPTY_GROUP } from '../filters.js'
 
@@ -43,5 +43,22 @@ describe('FilterTally', () => {
     expect(pop).toHaveTextContent('no aplica en la red')
     fireEvent.click(screen.getByRole('button', { name: 'Quitar Órgano' }))
     expect(onRemove).toHaveBeenCalledWith(0, 'authority', ['X'])
+  })
+
+  it('shows a filtro on hover and hides it a beat after the pointer leaves', () => {
+    vi.useFakeTimers()
+    const state = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }, { ...EMPTY_GROUP, authority: ['X'] }] }
+    render(<FilterTally state={state} onEdit={() => {}} />)
+    const a = screen.getByRole('button', { name: /Filtro A/ })
+    fireEvent.mouseEnter(a)
+    expect(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).toBeInTheDocument()
+    fireEvent.mouseLeave(a)
+    fireEvent.mouseEnter(screen.getByRole('dialog'))                       // into the popover: it stays
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).toBeInTheDocument()
+    fireEvent.mouseLeave(screen.getByRole('dialog'))
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    vi.useRealTimers()
   })
 })

@@ -11,13 +11,13 @@
 // matches from what the other groups (and the terms) return — (A o B) excepto C. Always strict.
 // The API receives the whole thing as one JSON `filter` param (search-api/filters.py).
 //
-// One filter, two views: «el filtro dice qué contratos; la vista dice lista o red». The same state drives
-// the tender search (view "search") and the contracting network (view "graph", red/model.js turns it into a
-// graph_filter). Some criteria only mean something in one of them — the network holds awarded contracts
-// only, so no state, result, deadline or PLACSP freshness; Cypher conditions run on the graph — and
-// notApplicable() says which and why: the screens grey them out with that reason, never hide or drop them,
-// so switching view keeps everything. Soft criteria exist in the search only (it scores); the network
-// cannot score, so there a flexible criterion is applied as strict (softNote says so).
+// Two views, two filters: the tender search (view "search") and the contracting network (view "graph",
+// red/model.js turns it into a graph_filter) each keep their own state in this shape. Some criteria only
+// mean something in one of them — the network holds awarded contracts only, so no state, result, deadline
+// or PLACSP freshness; Cypher conditions run on the graph only — and a view does not show those tabs at all
+// (shownIn). Inside licitaciones, some criteria depend on the Estado filter (STATUS_RULES): an award date
+// or a result only exist once a tender is closed; a deadline or a recent update only matter while it is
+// open. notApplicable() says why one does not apply: the screens grey it out and the search leaves it out.
 
 // Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
 export const DEFAULT_UPDATED_MONTHS = 4
@@ -40,6 +40,7 @@ export const EMPTY = { groups: [EMPTY_GROUP], sort: '' }
 /** A filtro's freshness in months (0 = sin límite); an older state's one top-level value, else the default. */
 export function groupMonths(group, state) {
   if (group?.negate) return 0
+  if (statusConflict('updated', group?.status)) return 0  // closed tenders: no freshness limit
   return group?.updated_months ?? state?.updated_months ?? DEFAULT_UPDATED_MONTHS
 }
 
@@ -92,15 +93,65 @@ const NOT_IN = {
   },
 }
 
+/** Whether `view` shows criterion `key` at all: the network has no Estado, Resultado, Presentación or Última
+ *  actualización, licitaciones no Cypher. */
+export const shownIn = (view, key) => !NOT_IN[view]?.[key]
+
+// ── Criteria that depend on the Estado filter (licitaciones) ───────────────
+// An empty Estado means any state: nothing is greyed. `fix` is the Estado to set when Estado has none of
+// the states the criterion needs.
+export const CLOSED_STATUSES = ['EV', 'ADJ', 'RES', 'ANUL']
+const STATUS_NAMES = { PRE: 'Anuncio previo', PUB: 'En plazo', EV: 'Evaluación', ADJ: 'Adjudicada', RES: 'Resuelta', ANUL: 'Anulada' }
+export const STATUS_RULES = {
+  award:    { needs: 'closed', fix: ['ADJ', 'RES'] },
+  result:   { needs: 'closed', fix: ['ADJ', 'RES', 'ANUL'] },
+  deadline: { needs: 'open', fix: ['PUB', 'PRE'] },
+  updated:  { needs: 'open', fix: ['PUB', 'PRE'] },
+}
+const OPEN_SET = new Set(['PUB', 'PRE'])
+const isOpen = (c) => OPEN_SET.has(c)
+
+/** Why criterion `key` cannot be used with Estado `status` (licitaciones), or null. */
+export function statusConflict(key, status = []) {
+  const rule = STATUS_RULES[key]
+  if (!rule || !status?.length) return null
+  const label = CRITERION_LABELS[key]
+  if (rule.needs === 'closed' && status.some(isOpen)) {
+    return `${label} solo existe en licitaciones ya cerradas, y Estado incluye ${status.filter(isOpen).map((c) => STATUS_NAMES[c]).join(' y ')}`
+  }
+  if (rule.needs === 'open' && status.some((c) => !isOpen(c))) {
+    return `${label} solo aplica a licitaciones abiertas (Anuncio previo o En plazo), y Estado incluye ${status.filter((c) => !isOpen(c)).map((c) => STATUS_NAMES[c]).join(', ')}`
+  }
+  return null
+}
+
+/** The Estado that lets `key` apply: the states it can live with that are already chosen, else its default. */
+export function statusFix(key, status = []) {
+  const rule = STATUS_RULES[key]
+  const keep = (status || []).filter((c) => (rule.needs === 'open' ? isOpen(c) : !isOpen(c)))
+  return keep.length ? keep : [...rule.fix]
+}
+
+/** How Estado reads: «En plazo o Anuncio previo». */
+export function statusNames(status) {
+  const n = (status || []).map((c) => STATUS_NAMES[c] || c)
+  return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} o ${n[n.length - 1]}`
+}
+
 /** Why criterion `key` of `group` does not apply in `view`, or null when it does. */
 export function notApplicable(view, key, group) {
   if (view === 'search' && key === 'company' && group?.company_role === 'bid') {
     return 'Licitaciones solo sabe qué empresa ganó cada contrato: «Licitó» solo se aplica en la red'
   }
+  if (view === 'search') {
+    const c = statusConflict(key, group?.status)
+    if (c) return c
+  }
   return NOT_IN[view]?.[key] || null
 }
-/** The short form, for chips: «no aplica en la red», «no aplica en licitaciones». */
-export const naShort = (view) => `no aplica en ${VIEW_NAMES[view] || view}`
+/** The short form, for chips: «no aplica en la red», «no aplica con este Estado». */
+export const naShort = (view, key, group) =>
+  (view === 'search' && statusConflict(key, group?.status) ? 'no aplica con este Estado' : `no aplica en ${VIEW_NAMES[view] || view}`)
 
 /** What a criterion that applies does differently in `view` (for a tooltip), or null. */
 export function applyNote(view, key, group) {

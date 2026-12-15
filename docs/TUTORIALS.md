@@ -12,7 +12,7 @@ texto aquí, cámbialo también allí**). Lo que el usuario ha visto se guarda e
 
 - Bienvenida, los 6 tutoriales, las 6 minidemos, el botón **?** de la
   cabecera y la pestaña *Guía y tutoriales* (`#/cuenta/guia`).
-- Cada resultado tiene ahora **«Ver pliegos»** (antes solo se abrían desde Guardadas): lo necesita el paso 2.
+- Cada resultado tiene **«Ver pliegos»** (antes solo se abrían desde Guardadas). El recorrido ya no obliga a abrirlos.
 - **Diferencias con este doc:**
   - Red, paso 1: sin CIF de empresa, «Hazlo por mí» no se ofrece (no hay un «órgano grande» fijo).
   - Minidemos: con «reducir movimiento» se ve el fotograma final, quieto, sin botón ▶.
@@ -26,17 +26,23 @@ texto aquí, cámbialo también allí**). Lo que el usuario ha visto se guarda e
 - **Lo hace el usuario.** Cada paso pide una acción real y avanza solo cuando se hace.
   El botón «Hazlo por mí» la hace por él con un valor de ejemplo.
 - **Todo paso opcional se puede saltar** con «Saltar este paso», sin perder el resto.
-  Los pasos opcionales se marcan con *(opcional)*.
+- **Nunca retiene.** Solo se atenúa la pantalla cuando se pide la primera acción (paso 1); los pasos que
+  señalan (resultados, filtros, guardar) dejan la página como está, con el contorno y nada más. Si el usuario
+  abre una licitación o un modal suyo, el recorrido se aparta; si cambia de página, queda una píldora
+  «{tutorial}: en pausa · Volver al recorrido». Ningún paso obliga a abrir, guardar o comprar nada.
 - **Siempre se puede salir** con «Salir del recorrido». Al salir se avisa una vez:
   «Puedes retomarlo en Perfil › Guía y tutoriales».
 - **Cortos:** de 2 a 5 pasos. Si un tutorial pide más, se parte en dos.
-- **La misma tarjeta en todos los pasos**, de arriba abajo:
+- **La misma tarjeta, pequeña (320 px)**, en todos los pasos, de arriba abajo:
   1. «Paso N de M» y el título en la misma línea; la ✕ para salir a la derecha.
   2. La barra de progreso (una raya por paso).
   3. El texto.
   4. «Tu turno», destacado, con el icono del gesto (pulsar, escribir, pasar el ratón).
-  5. Al pie: a la derecha la acción del paso (**Buscar**, «Hazlo por mí», «Entendido», «Siguiente»);
-     a la izquierda, «Saltar» o «Hazlo por mí» según el paso.
+  5. Al pie: **azul solo la acción del paso** («Buscar», «Siguiente», «Finalizar»), a la derecha.
+     En gris, poco llamativos: «Hazlo por mí» (a la izquierda de la acción) y «Saltar» (a la izquierda del todo).
+     «Buscar» está gris y desactivado hasta que el usuario escribe algo.
+- **Transiciones suaves:** la tarjeta, el contorno y el puntero no se rehacen en cada paso: se deslizan a su
+  nuevo sitio (≈0,4 s) y el texto cambia con un fundido corto.
 - **Gestos:** donde hay que actuar se dibuja el gesto con el color de la app: un puntero que pulsa
   (con onda), un puntero que se desliza (pasar el ratón) o un teclado con cursor (escribir).
 - **Mientras la app trabaja** (buscar, interpretar, cargar la red) la tarjeta lo dice con un spinner:
@@ -119,7 +125,7 @@ debería lucir al menos uno.
 | # | Argumento | Dónde se enseña |
 |---|---|---|
 | A | **Búsqueda por significado**: entiende sinónimos, otros idiomas y erratas; no depende de acertar la palabra exacta | 1 · paso 1 |
-| B | **Los pliegos a mano**: criterios de adjudicación, solvencia y clasificación, garantías y condiciones de ejecución como los publica la plataforma, sin buscar el PDF. No es un análisis del pliego: no lo prometemos | 1 · paso 2 |
+| B | **Los pliegos a mano**: criterios de adjudicación, solvencia y clasificación, garantías y condiciones de ejecución como los publica la plataforma, sin buscar el PDF. No es un análisis del pliego: no lo prometemos | *(ya no se enseña en el 1: pendiente)* |
 | C | **Puntuación explicada**: por qué está cada resultado y cuánto encaja con cada término (en la tarjeta, no en los pliegos) | 1 · paso 2 |
 | D | **Parte de lo útil**: de entrada, solo licitaciones en plazo y anuncios previos | 1 · paso 3 |
 | E | **Exigir o preferir**: un criterio flexible baja lo que no lo cumple en vez de excluirlo | 2 · paso 4 |
@@ -170,12 +176,10 @@ tooltips negros**: lo que se explica lo dice la propia interfaz, como en la apli
 **Icono de la caja de frase:** `ListFilterPlus` (una lista de filtro con un «+»: tu frase añade criterios),
 el mismo que en la aplicación (`NlWords`). No usamos ✨ ni varitas: lo dicen todos y no explican nada.
 
-**Versión compacta** (caja de menos de 280 px: la de la bienvenida en Perfil › Guía): en vez de
-encoger el escenario entero a la mitad, se mira por una ventana de 300 × 188 que sigue la acción
-(`cam` de cada demo: puntos [segundo, x, y] por los que pasa, con el mismo suavizado que el cursor), y el
-rótulo pasa a su versión corta (`short`): «Otras palabras, erratas, idiomas», «Exige o solo prefiere»,
-«Dos filtros, una lista», «Dilo en una frase», «Lo nuevo y lo que cambia», «Quién gana con quién».
-Así el texto se lee a 240 px. El escenario se escala con `zoom` (no con `transform`), para que el texto salga nítido.
+**Tamaño:** la demo ocupa el ancho de su caja y escala el escenario entero de forma continua (`zoom`,
+no `transform`, para que el texto salga nítido). No hay versión recortada ni rótulo corto: al cambiar el
+ancho de la ventana la animación sigue igual, solo cambia de tamaño. Las cajas de Perfil › Guía nunca
+bajan de 280 px.
 
 ### M1 · Buscar por significado (tutorial 1, escaparate)
 
@@ -239,7 +243,9 @@ Rótulo: **Lo nuevo y lo que cambia, en tu email**
 | 2–2,9 | La ventana se encoge hacia la esquina y se convierte en la campana, que suena |
 | 2,9–3,9 | Entra el email como lo escribe `digest.py`: «Suscripción diaria · 3 novedades», «{búsqueda}», *Nuevas publicaciones (2)*, *Actualizadas (1)* |
 | 4,4–4,9 | En la actualizada, «En plazo» cambia a «Adjudicada» y aparece «Adjudicada a Limpiezas Norte SL por 212.000 €» |
-| 4,9–6,8 | Quieta |
+| 4,9–6,75 | Quieta |
+| 6,75–7,2 | El email se archiva: sale hacia la derecha, cada vez más rápido, con un leve giro, y vuelve la lista |
+| 7,2–7,6 | Fundido |
 
 ### M6 · Quién gana con quién (tutorial «Red de contratación»)
 
@@ -315,65 +321,74 @@ Con «Ahora no» se cierra y no vuelve a salir. No se muestra nada más.
 ## 1. Recorrido de bienvenida · «Primeros pasos»
 
 Duración: ~1 min · 4 pasos · se lanza desde la pantalla de bienvenida.
-Argumentos que luce: A, B, C, D (ver *Argumentos de venta*) · Minidemo: M1.
+Argumentos que luce: A, C, D (ver *Argumentos de venta*) · Minidemo: M1.
 
-### Paso 1 de 4 · Busca
+### Paso 1 de 4 · Búsqueda de contratos
 
-- **Resalta:** la barra de búsqueda
-- **Título:** Busca como lo dirías
-- **Texto:** Buscamos por significado, no por palabras exactas: entendemos sinónimos, otros idiomas y erratas.
+- **Resalta:** la barra de búsqueda (única pantalla atenuada del recorrido)
+- **Título:** Búsqueda de contratos
+- **Texto:** Buscamos por significado: entendemos sinónimos, otros idiomas y erratas.
 - **Tu turno:** escribe lo que ofrece tu empresa.
 - **Avanza cuando:** se lanza una búsqueda con texto
-- **Buscar** (botón del paso; la sugerencia también es un enlace, «Prueba con «…»»): busca la primera búsqueda sugerida para su empresa (ver *Sugerencias personalizadas*); genérica: «software de gestión de nóminas»
+- **Pie:** «Hazlo por mí» (gris) · **Buscar** (gris hasta que escribe; entonces azul y busca lo escrito)
+- **Línea pequeña:** «Hazlo por mí busca «{sugerida}».» (+ «Sugerida para tu empresa: {why}» si la hay);
+  genérica: «software de gestión de nóminas»
 
-### Paso 2 de 4 · Resultados y pliegos
+### Paso 2 de 4 · Resultados
 
-- **Resalta:** la primera tarjeta de resultado
-- **Título:** {N} licitaciones encajan con «{búsqueda}»
-  *(si el total no es exacto: «Más de {N} licitaciones encajan…»)*
-- **Texto:** Ordenadas por parecido con lo que buscas. Abre los pliegos de una: criterios de adjudicación, solvencia y garantías, como los publica la plataforma, sin buscar el PDF.
-- **Tu turno:** abre la que más te interese.
-- **Avanza cuando:** se abre el detalle o los pliegos de cualquier resultado
-- **Hazlo por mí:** abre los pliegos del primer resultado
+- **Resalta:** la primera tarjeta de resultado, entera. Sin atenuar
+- **Título:** Resultados
+- **Texto:** {N} licitaciones encajan con «{búsqueda}», ordenadas por similitud semántica a tu búsqueda.
+  *(si el total no es exacto: «Más de {N}…»)*
+- **Tu turno:** nada; puede abrir la que quiera, el recorrido se aparta mientras la lee
+- **Pie:** Siguiente
 
-### Paso 3 de 4 · Filtra *(opcional)*
+### Paso 3 de 4 · Filtros *(opcional)*
 
-- **Resalta:** el botón Filtros y la etiqueta del filtro activo
-- **Título:** Ya ves solo lo que está abierto
-- **Texto:** Partimos de licitaciones en plazo y anuncios previos, de la más reciente a la más antigua. Afina por ubicación, CPV, presupuesto o fechas.
-- **Tu turno:** si quieres, filtra por tu provincia.
-- **Avanza cuando:** se añade o cambia cualquier criterio
-- **Hazlo por mí:** filtra por {provincia sugerida}; si no la conocemos, no se ofrece
-- **Saltar:** «Así está bien»
+- **Resalta:** el botón Filtros; con el panel abierto, el panel (la tarjeta se acopla a la derecha). Sin atenuar
+- **Título:** Filtros
+- **Texto:** Ya te hemos filtrado las licitaciones en plazo. Puedes cambiarlo o afinar por:
+  **Ubicación · CPV · Presupuesto · Fechas · Estado** — cada uno es un enlace que abre esa pestaña
+  (y el panel, si está cerrado)
+- **Tu turno, según lo que haga** (el puntero se desliza de un sitio a otro):
+  1. Panel cerrado → «abre el panel de filtros» · puntero en **Filtros**
+  2. Panel abierto, sin cambios → «elige una ubicación, o cualquier criterio de la izquierda» · puntero en la
+     pestaña **Ubicación** (y luego en el mapa). Si va a otra pestaña: «elige lo que quieras: el recuento de
+     abajo te dice cuántas quedan», sin puntero
+  3. Algo cambió → «el recuento ya cuenta tu filtro. Pulsa «Ver resultados»» · puntero en **Ver resultados**
+- **Mientras elige:** cada vez que cambia el recuento de contratos del pie, el número da un pequeño salto con
+  un brillo, y brillan también las cifras y gráficos de la pestaña que se recalculan (recuentos de CPV, mapa,
+  barras de presupuesto y fechas, casillas de estado/tipo)
+- **Avanza cuando:** se cierra el panel con los filtros cambiados
+- **Pie:** «Así está bien» (gris) · «Filtrar por {provincia}» (gris; solo si la conocemos)
 
-### Paso 4 de 4 · Guarda *(opcional)*
+### Paso 4 de 4 · Guardar
 
-- **Resalta:** el icono de guardar de un resultado
-- **Título:** Guarda las que vas a preparar
-- **Texto:** Quedan en tu perfil, en Guardadas.
-- **Tu turno:** guarda una.
-- **Avanza cuando:** se guarda cualquier licitación
-- **Saltar:** «Ahora no»
+- **Resalta:** el marcador de guardar del primer resultado. Sin atenuar
+- **Título:** Guardar
+- **Texto:** Guarda las que vas a preparar: quedan en tu perfil.
+- **Tu turno:** si quieres, pulsa el marcador de una.
+- **Avanza cuando:** guarda cualquier licitación, o pulsa **Finalizar**
+- **Pie:** Finalizar (azul). Guardar nunca es obligatorio
 
-### Final · escaparate
+### Final
 
-- **Título:** Esto es lo básico. Hay más:
-- **Línea dinámica (solo si aplica):**
-  - Si filtró: «Tu búsqueda queda filtrada por {filtro}.»
-  - Si guardó: «{N} guardada(s) en tu perfil.»
-- **Escaparate:** cuatro tarjetas, cada una con su minidemo y una línea. Al pulsar una se abre su tutorial.
+Una sola cosa que hacer después, con una sola minidemo; el resto, una lista quieta.
 
-| Tarjeta (minidemo) | Línea | Tutorial |
+- **Título:** ✓ Ya tienes lo básico
+- **Línea dinámica (solo si aplica):** «Tu búsqueda queda filtrada.» · «Tienes licitaciones guardadas en tu perfil.»
+- **Siguiente paso** (bloque destacado, minidemo M5):
+  «Que las licitaciones te encuentren» · «Te escribimos cuando salga algo nuevo para «{búsqueda}», o cambie lo que sigues.»
+  Botón azul: **Recibir avisos de «{búsqueda}»** (abre «Guardar búsqueda»); si no buscó, «Ver cómo» (tutorial 5)
+- **Cuando quieras** (lista sin animaciones, cada fila abre su tutorial; enlace «Todos los tutoriales»):
+
+| Fila | Línea | Tutorial |
 |---|---|---|
-| Escríbelo con palabras (M4) | «Obras en plazo en Madrid», y el filtro se rellena. | 4 |
-| Avisos (M5) | Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues. | 5 |
-| Exigir o preferir (M2) | Lo que no cumple un criterio baja en la lista, no desaparece. | 2 |
-| Red de contratación (M6) | Quién gana con qué órgano, y por cuánto. | 6 |
+| Escríbelo con palabras | «Obras en plazo en Madrid», y el filtro se rellena. | 4 |
+| Exigir o preferir | Lo que no cumple un criterio baja en la lista, no desaparece. | 2 |
+| Red de contratación | Quién gana con qué órgano, y por cuánto. | 6 |
 
-En el orden de los temas (abajo), de lo básico a lo avanzado.
-
-- **Botón principal (si buscó):** Recibir avisos de «{búsqueda}» → abre «Guardar búsqueda»
-- **Botones:** Seguir buscando · Ver todos los tutoriales
+- **Pie:** Seguir buscando (gris)
 
 ---
 
@@ -466,7 +481,7 @@ Argumento que luce: G · Minidemo: M4.
 
 ### Paso 1 de 3 · Dilo
 
-- **Resalta:** la caja de frase «O escríbelo con palabras»
+- **Resalta:** la caja de frase «O con palabras»
 - **Título:** Dilo en una frase
 - **Texto:** Lo que escribes se convierte en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.
 - **Tu turno:** escribe una frase o pulsa un ejemplo.
@@ -560,11 +575,14 @@ Argumento que luce: I · Minidemo: M6.
 
 ## Perfil › Guía y tutoriales
 
-- **Cabecera:** Recorrido de bienvenida · 1 min · {completado el fecha | sin hacer} · botón **Ver de nuevo**
-- **Tutoriales, por temas** (`LEVELS` en `tutorials.js`), de lo básico a lo avanzado. Cada tema, con
-  su número, su título y una línea; debajo, una tarjeta por tutorial con su minidemo (en pausa hasta
-  pasar el ratón), su línea, el estado *Visto* / *Nuevo* y el botón *Repetir* / *Ver*. El recorrido de
-  bienvenida va en la cabecera, no se repite en el tema 1.
+- **Arriba:** «Guía y tutoriales», «De lo básico a lo avanzado. Pasa el ratón por una tarjeta para verlo en
+  marcha.» y el progreso: «{n} de {total} hechos», con una barra.
+- **Un bloque por tema** (`LEVELS` en `tutorials.js`), de lo básico a lo avanzado. Su cabecera (número,
+  título, línea, «hechos/total» y una flecha) lo pliega y despliega. Empieza plegado si ya están hechos
+  todos sus tutoriales (el número pasa a ✓); lo que el usuario elige se recuerda en este dispositivo.
+- **Una tarjeta por tutorial**, el recorrido de bienvenida el primero del tema 1: su minidemo (en pausa
+  hasta pasar el ratón), su título, su línea, la etiqueta **Hecho ✓** o **Sin hacer**, el botón
+  **Empezar** / **Repetir** y «{n} pasos · hecho el {fecha}».
 - Al terminar un tutorial, su tarjeta «hecho» ofrece **el siguiente en este orden** («Siguiente: {título}»),
   salvo que el tutorial diga otro; tras el último, solo «Cerrar».
 
@@ -580,6 +598,7 @@ que es otra forma de mirar los datos.
 
 | Tutorial | Línea |
 |---|---|
+| Recorrido de bienvenida | Buscar por significado, ver los pliegos y guardar lo que preparas. |
 | Autofiltros | Dilo en una frase y el filtro se rellena. |
 | Búsquedas y avisos | Solo lo nuevo, en tu email. |
 | Filtros | Exige o solo prefiere: tú decides qué deja fuera. |

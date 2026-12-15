@@ -98,7 +98,7 @@ export function GuideProvider({ children }) {
                 onLater={() => update((s) => ({ ...s, welcome: 'dismissed' }))} />
             )}
             {tour && (
-              <Tour key={`${tour.id}-${tour.i}`} def={tutorialById(tour.id)} i={tour.i} ctx={ctx}
+              <Tour key={tour.id} def={tutorialById(tour.id)} i={tour.i} ctx={ctx}
                 onNext={(did) => {
                   const def = tutorialById(tour.id)
                   const nextDid = { ...(tour.did || {}), ...did }
@@ -177,12 +177,23 @@ function dock(w, h, vw, vh) {
 }
 
 function useFollow(target, gestureAt, refs) {
+  const moved = useRef(false)   // a target was followed before: a new one is glided to, not jumped to
   useLayoutEffect(() => {
     let id = 0
     let n = 0
     let el = null
     let gel = null
     let side = null
+    let timer = 0
+    const all = () => [refs.spot.current, refs.card.current, refs.hand.current].filter(Boolean)
+    // The card, the light and the hand travel to their next place (a step, a stage, a panel opening).
+    const glide = () => {
+      all().forEach((x) => x.dataset.placed && x.classList.add('gt-glide'))
+      clearTimeout(timer)
+      timer = setTimeout(() => all().forEach((x) => x.classList.remove('gt-glide')), 480)
+    }
+    if (moved.current) glide()
+    moved.current = true
     const mark = (next) => {
       if (next === el) return
       el?.removeAttribute('data-gt-on')
@@ -191,8 +202,12 @@ function useFollow(target, gestureAt, refs) {
     }
     const tick = () => {
       if (n++ % 12 === 0 || (el && !el.isConnected)) {
-        mark(find(target))
-        gel = gestureAt ? find(gestureAt) || el : el
+        const next = find(target)
+        if (el && next && next !== el) glide()
+        mark(next)
+        const g = gestureAt ? find(gestureAt) || el : el
+        if (gel && g && g !== gel) glide()
+        gel = g
       }
       const vw = window.innerWidth
       const vh = window.innerHeight
@@ -209,6 +224,7 @@ function useFollow(target, gestureAt, refs) {
           spot.style.width = `${r.width + 2 * PAD}px`
           spot.style.height = `${r.height + 2 * PAD}px`
         } else spot.classList.add('full')
+        spot.dataset.placed = '1'
       }
       if (card) {
         const w = card.offsetWidth
@@ -219,6 +235,7 @@ function useFollow(target, gestureAt, refs) {
         else { pos = place(r, w, h, side, vw, vh); side = pos.side }
         card.style.translate = `${Math.round(pos.left)}px ${Math.round(pos.top)}px`
         card.style.visibility = 'visible'
+        card.dataset.placed = '1'
       }
       if (hand) {
         const g = gel?.getBoundingClientRect()
@@ -229,6 +246,7 @@ function useFollow(target, gestureAt, refs) {
           const x = kind === 'type' ? g.left + Math.min(28, g.width / 2) : g.left + g.width / 2
           const y = kind === 'type' ? g.top : g.top + g.height / 2
           hand.style.translate = `${Math.round(x)}px ${Math.round(y)}px`
+          hand.dataset.placed = '1'
         }
       }
       id = frame(tick)
@@ -236,6 +254,8 @@ function useFollow(target, gestureAt, refs) {
     tick()
     return () => {
       unframe(id)
+      clearTimeout(timer)
+      all().forEach((x) => x.classList.remove('gt-glide'))
       mark(null)
       document.body.classList.remove('gt-dock')
     }
@@ -271,47 +291,66 @@ function Gesture({ kind, handRef }) {
 }
 
 // ── A tutorial, one step at a time ──────────────────────────────────────────
-// Every step is the same card: «Paso N de M · título», the progress, the explanation, what to do (with its
-// gesture) and, at the foot, the step's own action on the right and «Saltar» / «Hazlo por mí» on the left.
-// A step with `parts` is a short tour of its own (the filter criteria, one by one) inside the same card.
+// Every step is the same small card: «Paso N de M · título», the progress, a line or two, what to do (with its
+// gesture) and the foot: blue only for the step's own action, gray for help («Hazlo por mí») and ways out.
+// The card, the light and the hand stay mounted for the whole tutorial and glide from step to step.
+// A step with `parts` is a short tour of its own (the filter criteria, one by one) inside the same card; a step
+// with `stage` changes what it asks as the reader goes (open the panel → pick → «Ver resultados»).
+// The tour never holds the reader: it steps aside while they read a licitación or a modal of their own.
 function Tour({ def, i, ctx, onNext, onExit }) {
   const step = def.steps[i]
   const parts = step.parts || null
   const [p, setP] = useState(0)
-  const part = parts?.[p] || null
-  const beat = useBeat(250)
-  const begun = useRef(null)
-  const fired = useRef(false)
   const [doneFlash, setDoneFlash] = useState(false)
   const [working, setWorking] = useState(null)   // which button started something slow
+  const [shownI, setShownI] = useState(i)
+  if (shownI !== i) { setShownI(i); setP(0); setDoneFlash(false); setWorking(null) }
+  const part = parts?.[p] || null
+  const beat = useBeat(250)
+  // What the step compares against: the state when it began, taken before its first render.
+  const begun = useRef(null)
+  const begunAt = useRef(-1)
+  const fired = useRef(false)
+  if (begunAt.current !== i) { begunAt.current = i; begun.current = snapshot(ctx); fired.current = false }
   const spot = useRef(null)
   const card = useRef(null)
   const hand = useRef(null)
   const refs = useMemo(() => ({ spot, card, hand }), [])
 
-  const target = part?.target || step.target
-  const gesture = part ? part.gesture : step.gesture
+  const stageKey = step.stage ? step.stage(ctx, begun.current) : null
+  const stage = (stageKey && step.stages?.[stageKey]) || {}
+  const target = part?.target || stage.target || step.target
+  const gesture = part ? part.gesture : ('gesture' in stage ? stage.gesture : step.gesture)
   useFollow(target, gesture?.at || null, refs)
 
-  // The step begins: what it compares against, what it needs open, and its target in view.
+  // Out of the way while the reader is elsewhere: another page, or a modal the step does not point into.
+  const offPage = def.page !== 'any' && ctx.page !== def.page
+  const modal = find('.pliegos-modal, .modal')
+  const lit = modal && find(target)
+  const paused = offPage || (!!modal && !(lit && modal.contains(lit)))
   useEffect(() => {
-    begun.current = snapshot(ctx)
+    document.body.classList.toggle('gt-paused', paused)
+    return () => document.body.classList.remove('gt-paused')
+  }, [paused])
+
+  // The step begins: what it needs open, and its target in view.
+  useEffect(() => {
     step.before?.(ctx)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [i])
   useEffect(() => {
     part?.before?.(ctx)
     const id = setTimeout(() => reveal(find(target)), 120)
     return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p])
+  }, [i, p])
 
   const advance = useCallback((did, flash) => {
     if (fired.current) return
     fired.current = true
     if (!flash) { onNext(did); return }
     setDoneFlash(true)
-    setTimeout(() => onNext(did), 280)
+    setTimeout(() => onNext(did), 320)
   }, [onNext])
 
   // Done by the reader: the app's state or the page says so.
@@ -335,6 +374,23 @@ function Tour({ def, i, ctx, onNext, onExit }) {
     return () => document.removeEventListener(step.event.type, on, true)
   }, [step, advance])
 
+  // What the app recounts as the reader chooses (the filter count, the tab's figures) pulses when it changes.
+  const lastCount = useRef(null)
+  useEffect(() => {
+    if (!step.pulse) return
+    const el = find(step.pulse.watch)
+    const now = el?.textContent || null
+    if (!now) { lastCount.current = null; return }
+    if (now.includes('Calculando')) return
+    const before = lastCount.current
+    lastCount.current = now
+    if (before == null || before === now) return
+    const els = [el, ...document.querySelectorAll(step.pulse.also || ':not(*)')]
+    els.forEach((x) => { x.classList.remove('gt-pulse'); void x.offsetWidth; x.classList.add('gt-pulse') })
+    const id = setTimeout(() => els.forEach((x) => x.classList.remove('gt-pulse')), 1200)
+    return () => clearTimeout(id)
+  }, [beat, step])
+
   // A slow action gives up its spinner if nothing comes of it.
   useEffect(() => {
     if (!working) return
@@ -343,60 +399,65 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   }, [working])
   useEffect(() => { if (ctx.status === 'error') setWorking(null) }, [ctx.status])
 
+  if (paused) {
+    return offPage ? (
+      <div className="gt-paused-pill" role="status">
+        <span>{def.title}: en pausa</span>
+        <button type="button" className="gt-ghost" onClick={() => goPage(def.page)}>Volver al recorrido</button>
+        <button type="button" className="gt-exit" aria-label="Salir del recorrido" onClick={onExit}><X size={15} aria-hidden="true" /></button>
+      </div>
+    ) : null
+  }
+
   const busy = step.busy?.(ctx)
   const retry = step.retry?.()
   const chip = step.chip?.(ctx)
+  const typed = step.typed?.() || ''
   const examples = step.examples?.(ctx) || []
   const canDo = step.doIt && (!step.canDoIt || step.canDoIt(ctx))
   const run = (which, fn) => { setWorking(which); fn() }
   const n = def.steps.length
   const title = part ? part.title : text(step.title, ctx)
   const body = part ? part.body : text(step.body, ctx)
-  const task = part ? part.task : text(step.task, ctx)
+  const task = part ? part.task : text(stage.task ?? step.task, ctx)
 
-  // The foot: one action on the right, at most one way out on the left.
+  // The foot: the step's own action, blue, on the right; help and ways out in gray.
   let primary = null
-  let secondary = null
+  let help = null
+  let skip = step.optional ? { label: step.skip || 'Saltar este paso', act: () => advance() } : null
   if (parts) {
     const last = p === parts.length - 1
     primary = { label: last ? 'Terminar' : `Siguiente: ${parts[p + 1].label}`, icon: last ? null : 'next', act: () => (last ? advance() : setP(p + 1)) }
-    if (step.optional) secondary = { label: step.skip || 'Saltar este paso', act: () => advance() }
+  } else if (chip) {
+    help = { id: 'doit', label: 'Hazlo por mí', act: () => run('doit', () => ctx.actions.search(chip.text)) }
+    primary = { id: 'search', label: 'Buscar', icon: 'search', off: !typed, act: () => typed && run('search', () => ctx.actions.search(typed)) }
   } else {
     if (step.ack) primary = { label: step.ack, act: () => advance() }
-    else if (chip) primary = { id: 'search', label: 'Buscar', icon: 'search', act: () => run('search', () => ctx.actions.search(chip.text)) }
-    const doIt = canDo && { id: 'doit', label: step.doItLabel ? text(step.doItLabel, ctx) : 'Hazlo por mí', act: () => run('doit', () => step.doIt(ctx)) }
-    if (!primary && doIt) primary = doIt
-    else if (doIt) secondary = doIt
-    if (step.optional) {
-      const skip = { label: step.skip || 'Saltar este paso', act: () => advance() }
-      if (!primary) primary = skip
-      else secondary = skip
-    }
+    if (canDo) help = { id: 'doit', label: step.doItLabel ? text(step.doItLabel, ctx) : 'Hazlo por mí', act: () => run('doit', () => step.doIt(ctx)) }
   }
   const btn = (b, cls) => b && (
-    <button type="button" className={cls} disabled={!!working && working === b.id} onClick={b.act}>
+    <button type="button" className={`${cls}${b.off ? ' is-off' : ''}`} disabled={b.off || (!!working && working === b.id)} onClick={b.act}>
       {working && working === b.id
-        ? <LoaderCircle size={16} className="spinner" aria-hidden="true" />
-        : b.icon === 'search' && <Search size={16} aria-hidden="true" />}
+        ? <LoaderCircle size={15} className="spinner" aria-hidden="true" />
+        : b.icon === 'search' && <Search size={15} aria-hidden="true" />}
       <span>{b.label}</span>
-      {b.icon === 'next' && <ChevronRight size={16} aria-hidden="true" />}
+      {b.icon === 'next' && <ChevronRight size={15} aria-hidden="true" />}
     </button>
   )
 
   return (
     <>
-      <div ref={spot} className="gt-spot full" />
-      {gesture && !busy && !doneFlash && <Gesture key={`${p}-${gesture.kind}`} kind={gesture.kind} handRef={hand} />}
+      <div ref={spot} className={`gt-spot full${step.dim === false ? ' nodim' : ''}`} />
+      {gesture && !busy && !doneFlash && <Gesture key={gesture.kind} kind={gesture.kind} handRef={hand} />}
       <section ref={card} className={`gt-card${doneFlash ? ' is-done' : ''}`} role="dialog" aria-live="polite"
         aria-labelledby="gt-c-title" style={{ visibility: 'hidden' }}>
         <header className="gt-head">
           <h3 id="gt-c-title">
             <span className="gt-step">Paso {i + 1} de {n}</span>
-            <span className="gt-title">{title}</span>
-            {step.optional && !part && <span className="gt-opt">opcional</span>}
+            <span className="gt-title" key={`${i}-${p}`}>{title}</span>
           </h3>
           <button type="button" className="gt-exit" aria-label="Salir del recorrido" title="Salir del recorrido" onClick={onExit}>
-            <X size={16} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </header>
         <div className="gt-progress" aria-hidden="true">
@@ -406,46 +467,54 @@ function Tour({ def, i, ctx, onNext, onExit }) {
             </span>
           ))}
         </div>
-        {body && <p className="gt-body">{body}</p>}
-        {parts && (
-          <nav className="gt-parts" aria-label="Criterios">
-            {parts.map((x, k) => (
-              <button key={x.label} type="button" className={`gt-part${k === p ? ' on' : ''}${k < p ? ' seen' : ''}`}
-                aria-current={k === p ? 'step' : undefined} onClick={() => setP(k)}>{x.label}</button>
-            ))}
-          </nav>
-        )}
-        {doneFlash ? (
-          <p className="gt-task gt-ok"><Check size={16} aria-hidden="true" /> Hecho</p>
-        ) : busy ? (
-          <p className="gt-task gt-busy" role="status"><LoaderCircle size={16} className="spinner" aria-hidden="true" /> {busy}</p>
-        ) : task && (
-          <p className="gt-task">
-            {gesture
-              ? <span className="gt-task-ico" title={GESTURE_WORD[gesture.kind]}>{gesture.kind === 'type' ? <Keyboard size={15} /> : <MousePointer2 size={15} />}</span>
-              : <span className="gt-task-ico"><ChevronRight size={15} /></span>}
-            <span><b>Tu turno:</b> {task}</span>
-          </p>
-        )}
-        {retry && <p className="gt-retry" role="alert">{retry}</p>}
-        {chip && !busy && (
-          <p className="gt-suggest">
-            <span>Prueba con <button type="button" className="gt-inline" onClick={() => run('search', () => ctx.actions.search(chip.text))}>«{chip.text}»</button></span>
-            {chip.why && <small className="gt-why">Sugerida para tu empresa: {chip.why}</small>}
-          </p>
-        )}
-        {examples.length > 0 && (
-          <div className="gt-chips">
-            {examples.map((x) => <button key={x} type="button" className="gt-chip" onClick={() => step.runExample(x)}>{x}</button>)}
-          </div>
-        )}
-        {(primary || secondary || parts) && (
+        <div className="gt-inner" key={`${i}-${p}`}>
+          {body && <p className="gt-body">{body}</p>}
+          {step.links && !part && (
+            <nav className="gt-parts" aria-label="Criterios">
+              {step.links.map((l) => <button key={l.label} type="button" className="gt-part" onClick={() => l.act(ctx)}>{l.label}</button>)}
+            </nav>
+          )}
+          {parts && (
+            <nav className="gt-parts" aria-label="Criterios">
+              {parts.map((x, k) => (
+                <button key={x.label} type="button" className={`gt-part${k === p ? ' on' : ''}${k < p ? ' seen' : ''}`}
+                  aria-current={k === p ? 'step' : undefined} onClick={() => setP(k)}>{x.label}</button>
+              ))}
+            </nav>
+          )}
+          {doneFlash ? (
+            <p className="gt-task gt-ok"><Check size={15} aria-hidden="true" /> Hecho</p>
+          ) : busy ? (
+            <p className="gt-task gt-busy" role="status"><LoaderCircle size={15} className="spinner" aria-hidden="true" /> {busy}</p>
+          ) : task && (
+            <p className="gt-task" key={stageKey || 'task'}>
+              {gesture
+                ? <span className="gt-task-ico" title={GESTURE_WORD[gesture.kind]}>{gesture.kind === 'type' ? <Keyboard size={13} /> : <MousePointer2 size={13} />}</span>
+                : <span className="gt-task-ico"><ChevronRight size={13} /></span>}
+              <span><b>Tu turno:</b> {task}</span>
+            </p>
+          )}
+          {retry && <p className="gt-retry" role="alert">{retry}</p>}
+          {chip && !busy && (
+            <p className="gt-suggest">
+              Hazlo por mí busca «{chip.text}».
+              {chip.why && <> <span className="gt-why">Sugerida para tu empresa: {chip.why}</span></>}
+            </p>
+          )}
+          {examples.length > 0 && (
+            <div className="gt-chips">
+              {examples.map((x) => <button key={x} type="button" className="gt-chip" onClick={() => step.runExample(x)}>{x}</button>)}
+            </div>
+          )}
+        </div>
+        {(primary || help || skip || parts) && (
           <footer className="gt-actions">
             {parts && p > 0 && (
-              <button type="button" className="gt-back" aria-label="Anterior" onClick={() => setP(p - 1)}><ChevronLeft size={18} /></button>
+              <button type="button" className="gt-back" aria-label="Anterior" onClick={() => setP(p - 1)}><ChevronLeft size={16} /></button>
             )}
-            {btn(secondary, 'gt-ghost')}
+            {btn(skip, 'gt-quiet')}
             <span className="gt-grow" />
+            {btn(help, 'gt-quiet')}
             {btn(primary, 'gt-primary')}
           </footer>
         )}
@@ -455,13 +524,13 @@ function Tour({ def, i, ctx, onNext, onExit }) {
 }
 
 // ── After a tutorial ────────────────────────────────────────────────────────
-// In the order of the topics (tutorials.js LEVELS): from the basics to the advanced.
-const SHOWCASE = [
-  ['M4', 'Escríbelo con palabras', '«Obras en plazo en Madrid», y el filtro se rellena.', 'autofiltros'],
-  ['M5', 'Avisos', 'Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues.', 'avisos'],
-  ['M2', 'Exigir o preferir', 'Lo que no cumple un criterio baja en la lista, no desaparece.', 'filtros'],
-  ['M6', 'Red de contratación', 'Quién gana con qué órgano, y por cuánto.', 'red'],
+// One thing to do next, shown with its minidemo; the rest as a quiet list, nothing else moving.
+const MORE = [
+  ['autofiltros', 'Escríbelo con palabras', '«Obras en plazo en Madrid», y el filtro se rellena.'],
+  ['filtros', 'Exigir o preferir', 'Lo que no cumple un criterio baja en la lista, no desaparece.'],
+  ['red', 'Red de contratación', 'Quién gana con qué órgano, y por cuánto.'],
 ]
+const duration = (m) => (m < 1 ? `${Math.round(m * 60)} s` : `${m} min`)
 
 function Final({ id, did, ctx, onClose, onStart }) {
   const def = tutorialById(id)
@@ -472,8 +541,9 @@ function Final({ id, did, ctx, onClose, onStart }) {
       <section className="gt-card gt-final-sm" role="dialog" aria-label={`${def.title}: hecho`}>
         <h3>{def.title}: hecho</h3>
         <div className="gt-actions">
+          <button type="button" className="gt-quiet" onClick={onClose}>Cerrar</button>
+          <span className="gt-grow" />
           {next && <button type="button" className="gt-primary" onClick={() => onStart(next.id)}>{def.final?.text || `Siguiente: ${next.title}`}</button>}
-          <button type="button" className="gt-ghost" onClick={onClose}>Cerrar</button>
         </div>
       </section>
     )
@@ -483,30 +553,48 @@ function Final({ id, did, ctx, onClose, onStart }) {
     <div className="gt-backdrop">
       <section className="gt-final" role="dialog" aria-modal="true" aria-labelledby="gt-f-title">
         <button type="button" className="gt-x" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
-        <h2 id="gt-f-title">Esto es lo básico. Hay más:</h2>
-        {(did?.filtered || did?.saved) && (
-          <p className="gt-did">
-            {did.filtered && 'Tu búsqueda queda filtrada. '}
-            {did.saved && 'Tienes licitaciones guardadas en tu perfil.'}
-          </p>
-        )}
-        <div className="gt-showcase">
-          {SHOWCASE.map(([demo, title, line, tid]) => (
-            <button type="button" key={tid} className="gt-show" onClick={() => onStart(tid)}>
-              <Demo id={demo} query={term || suggested(ctx)} />
-              <b>{title}</b>
-              <span>{line}</span>
-            </button>
-          ))}
+        <header>
+          <h2 id="gt-f-title"><span className="gt-final-ok"><Check size={16} aria-hidden="true" /></span> Ya tienes lo básico</h2>
+          {(did?.filtered || did?.saved) && (
+            <p className="gt-did">
+              {did.filtered && 'Tu búsqueda queda filtrada. '}
+              {did.saved && 'Tienes licitaciones guardadas en tu perfil.'}
+            </p>
+          )}
+        </header>
+        <div className="gt-next">
+          <Demo id="M5" query={term || suggested(ctx)} />
+          <div className="gt-next-text">
+            <small>Siguiente paso</small>
+            <b>Que las licitaciones te encuentren</b>
+            <span>{term
+              ? `Te escribimos cuando salga algo nuevo para «${term}», o cambie lo que sigues.`
+              : 'Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues.'}</span>
+            {term
+              ? <button type="button" className="gt-primary" onClick={() => { onClose(); ctx.actions.openSaveSearch() }}>Recibir avisos de «{term}»</button>
+              : <button type="button" className="gt-primary" onClick={() => onStart('avisos')}>Ver cómo</button>}
+          </div>
+        </div>
+        <div className="gt-more">
+          <div className="gt-more-head">
+            <h3>Cuando quieras</h3>
+            <button type="button" className="gt-inline" onClick={() => { onClose(); window.location.hash = '#/cuenta/guia' }}>Todos los tutoriales</button>
+          </div>
+          <ul>
+            {MORE.map(([tid, title, line]) => (
+              <li key={tid}>
+                <button type="button" className="gt-more-row" onClick={() => onStart(tid)}>
+                  <span><b>{title}</b><span>{line}</span></span>
+                  <small>{duration(tutorialById(tid).minutes)}</small>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
         <div className="gt-actions">
-          {term && (
-            <button type="button" className="gt-primary" onClick={() => { onClose(); ctx.actions.openSaveSearch() }}>
-              Recibir avisos de «{term}»
-            </button>
-          )}
-          <button type="button" className={term ? 'gt-ghost' : 'gt-primary'} onClick={onClose}>Seguir buscando</button>
-          <button type="button" className="gt-ghost" onClick={() => { onClose(); window.location.hash = '#/cuenta/guia' }}>Ver todos los tutoriales</button>
+          <span className="gt-grow" />
+          <button type="button" className="gt-quiet" onClick={onClose}>Seguir buscando</button>
         </div>
       </section>
     </div>

@@ -1,4 +1,4 @@
-// Suscripciones y emails: the saved searches and how often each emails its new results, then the
+// Búsquedas guardadas y suscripciones: the saved searches and how often each emails its new results, then the
 // format of every email (EmailFormat). Searches are added from the search page ("Guardar búsqueda");
 // here they are renamed, rescheduled, previewed, sent on demand, reopened in the search or deleted.
 import { useEffect, useState } from 'react'
@@ -7,8 +7,10 @@ import { useAuth } from '../../AuthContext.jsx'
 import { Bell, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
 import { money } from '../../format.js'
 import SearchSummary from './SearchSummary.jsx'
+import FilterTally from '../FilterTally.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
 import EmailFormat from './EmailFormat.jsx'
+import ConfirmDialog from '../ConfirmDialog.jsx'
 import { scheduleText, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
 import { goAccount, goSearch } from './route.js'
 
@@ -61,6 +63,7 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
   const [preview, setPreview] = useState(false)
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState(null)
+  const [confirming, setConfirming] = useState(false)
   const active = sub.frequency !== 'off'
 
   async function act(kind, fn, okMsg) {
@@ -96,7 +99,7 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
     if (r) onChange({ ...sub, last_sent_at: new Date().toISOString() })
   }
   async function remove() {
-    if (!window.confirm(`¿Eliminar «${sub.name}»? Dejarás de recibir sus emails.`)) return
+    setConfirming(false)
     const r = await act('delete', () => deleteSearch(sub.id))
     if (r) onDelete(sub.id)
   }
@@ -129,6 +132,11 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
         </label>
       </div>
 
+      {sub.state?.filters?.groups?.length > 0 && (
+        <div className="meta sub-tally">
+          <FilterTally state={sub.state.filters} onEdit={() => onOpen(sub)} lead={<span className="meta-lead">Filtrado por </span>} />
+        </div>
+      )}
       <SearchSummary state={sub.state} />
 
       {editing ? (
@@ -154,13 +162,18 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
             <button type="button" className="btn-ghost sm" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
             <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} aria-pressed={preview}
               onClick={() => setPreview(!preview)}><Eye size={14} /> Novedades</button>
-            <button type="button" className="icon-btn danger" onClick={remove} disabled={busy === 'delete'}
+            <button type="button" className="icon-btn danger" onClick={() => setConfirming(true)} disabled={busy === 'delete'}
               aria-label="Eliminar suscripción" title="Eliminar suscripción"><Trash2 size={16} /></button>
           </span>
         </div>
       )}
       {msg && (msg.error ? <div className="err small">{msg.error}</div> : <div className="ok-msg"><Check size={14} /> {msg.ok}</div>)}
       {preview && <Preview sub={sub} sendButton={active && sendButton} />}
+      {confirming && (
+        <ConfirmDialog title={`¿Eliminar «${sub.name}»?`} confirmLabel="Eliminar" onConfirm={remove} onCancel={() => setConfirming(false)}>
+          Dejarás de recibir sus emails. La búsqueda guardada se borra.
+        </ConfirmDialog>
+      )}
     </article>
   )
 }
@@ -191,7 +204,7 @@ export default function SubscriptionsPage({ onOpenSearch }) {
     <div className="acc-page">
       <div className="acc-page-head">
         <div>
-          <h2>Suscripciones y emails</h2>
+          <h2>Búsquedas guardadas y suscripciones</h2>
           <p className="muted">
             Novedades de tus búsquedas guardadas, a <b>{user.email}</b>
             {items.length > 0 && ` · ${nActive} de ${items.length} activas`}
@@ -210,7 +223,7 @@ export default function SubscriptionsPage({ onOpenSearch }) {
         <div className="acc-empty">
           <Bell size={40} strokeWidth={1.5} />
           <p>Aún no tienes suscripciones</p>
-          <span className="muted">Pulsa «Guardar búsqueda» sobre los resultados para recibir sus novedades.</span>
+          <span className="muted">Pulsa «Guardar búsqueda», junto a Filtros, para recibir sus novedades.</span>
           <button type="button" onClick={goSearch}><Search size={15} /> Ir a la búsqueda</button>
         </div>
       ) : items.map((s) => (

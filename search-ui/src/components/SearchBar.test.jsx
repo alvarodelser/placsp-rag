@@ -22,25 +22,14 @@ describe('SearchBar', () => {
     expect(onScope).toHaveBeenCalledWith('company')
   })
 
-  it('offers the company\'s suggested searches under the empty box, and runs one', () => {
-    const onSearch = vi.fn()
+  it('takes its placeholder examples from the company\'s suggested searches, with no dropdown', () => {
     const suggestions = { status: 'ready', generic: false, company: { name: 'LIMPIEZAS ACME SL', nif: 'B1', source: 'db' },
       searches: [{ text: 'limpieza de colegios', why: 'x' }, { text: 'limpieza hospitalaria', why: null }], filter_examples: [], province: null }
-    render(<SearchBar autoFocus={false} onSearch={onSearch} suggestions={suggestions} />)
-    const box = screen.getByRole('combobox', { name: 'Buscar licitaciones' })
+    render(<SearchBar autoFocus={false} onSearch={() => {}} suggestions={suggestions} />)
+    const box = screen.getByRole('searchbox', { name: 'Buscar licitaciones' })
     expect(box).toHaveAttribute('placeholder', expect.stringContaining('«limpieza de colegios», «limpieza hospitalaria»'))
     fireEvent.focus(box)
-    expect(screen.getByRole('listbox', { name: 'Búsquedas sugeridas' })).toHaveTextContent('Según lo que ha ganado LIMPIEZAS ACME SL')
-    fireEvent.keyDown(box, { key: 'ArrowDown' })
-    fireEvent.keyDown(box, { key: 'ArrowDown' })
-    fireEvent.keyDown(box, { key: 'Enter' })
-    expect(onSearch).toHaveBeenCalledWith('limpieza hospitalaria')
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
-  it('without suggestions the box is a plain search', () => {
-    render(<SearchBar autoFocus={false} onSearch={() => {}} />)
-    expect(screen.queryByRole('combobox')).toBeNull()
-    expect(screen.getByRole('searchbox', { name: 'Buscar licitaciones' })).toBeInTheDocument()
-  })
 })

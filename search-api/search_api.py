@@ -15,6 +15,7 @@ Run:  uvicorn search_api:app --host 0.0.0.0 --port 8092
 import json
 import re
 import os
+from urllib.parse import quote
 from html import escape as html_escape
 import sqlite3
 import subprocess
@@ -172,6 +173,7 @@ app.add_middleware(
     CORSMiddleware, allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["*"],
+    expose_headers=["X-Email-Sample", "X-Email-Subject"],
 )
 app.include_router(graph_router)
 app.include_router(pilot_router)  # document pilot, read-only, separate namespace
@@ -305,6 +307,8 @@ def _run_get(gql: str) -> tuple[list[dict], list | None]:
         h["_id"] = add.get("id")
         s = add.get("score")
         h["_score"] = float(s) if s is not None else None
+        if add.get("distance") is not None:
+            h["_distance"] = float(add["distance"])
     return hits, data.get("errors")
 
 
@@ -1394,19 +1398,29 @@ def update_my_email_settings(body: EmailSettingsIn, current: dict = Depends(auth
 
 
 def _sample_items(conn, user_id: str, today: date) -> list[dict]:
-    """Licitaciones to show a format preview with: the user's saved ones, else two examples."""
+    """Licitaciones for the saved-alert preview: the user's saved ones, else the subscription examples."""
     saved = users.list_saved(conn, user_id, limit=4)
     if saved:
         return [{**i["snapshot"], "_id": i["item_id"], "title": i["title"]} for i in saved]
-    soon = date.fromordinal(today.toordinal() + 5).isoformat()
+    return _example_items(today)
+
+
+def _example_items(today: date) -> list[dict]:
+    """Three tidy, made-up licitaciones that fit the example subscription (cleaning services, open):
+    the format preview shows the same clean email whatever the user has saved."""
+    day = lambda n: date.fromordinal(today.toordinal() + n).isoformat()
+    base = {"status_label": "En plazo", "contract_type": "Servicios", "procedure": "Abierto",
+            "source_url": "https://contrataciondelestado.es", "publication_date": day(-1)}
     return [
-        {"_id": "ejemplo-1", "title": "Servicio de limpieza de edificios municipales", "contracting_authority": "Ayuntamiento de Ejemplo",
-         "status_label": "En plazo", "contract_type": "Servicios", "budget_amount": 120000, "submission_deadline": soon,
-         "nuts_label": "Madrid", "procedure": "Abierto", "source_url": "https://contrataciondelestado.es", "publication_date": today.isoformat()},
-        {"_id": "ejemplo-2", "title": "Obras de mejora de la red de saneamiento", "contracting_authority": "Diputación de Ejemplo",
-         "status_label": "Resuelta", "contract_type": "Obras", "budget_amount": 880000, "awarded_amount": 790000,
-         "adjudicatario": "Construcciones Ejemplo SL", "nuts_label": "Zamora", "procedure": "Abierto simplificado",
-         "source_url": "https://contrataciondelestado.es", "publication_date": "2026-01-01"},
+        {**base, "_id": "ejemplo-1", "title": "Servicio de limpieza de los colegios públicos del municipio",
+         "contracting_authority": "Ayuntamiento de Ejemplo", "budget_amount": 248000, "submission_deadline": day(12),
+         "nuts_label": "Madrid"},
+        {**base, "_id": "ejemplo-2", "title": "Limpieza y mantenimiento de las instalaciones deportivas",
+         "contracting_authority": "Diputación Provincial de Ejemplo", "budget_amount": 96500, "submission_deadline": day(5),
+         "nuts_label": "Valencia", "procedure": "Abierto simplificado", "publication_date": day(-3)},
+        {**base, "_id": "ejemplo-3", "title": "Servicio de limpieza de la sede central y sus oficinas",
+         "contracting_authority": "Consorcio de Transportes de Ejemplo", "budget_amount": 512000, "submission_deadline": day(20),
+         "nuts_label": "Sevilla"},
     ]
 
 
@@ -1431,11 +1445,11 @@ def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), pr
                 raise HTTPException(422, str(e))
         sample = True
         if kind == "search":
-            items = _sample_items(conn, uid, today)
-            sub = {"id": 0, "name": "Tu suscripción", "frequency": "weekly", "weekday": 0, "month_day": 1, "hour": 8,
-                   "state": {"summary": ["Términos: «limpieza»", "Condición 1 → Estado: EN PLAZO"]}}
+            items = _example_items(today)
+            sub = {"id": 0, "name": "Limpieza de edificios", "frequency": "weekly", "weekday": 0, "month_day": 1, "hour": 8,
+                   "state": {"summary": ["Términos: limpieza", "Estado: En plazo"]}}
             since = date.fromordinal(today.toordinal() - 7).isoformat()
-            found = {"items": items, "total": len(items) + 3, "new_total": len(items), "since": since}
+            found = {"items": items, "total": len(items), "new_total": len(items), "since": since}
             subject, _, html_doc = digest.render(sub, found, app_url, "", now, p)
         else:
             alert = users.get_saved_alert(conn, uid)
@@ -1450,7 +1464,8 @@ def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), pr
             subject, _, html_doc = digest.render_saved({**alert, "user_id": uid}, found, app_url, api_url if not sample else "", now, p)
     finally:
         conn.close()
-    return HTMLResponse(html_doc, headers={"X-Email-Sample": "1" if sample else "0", "Cache-Control": "no-store"})
+    return HTMLResponse(html_doc, headers={"X-Email-Sample": "1" if sample else "0", "Cache-Control": "no-store",
+                                           "X-Email-Subject": quote(subject)})
 
 
 @app.post("/api/users/me/saved-alert/send")
@@ -1529,20 +1544,36 @@ def _pilot_or_none(sid: str | None) -> dict | None:
     return {"id": sid, "documents": ((pts[0].payload or {}).get("counts") or {}).get("documents")}
 
 
+SIMILAR_MAX = 120   # how far down the similar list may be scrolled
+
+
 @app.get("/api/licitacion/{item_id:path}/similar")
-def licitacion_similar(item_id: str, limit: int = Query(6, ge=1, le=30), open: bool = False):
-    """The licitaciones closest in meaning to this one (its stored vector), itself left out;
-    with `open`, only those still open for bids (status PUB)."""
+def licitacion_similar(item_id: str, limit: int = Query(6, ge=1, le=30), offset: int = Query(0, ge=0),
+                       open: bool = False):
+    """The licitaciones closest in meaning to this one (its stored vector), itself left out, nearest
+    first, a page at a time; with `open`, only those still open for bids (status PUB). Each carries
+    `_similarity`, 1 − the cosine distance between the two vectors (1 = the same text), and the
+    snippet a search result has. {results, more}: `more` while the next page may hold some."""
+    if offset >= SIMILAR_MAX:
+        return {"results": [], "more": False}
+    limit = min(limit, SIMILAR_MAX - offset)
     uid = _doc_uuid(item_id)
     ops = [{"path": ["id"], "operator": "NotEqual", "valueText": uid}]
     if open:
         ops.append({"path": ["status_code"], "operator": "Equal", "valueText": "PUB"})
     where = {"operator": "And", "operands": ops}
     hits, errors = _run_get(f"{{ Get {{ {CLASS}(nearObject: {{ id: {json.dumps(uid)} }}, {filt.where_to_gql(where)}, "
-                            f"limit: {limit}) {{ {' '.join(FIELDS)} _additional {{ id distance }} }} }} }}")
-    if errors and not hits:
+                            f"limit: {limit}, offset: {offset}) {{ {' '.join(FIELDS)} _additional {{ id distance }} }} }} }}")
+    if errors and not hits and offset == 0:
         raise HTTPException(404, "Licitación no encontrada")
-    return {"results": [{k: v for k, v in h.items() if k != "content"} for h in hits]}
+    out = []
+    for h in hits:
+        d = h.pop("_distance", None)
+        content = (h.pop("content", None) or "").strip()
+        h.pop("_score", None)
+        out.append({**h, "content": content[:400] or None,
+                    "_similarity": round(max(0.0, 1.0 - d), 4) if d is not None else None})
+    return {"results": out, "more": len(hits) == limit and offset + limit < SIMILAR_MAX}
 
 
 @app.get("/api/licitacion/{item_id:path}")

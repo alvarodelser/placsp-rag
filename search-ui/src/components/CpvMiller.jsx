@@ -112,7 +112,7 @@ export default function CpvMiller({ value, onChange, filterParams = {}, counts: 
       <div className="cm-search">
         <Search size={16} />
         <input type="search" value={term} onChange={e => setTerm(e.target.value)}
-          placeholder="Buscar CPV: código o descripción" />
+          placeholder="Buscar CPV: código o texto" />
       </div>
 
       <div className="cm-three">

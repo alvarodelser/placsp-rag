@@ -90,7 +90,7 @@ describe('SubscriptionsPage', () => {
     mockFetch({ 'GET /api/users/me/searches': { items: [], email_configured: true } })
     render(<SubscriptionsPage onOpenSearch={() => {}} />)
     expect(await screen.findByText(/Aún no tienes suscripciones/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Formato de los emails' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Formato de los emails/ })).toBeInTheDocument()
   })
 
   it('lists, pauses and reopens a subscription', async () => {
@@ -103,6 +103,7 @@ describe('SubscriptionsPage', () => {
     render(<SubscriptionsPage onOpenSearch={open} />)
     expect(await screen.findByText('Obras Madrid')).toBeInTheDocument()
     expect(screen.getByText('Cada lunes a las 08:00')).toBeInTheDocument()
+    expect(screen.getByText('Filtrado por')).toBeInTheDocument()
     expect(screen.getByText(/no está disponible/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Enviar ahora/ })).not.toBeInTheDocument()
     const sw = screen.getByRole('switch', { name: 'Emails' })
@@ -167,13 +168,16 @@ describe('EmailFormat', () => {
       return {}
     })
     render(<EmailFormat />)
+    expect(screen.queryByRole('radio', { name: 'PLACSP' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Formato de los emails/ }))
     fireEvent.click(await screen.findByRole('radio', { name: 'PLACSP' }))
     fireEvent.click(screen.getByRole('button', { name: 'Lugar' }))
     await screen.findByText('Guardado', {}, { timeout: 2000 })
     const patches = f.mock.calls.filter(([, i]) => i?.method === 'PATCH').map(([, i]) => JSON.parse(i.body).prefs)
     expect(patches.at(-1)).toEqual({ ...PREFS, links: 'placsp', fields: ['status', 'amount', 'place'] })
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('/emails/preview') && String(u).includes('placsp'))).toBe(true))
-    expect(screen.getByText('Con datos de ejemplo')).toBeInTheDocument()
+    expect(screen.getByText(/con licitaciones de ejemplo/)).toBeInTheDocument()
+    expect(screen.getByText('a@b.es')).toBeInTheDocument()
   })
 })
 

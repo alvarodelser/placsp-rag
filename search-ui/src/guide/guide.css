@@ -10,8 +10,26 @@
    it never trails the page). The ring is the target's own outline: it scrolls with it. */
 .gt-spot {
   position: fixed; top: 0; left: 0; z-index: 2000; pointer-events: none; border-radius: 12px;
-  box-shadow: 0 0 0 9999px rgba(22, 26, 35, .42); animation: gt-fade .14s ease-out;
+  box-shadow: 0 0 0 9999px rgba(22, 26, 35, .42); animation: gt-fade .14s ease-out; transition: box-shadow .3s ease-out;
 }
+/* Steps that only point (the results, the filters, the bookmark) leave the page as it is: the ring, no dim. */
+.gt-spot.nodim { box-shadow: 0 0 0 9999px rgba(22, 26, 35, 0); }
+/* From one target to the next the card, the light and the hand travel instead of jumping (GuideContext glide). */
+.gt-glide { transition: translate .42s cubic-bezier(.22, 1, .36, 1), width .42s cubic-bezier(.22, 1, .36, 1), height .42s cubic-bezier(.22, 1, .36, 1), box-shadow .3s ease-out !important; }
+/* While the reader is somewhere of their own (a licitación, a modal) the tour steps aside. */
+body.gt-paused [data-gt-on] { outline: none !important; }
+.gt-paused-pill {
+  position: fixed; right: 20px; bottom: 20px; z-index: 2001; display: flex; align-items: center; gap: 8px;
+  background: #fff; border-radius: 12px; padding: 6px 6px 6px 14px; font-size: 13px; color: #3b4252;
+  box-shadow: 0 10px 30px rgba(22, 26, 35, .2), 0 0 0 1px rgba(22, 26, 35, .05); animation: gt-in .2s ease-out;
+}
+.gt-paused-pill .gt-ghost { min-height: 32px; font-size: 13px; }
+.gt-paused-pill .gt-exit { margin: 0; }
+/* What the app recounts as the reader chooses: a short glow when it changes. */
+.gt-pulse { animation: gt-pulse 1.1s ease-out; border-radius: 8px; }
+.ws-foot-count.gt-pulse { animation: gt-pulse 1.1s ease-out, gt-bump .5s cubic-bezier(.3, 1.6, .5, 1); transform-origin: left center; }
+@keyframes gt-pulse { 0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, .55); background-color: rgba(79, 70, 229, .12); } 100% { box-shadow: 0 0 0 12px rgba(79, 70, 229, 0); background-color: transparent; } }
+@keyframes gt-bump { 40% { transform: scale(1.12); } }
 .gt-spot.full { width: 0 !important; height: 0 !important; translate: 50vw 50vh !important; }
 [data-gt-on] { outline: 2.5px solid var(--accent) !important; outline-offset: 3px; border-radius: 10px; animation: gt-ring .5s cubic-bezier(.3, 1.4, .5, 1); }
 @keyframes gt-ring { from { outline-offset: 10px; outline-color: transparent; } }
@@ -22,42 +40,45 @@
 
 /* ── The step card: same shape on every step ──────────────────────────────── */
 .gt-card {
-  position: fixed; top: 0; left: 0; z-index: 2001; width: min(380px, calc(100vw - 24px)); box-sizing: border-box;
-  background: #fff; border-radius: 14px; padding: 14px 16px 14px; box-shadow: 0 18px 50px rgba(22, 26, 35, .28), 0 0 0 1px rgba(22, 26, 35, .04);
-  display: flex; flex-direction: column; gap: 10px; animation: gt-in .18s cubic-bezier(.2, 1.3, .4, 1);
+  position: fixed; top: 0; left: 0; z-index: 2001; width: min(320px, calc(100vw - 24px)); box-sizing: border-box;
+  background: #fff; border-radius: 12px; padding: 12px 14px; box-shadow: 0 14px 40px rgba(22, 26, 35, .24), 0 0 0 1px rgba(22, 26, 35, .04);
+  display: flex; flex-direction: column; gap: 8px; animation: gt-in .18s cubic-bezier(.2, 1.3, .4, 1);
 }
+.gt-inner { display: flex; flex-direction: column; gap: 8px; animation: gt-swap .26s ease-out; }
+.gt-title { animation: gt-swap .26s ease-out; }
+@keyframes gt-swap { from { opacity: 0; transform: translateY(3px); } }
 .gt-head { display: flex; align-items: flex-start; gap: 8px; }
-.gt-head h3 { flex: 1; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 2px; font-size: 16px; line-height: 1.3; }
+.gt-head h3 { flex: 1; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 7px; row-gap: 2px; font-size: 15px; line-height: 1.3; }
 .gt-step {
-  flex: none; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--accent-ink);
+  flex: none; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--accent-ink);
   background: var(--accent-soft); border-radius: 99px; padding: 2px 8px; transform: translateY(-1px);
 }
 .gt-title { font-weight: 700; }
 .gt-opt { font-size: 11.5px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 7px; }
 .gt-exit {
-  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -3px -6px 0 0; border: 0; border-radius: 8px;
+  flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin: -3px -6px 0 0; border: 0; border-radius: 8px;
   background: none; color: var(--muted); cursor: pointer; transition: background .12s, color .12s;
 }
 .gt-exit:hover { background: #f1f3f8; color: var(--ink); }
 
 .gt-progress { display: flex; gap: 4px; }
-.gt-progress span { position: relative; flex: 1; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.gt-progress span { position: relative; flex: 1; height: 3px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .gt-progress span.done { background: var(--accent); }
 .gt-progress span.now { background: #c7cbf7; }
 .gt-progress span i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 4px; transition: width .18s ease-out; }
 .gt-card.is-done .gt-progress span.done:last-of-type, .gt-progress span.done { transition: background .15s; }
 
-.gt-body { margin: 0; font-size: 14px; line-height: 1.5; color: #3b4252; }
+.gt-body { margin: 0; font-size: 13.5px; line-height: 1.45; color: #3b4252; }
 .gt-task {
-  margin: 0; display: flex; gap: 9px; align-items: flex-start; font-size: 13.5px; line-height: 1.45;
-  background: var(--accent-soft); color: #312e81; border-radius: 10px; padding: 9px 11px;
+  margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.4;
+  background: var(--accent-soft); color: #312e81; border-radius: 9px; padding: 7px 9px; animation: gt-swap .26s ease-out;
 }
-.gt-task-ico { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-top: -2px; border-radius: 7px; background: var(--accent); color: #fff; }
+.gt-task-ico { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-top: -1px; border-radius: 6px; background: var(--accent); color: #fff; }
 .gt-busy { align-items: center; color: var(--accent-ink); }
 .gt-busy .spinner { color: var(--accent); }
 .gt-ok { align-items: center; background: var(--ok-soft); color: var(--ok); font-weight: 700; animation: gt-pop .22s cubic-bezier(.2, 1.5, .4, 1); }
 .gt-retry { margin: 0; font-size: 13px; color: #9a3412; }
-.gt-suggest { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; color: #3b4252; }
+.gt-suggest { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .gt-inline { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent-ink); cursor: pointer; text-align: left; }
 .gt-inline:hover { text-decoration: underline; }
 .gt-why { font-size: 12px; color: var(--muted); }
@@ -71,7 +92,7 @@
 /* A step's own small tour (the filter criteria): its stops as links. */
 .gt-parts { display: flex; flex-wrap: wrap; gap: 5px; }
 .gt-part {
-  border: 1px solid var(--line); background: #fff; color: var(--chip-ink); border-radius: 99px; padding: 3px 9px;
+  border: 1px solid var(--line); background: #fff; color: var(--accent-ink); border-radius: 99px; padding: 3px 9px;
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background .12s, color .12s, border-color .12s, transform .1s;
 }
 .gt-part:hover { border-color: #c7cbf7; color: var(--accent-ink); }
@@ -86,6 +107,19 @@
   min-height: 38px; padding: 0 14px; border-radius: 9px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
   transition: background .12s, transform .1s;
 }
+.gt-card .gt-primary, .gt-card .gt-quiet { min-height: 32px; padding: 0 12px; font-size: 13px; border-radius: 8px; }
+/* Help and ways out: there, but never louder than the step's own action. */
+.gt-quiet {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 14px;
+  border: 0; border-radius: 9px; background: #f1f3f8; color: #5b6475; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: background .12s, color .12s, transform .1s;
+}
+.gt-quiet:hover { background: #e6e9f1; color: var(--ink); }
+.gt-quiet:active { transform: scale(.97); }
+.gt-quiet:disabled { cursor: progress; }
+/* «Buscar» before anything is typed: gray, waiting. It turns blue with the first letter. */
+.gt-primary.is-off, .gt-primary.is-off:hover { background: #eceef4; color: #9aa1b2; cursor: default; }
+.gt-primary.is-off:active { transform: none; }
 .gt-primary:active, .gt-ghost:active { transform: scale(.97); }
 .gt-primary:disabled, .gt-ghost:disabled { cursor: progress; opacity: .85; }
 .gt-primary { border: 0; background: var(--accent); color: #fff; }
@@ -94,9 +128,9 @@
 .gt-ghost { border: 1px solid #d5d9e4; background: #fff; color: var(--ink); }
 .gt-ghost:hover { background: #f6f7fb; }
 .gt-link { border: 0; background: none; color: var(--accent-ink); padding: 0 4px; margin-right: auto; }
-.gt-back { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #d5d9e4; border-radius: 9px; background: #fff; color: var(--ink); cursor: pointer; }
+.gt-back { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #d5d9e4; border-radius: 9px; background: #fff; color: var(--ink); cursor: pointer; }
 .gt-back:hover { background: #f6f7fb; }
-.gt-primary:focus-visible, .gt-ghost:focus-visible, .gt-chip:focus-visible, .gt-link:focus-visible, .gt-exit:focus-visible,
+.gt-primary:focus-visible, .gt-ghost:focus-visible, .gt-quiet:focus-visible, .gt-chip:focus-visible, .gt-link:focus-visible, .gt-exit:focus-visible,
 .gt-part:focus-visible, .gt-back:focus-visible, .gt-inline:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
@@ -139,21 +173,38 @@
 .gt-note { margin: 0; font-size: 13px; color: var(--muted); }
 
 .gt-final {
-  position: relative; background: #fff; border-radius: 16px; padding: 24px; width: min(720px, 100%); box-sizing: border-box;
-  max-height: calc(100vh - 40px); overflow: auto; box-shadow: 0 24px 60px rgba(22, 26, 35, .3); display: flex; flex-direction: column; gap: 14px;
+  position: relative; background: #fff; border-radius: 16px; padding: 22px; width: min(540px, 100%); box-sizing: border-box;
+  max-height: calc(100vh - 40px); overflow: auto; box-shadow: 0 24px 60px rgba(22, 26, 35, .3); display: flex; flex-direction: column; gap: 16px;
 }
-.gt-final h2 { margin: 0; font-size: 21px; }
+.gt-final header { display: flex; flex-direction: column; gap: 4px; padding-right: 36px; }
+.gt-final h2 { margin: 0; display: flex; align-items: center; gap: 9px; font-size: 20px; }
+.gt-final-ok { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ok-soft); color: var(--ok); animation: gt-pop .3s cubic-bezier(.2, 1.5, .4, 1); }
 .gt-did { margin: 0; font-size: 14px; color: #3b4252; }
 .gt-x { position: absolute; top: 14px; right: 14px; width: 36px; height: 36px; border: 0; background: none; border-radius: 8px; color: var(--muted); cursor: pointer; }
 .gt-x:hover { background: #f1f3f8; color: var(--ink); }
-.gt-showcase { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
-.gt-show {
-  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 8px 8px 12px; border: 1px solid var(--line);
-  border-radius: 12px; background: #fff; font: inherit; color: var(--ink); cursor: pointer;
+/* The one thing to do next, with its minidemo. */
+.gt-next { display: grid; grid-template-columns: 210px 1fr; gap: 16px; align-items: center; padding: 12px; border-radius: 12px; background: var(--accent-soft); }
+.gt-next-text { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.gt-next-text small { font-size: 11.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--accent-ink); }
+.gt-next-text b { font-size: 15px; }
+.gt-next-text > span { font-size: 13.5px; line-height: 1.45; color: #3b4252; margin-bottom: 6px; }
+.gt-next-text .gt-primary { max-width: 100%; }
+@media (max-width: 560px) { .gt-next { grid-template-columns: 1fr; } }
+/* The rest, quiet: a list, nothing moving. */
+.gt-more-head { display: flex; align-items: baseline; justify-content: space-between; }
+.gt-more h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--muted); }
+.gt-more ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; }
+.gt-more li + li { border-top: 1px solid var(--line); }
+.gt-more-row {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 6px; border: 0; background: none; border-radius: 8px;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer; transition: background .12s;
 }
-.gt-show:hover { border-color: #c7cbf7; box-shadow: 0 6px 18px rgba(79, 70, 229, .1); }
-.gt-show b { font-size: 14px; padding: 4px 4px 0; }
-.gt-show span { font-size: 13px; color: #4a5568; padding: 0 4px; line-height: 1.4; }
+.gt-more-row:hover { background: #f6f7fb; }
+.gt-more-row > span { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.gt-more-row b { font-size: 14px; }
+.gt-more-row > span > span { font-size: 12.5px; color: #5b6475; }
+.gt-more-row small { font-size: 12px; color: var(--muted); }
+.gt-more-row svg { color: var(--muted); }
 .gt-final-sm { top: auto; left: auto; right: 20px; bottom: 20px; }
 
 .gt-toast {
@@ -164,7 +215,8 @@
 @keyframes gt-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 @keyframes gt-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .gt-card, .gt-backdrop, .gt-toast, .gt-spot, .gt-ok, [data-gt-on] { animation: none; }
+  .gt-card, .gt-backdrop, .gt-toast, .gt-spot, .gt-ok, [data-gt-on], .gt-inner, .gt-title, .gt-task, .gt-pulse, .gt-paused-pill { animation: none !important; }
+  .gt-glide { transition: none !important; }
   .gt-hand * { animation: none !important; }
   .gt-ripple { display: none; }
   .gt-progress span i { transition: none; }
@@ -172,10 +224,6 @@
 
 /* ── Minidemos ──────────────────────────────────────────────────────────── */
 .gd { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 10px; background: var(--bg); }
-/* Compact: a 300×188 window on the scene that follows the action (demos.jsx camAt), and the short caption. */
-.gd.compact { aspect-ratio: 300 / 228; }
-.gd-view { position: absolute; left: 0; top: 0; width: 300px; height: 188px; overflow: hidden; }
-.gd.compact .gd-scene { inset: auto; left: 0; top: 0; width: 480px; height: 260px; will-change: transform; }
 .gd-stage { position: absolute; top: 0; left: 0; width: 480px; height: 300px; font-family: var(--font); color: var(--ink); }
 .gd-scene { position: absolute; inset: 0 0 40px; }
 .gd-scene > * { position: absolute; box-sizing: border-box; }
@@ -228,29 +276,52 @@
   border: 1px solid var(--line); background: #fff; margin-right: 8px;
 }
 .guide-btn:hover { color: var(--accent-ink); border-color: #c7cbf7; }
-.guide-page { display: flex; flex-direction: column; gap: 16px; }
-.guide-hero { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
-.guide-hero-demo { width: 240px; max-width: 100%; flex: none; }
-.guide-hero-txt { flex: 1 1 240px; }
-.guide-hero-txt h2 { margin: 0 0 2px; font-size: 18px; }
-.guide-hero-txt p { margin: 0; font-size: 14px; }
-.guide-h { margin: 4px 0 0; font-size: 15px; }
-.guide-level { display: flex; flex-direction: column; gap: 8px; }
-.guide-lv-n { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; vertical-align: 1px; }
-.guide-lv-line { margin: -4px 0 2px; font-size: 13px; }
-.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-.guide-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-.guide-card-body { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 6px; }
+.guide-page { display: flex; flex-direction: column; gap: 14px; }
+.guide-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 24px; flex-wrap: wrap; margin-bottom: 4px; }
+.guide-top h2 { margin: 0 0 2px; font-size: 21px; letter-spacing: -.4px; }
+.guide-top p { margin: 0; font-size: 14px; }
+.guide-progress { display: flex; flex-direction: column; gap: 6px; min-width: 160px; font-size: 13px; color: var(--muted); }
+.guide-progress b { color: var(--ink); }
+.guide-bar { height: 6px; border-radius: 99px; background: var(--chip); overflow: hidden; }
+.guide-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ok); transition: width .4s cubic-bezier(.34, 1.4, .64, 1); }
+
+/* A topic: a card whose head folds and unfolds its tutorials. */
+.guide-level { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.guide-h { margin: 0; font-size: inherit; }
+.guide-lv-head {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; text-align: left;
+  background: none; border: 0; border-radius: var(--radius); color: var(--ink); font: inherit; cursor: pointer;
+}
+.guide-lv-head:hover { background: #fafbfd; }
+.guide-lv-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.guide-lv-n { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; font-weight: 700; }
+.guide-lv-n.all { background: var(--ok-soft); color: var(--ok); }
+.guide-lv-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.guide-lv-txt b { font-size: 16px; }
+.guide-lv-txt small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.guide-lv-count { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); padding: 2px 8px; border-radius: 99px; background: var(--chip); }
+.guide-lv-count.all { background: var(--ok-soft); color: var(--ok); }
+.guide-lv-chev { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform .25s cubic-bezier(.34, 1.4, .64, 1); }
+.guide-level.open .guide-lv-chev { transform: none; }
+.guide-level.open .guide-lv-head { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.guide-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px;
+  padding: 2px 16px 16px; animation: guide-unfold .28s cubic-bezier(.34, 1.3, .64, 1);
+}
+@keyframes guide-unfold { from { opacity: 0; transform: translateY(-6px); } }
+.guide-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; transition: border-color .15s, box-shadow .15s; }
+.guide-card:hover { border-color: #c7cbf7; box-shadow: 0 6px 18px rgba(79, 70, 229, .08); }
+.guide-card.done { background: #fbfdfc; }
+.guide-card-body { display: flex; flex-direction: column; gap: 4px; padding: 0 6px 4px; flex: 1; }
 .guide-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .guide-card h4 { margin: 0; font-size: 15px; }
 .guide-card p { margin: 0; font-size: 13px; color: #4a5568; line-height: 1.4; flex: 1; }
-.guide-card .btn-link { align-self: flex-start; padding: 4px 0; }
-.guide-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); }
+.guide-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.guide-card-foot small { font-size: 12px; }
+.guide-card .btn-link { padding: 4px 0; }
+.guide-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); }
 .guide-tag.seen { background: var(--ok-soft); color: var(--ok); }
-.guide-settings { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 20px; }
-.guide-settings .switch-row, .guide-reset { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; }
-.guide-settings .switch-row { border-bottom: 1px solid var(--line); }
-.guide-settings span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .guide-grid { animation: none; } .guide-lv-chev, .guide-bar i { transition: none; } }
 
 /* The app's pieces, pared down: ResultCard, FilterWorkspace, the digest email, the network's side panel. */
 .gd-layer { inset: 0; }

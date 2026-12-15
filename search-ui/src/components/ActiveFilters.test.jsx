@@ -54,7 +54,13 @@ describe('ActiveFilters in each view', () => {
     expect(estado).toHaveAttribute('title', expect.stringMatching(/solo tiene contratos adjudicados/))
     expect(within(estado).getByText('no aplica en la red')).toBeInTheDocument()
     expect(screen.getByText(/obligatorio aquí/)).toHaveAttribute('title', expect.stringMatching(/la red no puntúa/))
-    expect(screen.getByText('Última actualización').closest('.af-group')).toHaveClass('na')
+    expect(screen.queryByText('Última actualización')).toBeNull()        // the network has no freshness: not shown
+  })
+
+  it('greys what the Estado rules out in licitaciones', () => {
+    render(<ActiveFilters state={f({ status: ['PUB'], award_from: '2026-01-01' })} onRemove={() => {}} />)
+    expect(screen.getByText('Adjudicación').closest('.af-group')).toHaveClass('na')
+    expect(screen.getByText('no aplica con este Estado')).toBeInTheDocument()
   })
 
   it('greys Cypher conditions and a bidder in licitaciones', () => {

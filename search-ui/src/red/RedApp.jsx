@@ -31,10 +31,10 @@ import { licitacionHref } from '../components/licitacion/facts.js'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import FilterTally from '../components/FilterTally.jsx'
 import { criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
-import { find, neighbourhood } from './redApi.js'
+import { neighbourhood } from './redApi.js'
 import { CACHE_MAX, FLOWER, CHOOSE, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
   filterToGraphFilter, graphFilterToGroup, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, noun, pageItems, pairKey,
-  parseRed, redHref, remaining, remember, shownOf, touch } from './model.js'
+  parseRed, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
 
 export { Glyph }
@@ -55,15 +55,12 @@ export default function RedApp({ host }) {
   const [hidden, setHidden] = useState(() => new Set())   // kinds the reader hid
   const [hint, setHint] = useState(null)          // a node the trail points at
   const [linksOpen, setLinksOpen] = useState(false)   // the popup's list of links, open or not (kept across nodes)
-  // The filter is the search's (filters.js), shared through `host` so both views read the same one: `draft`
-  // while the filter screen is open, `applied` what the network is drawn with (the host's when there is one);
-  // `extra` holds terms from a sentence the screen has no tab for, and stays here.
+  // The network's own filter (the search keeps another: people look for different things in each), in the
+  // search's shape (filters.js) so the filter screen is the same: `draft` while the screen is open, `applied`
+  // what the network is drawn with; `extra` holds terms from a sentence the screen has no tab for.
   const [draft, setDraft] = useState(EMPTY_GRAPH_FILTER)
-  const [own, setOwn] = useState(EMPTY_GRAPH_FILTER)
-  const applied = host?.filter ?? own
-  const setApplied = host?.setFilter ?? setOwn
+  const [applied, setApplied] = useState(EMPTY_GRAPH_FILTER)
   const [extra, setExtra] = useState({})
-  const [listing, setListing] = useState({})
   const [found, setFound] = useState(null)
   const [showFilters, setShowFilters] = useState(null)        // the tab it opens on, or null
   const [groupIndex, setGroupIndex] = useState(0)             // the filtro it opens on
@@ -252,23 +249,15 @@ export default function RedApp({ host }) {
   async function addMany(rows) {
     for (const r of rows) await load({ kind: r.kind, key: r.id, name: r.name })
   }
-  async function list(spec, more = {}) {
-    setFound({ status: 'loading' })
-    try { setFound({ status: 'done', ...(await find(spec, 50)), ...more }) } catch (e) { setFound({ status: 'error', message: e.message }) }
-  }
-  // The filter screen's button: the network is drawn with the filter; listing also lists what it describes.
-  function apply(target) {
+  // The filter screen's button: the network is drawn with the filter.
+  function apply() {
     setApplied(draft); setShowFilters(null)
-    if (target !== 'red') {
-      const spec = { ...filterToGraphFilter(draft), ...extra, entity: target, name: listing.name, min_contracts: listing.min_contracts }
-      list(Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined && v !== '')))
-    }
   }
   // A sentence the model read: its criteria go to the filter (and draw the network), what it found is listed.
   function words(r) {
-    const { group, listing: l, extra: x } = graphFilterToGroup(r.filter)
+    const { group, extra: x } = graphFilterToGroup(r.filter)
     const next = { ...EMPTY_GRAPH_FILTER, groups: [{ ...EMPTY_GRAPH_FILTER.groups[0], ...group }] }
-    setDraft(next); setApplied(next); setExtra(x); setListing({ entity: l.entity, name: l.name, min_contracts: l.min_contracts })
+    setDraft(next); setApplied(next); setExtra(x)
     setShowFilters(null)
     setFound({ status: r.error ? 'error' : 'done', results: r.results || [], description: r.description, message: r.error, fromWords: true })
   }
@@ -382,7 +371,7 @@ export default function RedApp({ host }) {
           </div>
         )}
         {showFilters && (
-          <GraphFilters state={draft} setState={setDraft} listing={listing} setListing={setListing} initialTab={showFilters} groupIndex={groupIndex} setGroupIndex={setGroupIndex}
+          <GraphFilters state={draft} setState={setDraft} initialTab={showFilters} groupIndex={groupIndex} setGroupIndex={setGroupIndex}
             onApply={apply} onWords={words} onClose={() => setShowFilters(null)} onClear={() => { setDraft(EMPTY_GRAPH_FILTER); setExtra({}) }} />
         )}
         <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
@@ -476,19 +465,13 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
   }
   const nLinks = Object.values(groups).reduce((a, g) => a + g.length, 0)
   const isLoaded = loaded.has(n.id)
-  const l = loads.find((x) => x.id === n.id)
   const hiddenBidders = n.kind === 'contract' && n.n_hidden_bidders > 0 && !loads.some((x) => x.id === n.id && x.bidders === 'all')
   const lic = n.kind === 'contract' && licitacionHref({ syndication_id: d?.id || n.key })
   const org = n.kind === 'authority' || n.kind === 'company'
   return (
     <Pop label={`${KIND[n.kind].es}: ${n.name}`} kind={KIND[n.kind].es} glyph={<Glyph kind={n.kind} />} close={act.close}>
       <h2 title={n.name}>{n.name}</h2>
-      <div className="red-facts">{keyFacts(n, d).map((f) => <span key={f}>{f}</span>)}</div>
-      {l && l.kind !== 'contract' && <Pages l={l} graph={graph} busy={busy} act={act} />}
-      {hiddenBidders && (
-        <p className="red-count">{nf(n.n_hidden_bidders)} {noun('bidder', n.n_hidden_bidders)} más sin dibujar.{' '}
-          <button type="button" className="linkish" onClick={() => act.bidders(n)} disabled={!!busy}>Mostrar todos</button></p>
-      )}
+      {keyFacts(n, d) && <p className="red-line">{keyFacts(n, d)}</p>}
       <div className="red-actions">
         {lic && <a className="btn" href={lic}>Ver la licitación <ArrowRight size={14} aria-hidden="true" /></a>}
         {org && host?.showTenders && (
@@ -496,20 +479,24 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
             <Search size={14} aria-hidden="true" /> Ver sus licitaciones
           </button>
         )}
+        {hiddenBidders && (
+          <button type="button" className="btn ghost" onClick={() => act.bidders(n)} disabled={!!busy}>
+            <Plus size={14} aria-hidden="true" /> {nf(n.n_hidden_bidders)} {noun('bidder', n.n_hidden_bidders)}
+          </button>
+        )}
         {explorable(n) && !isLoaded && (
           <button type="button" className="btn ghost" onClick={() => act.load(n)} disabled={busy === n.id}>
-            {busy === n.id ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Cargar sus vecinos
+            {busy === n.id ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Vecinos
           </button>
         )}
       </div>
-      <div className="red-pop-foot">
-        {nLinks > 0 && (
+      {nLinks > 0 && (
+        <div className="red-pop-foot">
           <button type="button" className="red-more" aria-expanded={linksOpen} onClick={() => setLinksOpen(!linksOpen)}>
-            <ChevronDown size={14} aria-hidden="true" /> {nLinks} {nLinks === 1 ? 'vínculo' : 'vínculos'} en la red
+            <ChevronDown size={14} aria-hidden="true" /> Vínculos <span className="n">{nLinks}</span>
           </button>
-        )}
-        {explorable(n) && <a className="red-perma" href={redHref(n.kind, n.key)}>Enlace</a>}
-      </div>
+        </div>
+      )}
       {linksOpen && <div className="red-links">
         {['authority', 'contract', 'lot', 'company'].filter((k) => groups[k]).map((k) => (
           <section key={k} className="red-group" aria-labelledby={`g-${k}`}>
@@ -613,20 +600,12 @@ function EdgeCard({ e, byId, busy, act }) {
   return (
     <Pop label="Detalle de la relación" kind="Relación" glyph={<Line style={{ color: e.won ? '#16a34a' : '#9ca3af', width: 3 }} />} close={act.close}>
       <h2>{a?.name} y {co?.name}</h2>
-      <div className="red-facts">
-        <span>{nf(e.contracts)} {noun('contract', e.contracts)}</span>
-        <span>{e.won ? `${nf(e.won)} adjudicado${e.won === 1 ? '' : 's'}` : 'ninguno adjudicado'}</span>
-        {e.amount != null && <span>{money(e.amount)}</span>}
-        {e.last && <span>último {String(e.last).slice(0, 10)}</span>}
-      </div>
+      <p className="red-line">{[`${nf(e.contracts)} ${noun('contract', e.contracts)}`, e.won ? `${nf(e.won)} adjudicado${e.won === 1 ? '' : 's'}` : 'ninguno adjudicado',
+        e.amount != null && money(e.amount)].filter(Boolean).join(' · ')}</p>
       <div className="red-actions">
         <button type="button" className="btn" onClick={() => act.pair(e)} disabled={!!busy}>
-          {busy === e.src ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Ver los contratos entre ambos
+          {busy === e.src ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Contratos entre ambos
         </button>
-      </div>
-      <div className="red-pop-foot">
-        {a && <button type="button" className="linkish" onClick={() => act.select(a.id)}>{shortOrg(a.name, 26)}</button>}
-        {co && <button type="button" className="linkish" onClick={() => act.select(co.id)}>{shortOrg(co.name, 26)}</button>}
       </div>
     </Pop>
   )

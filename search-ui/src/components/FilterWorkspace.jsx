@@ -19,6 +19,7 @@ import {
   PUB_PRESETS, DEADLINE_PRESETS, OPEN_STATUSES, isOpenOnly, EMPTY_GROUP, CRITERION_LABELS,
   DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, orderGroups, UPDATED_PRESETS,
   freshnessLabel, COMPANY_ROLES, criteriaOf, conditionsOf, groupMonths, notApplicable, applyNote, VIEW_NAMES,
+  shownIn, statusConflict, statusFix, statusNames, STATUS_RULES, DEFAULT_UPDATED_MONTHS,
 } from '../filters.js'
 import { money } from '../format.js'
 import {
@@ -27,11 +28,12 @@ import {
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
-// Criterion tabs (ids are filters.js CRITERIA keys) — they edit the active filtro. The same tabs, in the same
-// order and with the same names, in both views: the tender search (mode "search") and the contracting network
-// (mode "graph", red/GraphFilters), which share one filter. A tab whose criterion does not apply in this view
-// (filters.notApplicable: the network has awarded contracts only, Cypher runs on the graph only) stays, greyed
-// with «no aplica» and the reason; it can still be edited, and applies when the reader switches view.
+// Criterion tabs (ids are filters.js CRITERIA keys) — they edit the active filtro. The tender search (mode
+// "search") and the contracting network (mode "graph", red/GraphFilters) each keep their own filter, and a
+// view shows only the tabs that mean something in it (filters.shownIn): the network has no Estado,
+// Resultado, Presentación or Última actualización; licitaciones no Avanzado (Cypher). In licitaciones, the
+// tabs that depend on Estado (filters.STATUS_RULES) are greyed while Estado rules them out: clicking one
+// offers to change Estado; changing Estado so that it rules out a criterion already set asks first.
 const CATS = [
   { id: 'cpv',           label: 'CPV',           Icon: Layers },
   { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
@@ -47,6 +49,16 @@ const CATS = [
   { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
   { id: 'cypher',        label: 'Avanzado',      Icon: Braces },
 ]
+
+// A criterion the reader has set (the default freshness limit is not theirs: it goes without asking).
+function isSet(id, g) {
+  if (id === 'updated') return (g.updated_months ?? DEFAULT_UPDATED_MONTHS) !== DEFAULT_UPDATED_MONTHS && g.updated_months > 0
+  return hasCriterion(g, id)
+}
+/** The criteria already set in `g` that Estado `next` would turn off. */
+function turnedOff(g, next) {
+  return Object.keys(STATUS_RULES).filter((k) => isSet(k, g) && !statusConflict(k, g.status) && statusConflict(k, next))
+}
 
 function catCount(id, g) {
   if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority', 'company'].includes(id)) return (g[id] || []).length
@@ -234,8 +246,7 @@ export default function FilterWorkspace({
 }) {
   const graph = mode === 'graph'
   const view = graph ? 'graph' : 'search'
-  const other = VIEW_NAMES[graph ? 'search' : 'graph']
-  const [active, setActive] = useState(initialTab)
+  const [active, setActive] = useState(shownIn(view, initialTab) ? initialTab : 'cpv')
   const gi = Math.min(groupIndex, state.groups.length - 1)
   const group = state.groups[gi]
   const color = groupColor(gi, state.groups)
@@ -259,6 +270,24 @@ export default function FilterWorkspace({
       p.soft = rest
     }
     patch(p)
+  }
+  // Estado rules some criteria in or out (filters.STATUS_RULES). A change that turns off criteria the reader
+  // set asks first; a greyed tab offers the Estado that lets it apply.
+  const [pendingStatus, setPendingStatus] = useState(null)   // { next, lost, open? }
+  function changeStatus(next) {
+    const lost = graph ? [] : turnedOff(group, next)
+    if (lost.length) setPendingStatus({ next, lost })
+    else setList('status', next)
+  }
+  function askEnable(id) {
+    const next = statusFix(id, group.status)
+    setPendingStatus({ next, lost: turnedOff(group, next), open: id })
+  }
+  function confirmStatus() {
+    const { next, open } = pendingStatus
+    setList('status', next)
+    if (open) setActive(open)
+    setPendingStatus(null)
   }
   function setSoft(id, pen) {
     const { [id]: _, ...rest } = group.soft || {}
@@ -305,7 +334,7 @@ export default function FilterWorkspace({
         return (
           <div className="authority-filter org-split">
             <OrgListPicker kind="authority" label="Órganos de contratación" chosenLabel="Órganos añadidos"
-              placeholder="Busca un órgano por nombre o identificador"
+              placeholder="Nombre o NIF del órgano…"
               hint="Añade uno o varios órganos: se muestran los contratos de cualquiera de ellos."
               value={(group.authority || []).map((id) => ({ kind: 'authority', id, name: group.labels?.[id] || id }))}
               onChange={(list) => {
@@ -322,7 +351,7 @@ export default function FilterWorkspace({
         return (
           <div className="authority-filter">
             <OrgPicker kind="company" label="Empresas"
-              placeholder="Escribe el nombre o el NIF de la empresa…"
+              placeholder="Nombre o NIF de la empresa…"
               value={(group.company || []).map((id) => ({ kind: 'company', id, name: group.labels?.[id] || id }))}
               onChange={(list) => {
                 const labels = { ...(group.labels || {}) }
@@ -355,7 +384,7 @@ export default function FilterWorkspace({
 
       case 'status':
         return <StatusDiagram value={group.status} counts={statusData || {}} loading={statusLoading}
-          onChange={(v) => setList('status', v)} />
+          onChange={changeStatus} />
 
       case 'result':
         return (
@@ -430,7 +459,7 @@ export default function FilterWorkspace({
         return (
           <div className="dates-filter">
             <button type="button" className={`cond-toggle${openOnly ? ' on' : ''}`} aria-pressed={openOnly}
-              onClick={() => patch({ status: openOnly ? [] : [...OPEN_STATUSES] })}>
+              onClick={() => changeStatus(openOnly ? [] : [...OPEN_STATUSES])}>
               <Check size={14} /> Solo licitaciones <b>En plazo</b> o <b>Anuncio previo</b>
             </button>
             <p className="ws-help">
@@ -507,26 +536,31 @@ export default function FilterWorkspace({
         })()}
         <div className="ws-body">
           <nav className="ws-cats">
-            {CATS.map((c) => {
+            {CATS.filter((c) => shownIn(view, c.id)).map((c) => {
               const n = catCount(c.id, group)
               const soft = group.soft?.[c.id] != null && !group.negate
               const na = notApplicable(view, c.id, group)
+              const byStatus = !graph && statusConflict(c.id, group.status)
               return (
-                <button key={c.id} type="button" title={na || undefined}
+                <button key={c.id} type="button" title={na || undefined} aria-disabled={byStatus ? true : undefined}
                   className={`ws-cat${active === c.id ? ' on' : ''}${na ? ' na' : ''}`}
-                  onClick={(e) => { setActive(c.id); e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }}>
+                  onClick={(e) => {
+                    if (byStatus) { askEnable(c.id); return }
+                    setActive(c.id); e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+                  }}>
                   <c.Icon size={18} /> <span>{c.label}</span>
                   {na && <small className="ws-na">no aplica</small>}
-                  {soft && <span className="ws-soft" title={graph ? applyNote('graph', c.id, group) : 'Flexible'}>≈</span>}
+                  {soft && <span className="ws-soft" title="Flexible">≈</span>}
                   {n > 0 && <span className="ws-badge">{n}</span>}
                 </button>
               )
             })}
-            {(() => {
-              const na = notApplicable(view, 'updated')
+            {shownIn(view, 'updated') && (() => {
+              const na = notApplicable(view, 'updated', group)
               return (
-                <button type="button" title={na || undefined} className={`ws-cat${active === 'updated' ? ' on' : ''}${na ? ' na' : ''}`}
-                  onClick={() => setActive('updated')}>
+                <button type="button" title={na || undefined} aria-disabled={na ? true : undefined}
+                  className={`ws-cat${active === 'updated' ? ' on' : ''}${na ? ' na' : ''}`}
+                  onClick={() => (na ? askEnable('updated') : setActive('updated'))}>
                   <History size={18} /> <span>Última actualización</span>
                   {na && <small className="ws-na">no aplica</small>}
                   {months > 0 && (
@@ -540,7 +574,13 @@ export default function FilterWorkspace({
             {(() => {
               const na = notApplicable(view, active, group)
               const note = !na && applyNote(view, active, group)
-              if (na) return <p className="ws-na-note" role="note"><b>No aplica en {VIEW_NAMES[view]}.</b> {na}. Puedes editarlo: se aplica en {other}.</p>
+              if (na && !graph && statusConflict(active, group.status)) {
+                return (
+                  <p className="ws-na-note" role="note"><b>No aplica con este Estado.</b> {na}.{' '}
+                    <button type="button" className="ws-na-fix" onClick={() => askEnable(active)}>Cambiar Estado</button></p>
+                )
+              }
+              if (na) return <p className="ws-na-note" role="note"><b>No aplica en {VIEW_NAMES[view]}.</b> {na}.</p>
               return note ? <p className="ws-na-note soft" role="note">{note}.</p> : null
             })()}
             {center()}
@@ -556,6 +596,25 @@ export default function FilterWorkspace({
               onConfirm={() => { removeGroup(pendingRemove); setPendingRemove(null) }}>
               Tiene {fields.length === 1 ? 'una condición' : `${fields.length} condiciones`}: <b>{listCriteria(fields)}</b>.
               Se perderán, y dejarán de mostrarse los contratos que solo cumplía este filtro.
+            </ConfirmDialog>
+          )
+        })()}
+        {pendingStatus && (() => {
+          const { next, lost, open } = pendingStatus
+          const label = open && CRITERION_LABELS[open]
+          return (
+            <ConfirmDialog color={color}
+              title={open ? `Para usar ${label}, cambia Estado` : `¿Cambiar Estado?`}
+              confirmLabel={open ? 'Cambiar Estado' : 'Cambiar y desactivar'}
+              onCancel={() => setPendingStatus(null)} onConfirm={confirmStatus}>
+              {open && <>{statusConflict(open, group.status)}. </>}
+              {open
+                ? <>Estado pasará a <b>{statusNames(next)}</b>.{' '}</>
+                : <>Con Estado <b>{statusNames(next) || 'cualquiera'}</b>, </>}
+              {lost.length > 0
+                ? <>{open ? 'Esto desactivará ' : 'se desactivará '}<b>{listCriteria(lost)}</b>: {lost.length === 1 ? 'no aplica' : 'no aplican'} con ese Estado.
+                  {' '}{lost.length === 1 ? 'Su valor se guarda' : 'Sus valores se guardan'} y vuelve{lost.length === 1 ? '' : 'n'} a aplicarse si cambias Estado de nuevo.</>
+                : (open ? '¿Continuar?' : null)}
             </ConfirmDialog>
           )
         })()}

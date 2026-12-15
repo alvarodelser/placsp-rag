@@ -1,7 +1,7 @@
 // search-ui/src/components/FilterWorkspace.test.jsx
 import { describe, it, expect, vi } from 'vitest'
 import { useState } from 'react'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import FilterWorkspace from './FilterWorkspace.jsx'
 import { EMPTY, EMPTY_GROUP, fmtDay, groupColor, INCLUDE_COLORS, EXCLUDE_COLORS } from '../filters.js'
 
@@ -166,25 +166,51 @@ describe('FilterWorkspace', () => {
     expect(groupColor(0, last.groups)).toBe(INCLUDE_COLORS[0])
   })
 
-  it('has the same tabs in both views, greying what does not apply with the reason', () => {
-    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['PUB'] }] }
-    const { unmount } = render(<Host initial={initial} />)
-    const search = screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
-    const avz = screen.getByRole('button', { name: /^Avanzado/ })
-    expect(avz).toHaveClass('na')
-    expect(avz).toHaveAttribute('title', expect.stringMatching(/solo se aplican en la red/))
-    expect(screen.getByRole('button', { name: /^Estado/ })).not.toHaveClass('na')
+  it('shows each view only its own tabs', () => {
+    const { unmount } = render(<Host />)
+    const names = () => screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
+    expect(names()).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presentación',
+      'Presupuesto', 'Estado', 'Resultado', 'Tipo', 'Procedimiento', 'Última actualización'])
     unmount()
-    render(<Host initial={initial} mode="graph" footer={<div />} />)
-    const graph = screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
-    expect(graph).toEqual(search)
-    expect(graph.slice(0, 8)).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presentación', 'Presupuesto'])
-    for (const tab of [/^Estado/, /^Resultado/, /^Presentación/, /^Última actualización/]) {
+    render(<Host mode="graph" footer={<div />} initialTab="status" />)
+    expect(names()).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación',
+      'Presupuesto', 'Tipo', 'Procedimiento', 'Avanzado'])
+    expect(screen.getByRole('button', { name: /^CPV/ })).toHaveClass('on')   // a tab the view lacks opens CPV
+  })
+
+  it('greys what Estado rules out; clicking it offers to change Estado', () => {
+    let last
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['PUB', 'ADJ'] }] }
+    render(<Host initial={initial} spy={(s) => { last = s }} />)
+    for (const tab of [/^Adjudicación/, /^Resultado/, /^Presentación/, /^Última actualización/]) {
       expect(screen.getByRole('button', { name: tab })).toHaveClass('na')
     }
-    fireEvent.click(screen.getByRole('button', { name: /^Estado/ }))      // still editable: applies in the other view
-    expect(screen.getByRole('note')).toHaveTextContent('No aplica en la red. La red solo tiene contratos adjudicados: el estado no aplica')
-    expect(screen.queryByRole('button', { name: /flexibilizar/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Adjudicación/ }))
+    const d = screen.getByRole('alertdialog', { name: 'Para usar Adjudicación, cambia Estado' })
+    expect(d).toHaveTextContent('Estado pasará a Adjudicada')
+    fireEvent.click(within(d).getByRole('button', { name: 'Cambiar Estado' }))
+    expect(last.groups[0].status).toEqual(['ADJ'])
+    expect(screen.getByRole('button', { name: /^Adjudicación/ })).toHaveClass('on')
+    expect(screen.getByRole('button', { name: /^Adjudicación/ })).not.toHaveClass('na')
+    expect(screen.getByRole('button', { name: /^Presentación/ })).toHaveClass('na')
+  })
+
+  it('an empty Estado leaves everything on; choosing one that turns a set criterion off asks first', () => {
+    let last
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, deadline_from: '2026-12-20', deadline_to: '2027-01-20' }] }
+    render(<Host initial={initial} spy={(s) => { last = s }} initialTab="status" />)
+    expect(screen.getByRole('button', { name: /^Presentación/ })).not.toHaveClass('na')
+    expect(screen.getByRole('button', { name: /^Adjudicación/ })).not.toHaveClass('na')
+    fireEvent.click(screen.getByRole('button', { name: /Adjudicada/ }))
+    const d = screen.getByRole('alertdialog', { name: '¿Cambiar Estado?' })
+    expect(d).toHaveTextContent('se desactivará Presentación')
+    fireEvent.click(within(d).getByRole('button', { name: 'Cancelar' }))
+    expect(last?.groups[0].status ?? []).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: /Adjudicada/ }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cambiar y desactivar' }))
+    expect(last.groups[0].status).toEqual(['ADJ'])
+    expect(last.groups[0].deadline_from).toBe('2026-12-20')                 // kept, not applied
+    expect(screen.getByRole('button', { name: /^Presentación/ })).toHaveClass('na')
   })
 
   it('in the network a flexible criterion is strict, and says so', () => {

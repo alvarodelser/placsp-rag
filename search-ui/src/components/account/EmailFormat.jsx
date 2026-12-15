@@ -1,10 +1,11 @@
-// The "Formato de los emails" block of Suscripciones y emails: how every email looks (subscriptions
+// The "Formato de los emails" block of Búsquedas guardadas y suscripciones: how every email looks (subscriptions
 // and saved-licitación alerts): compact or detailed, where the title links go, which facts each
 // licitación shows. Changes save at once; the preview beside them follows. #/cuenta/suscripciones?formato
 // (and the old #/cuenta/emails) scroll here.
 import { useEffect, useRef, useState } from 'react'
 import { getEmailSettings, updateEmailSettings, fetchEmailPreview } from '../../api.js'
-import { LoaderCircle, Check } from '../../icons.js'
+import { useAuth } from '../../AuthContext.jsx'
+import { LoaderCircle, Check, ChevronRight, Mail } from '../../icons.js'
 
 const LAYOUTS = [['compact', 'Compacto'], ['detailed', 'Detallado']]
 const LINKS = [['app', 'Nuestra web'], ['placsp', 'PLACSP']]
@@ -12,7 +13,6 @@ const FIELDS = [
   ['status', 'Estado'], ['type', 'Tipo'], ['authority', 'Órgano'], ['amount', 'Importe'],
   ['deadline', 'Plazo'], ['place', 'Lugar'], ['procedure', 'Procedimiento'], ['award', 'Adjudicación'],
 ]
-const KINDS = [['search', 'Suscripción'], ['saved', 'Guardadas']]
 
 function Segmented({ label, options, value, onChange }) {
   return (
@@ -26,27 +26,31 @@ function Segmented({ label, options, value, onChange }) {
 }
 
 function Preview({ prefs }) {
-  const [kind, setKind] = useState('search')
+  const { user } = useAuth()
   const [state, setState] = useState({ loading: true })
   useEffect(() => {
     let alive = true
     const t = setTimeout(() => {
-      fetchEmailPreview(kind, prefs)
+      fetchEmailPreview('search', prefs)
         .then((d) => alive && setState(d))
         .catch((e) => alive && setState({ error: e.message }))
     }, 200)
     return () => { alive = false; clearTimeout(t) }
-  }, [kind, prefs])
+  }, [prefs])
   return (
-    <section className="em-preview">
-      <div className="em-preview-head">
-        <Segmented label="Email" options={KINDS} value={kind} onChange={setKind} />
-        {state.sample && <span className="muted">Con datos de ejemplo</span>}
+    <section className="em-preview" aria-label="Vista previa del email">
+      <div className="em-preview-cap"><Mail size={14} /> Así se verá el email{state.sample && <span className="muted"> · con licitaciones de ejemplo</span>}</div>
+      <div className="em-window">
+        <div className="em-window-bar" aria-hidden="true"><i /><i /><i /></div>
+        <dl className="em-window-head">
+          <div><dt>Para</dt><dd>{user?.email}</dd></div>
+          <div><dt>Asunto</dt><dd className="em-subject">{state.subject || '…'}</dd></div>
+        </dl>
+        {state.error
+          ? <div className="err small">{state.error}</div>
+          : <iframe title="Vista previa del email" srcDoc={state.html || ''} className={state.html ? '' : 'loading'}
+              onLoad={(e) => { const d = e.currentTarget.contentDocument; if (d?.body) e.currentTarget.style.height = `${d.documentElement.scrollHeight}px` }} />}
       </div>
-      {state.error
-        ? <div className="err small">{state.error}</div>
-        : <iframe title="Vista previa del email" srcDoc={state.html || ''} className={state.html ? '' : 'loading'}
-            onLoad={(e) => { const d = e.currentTarget.contentDocument; if (d?.body) e.currentTarget.style.height = `${d.documentElement.scrollHeight}px` }} />}
     </section>
   )
 }
@@ -57,12 +61,14 @@ export default function EmailFormat() {
   const [saved, setSaved] = useState(false)
   const timer = useRef(null)
   const root = useRef(null)
+  const linked = /[?&]formato\b|^#\/cuenta\/emails/.test(window.location.hash)
+  const [open, setOpen] = useState(linked)
 
   useEffect(() => { getEmailSettings().then((d) => setPrefs(d.prefs)).catch((e) => setError(e.message)) }, [])
   const loaded = prefs !== null
   useEffect(() => {
-    if (loaded && /[?&]formato\b|^#\/cuenta\/emails/.test(window.location.hash)) root.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }, [loaded])
+    if (loaded && linked) root.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [loaded, linked])
 
   function change(patch) {
     const next = { ...prefs, ...patch }
@@ -75,14 +81,18 @@ export default function EmailFormat() {
   const toggleField = (f) => change({ fields: prefs.fields.includes(f) ? prefs.fields.filter((x) => x !== f) : [...prefs.fields, f] })
 
   return (
-    <div className="em-format" id="formato" ref={root}>
-      <div className="acc-page-head em-format-head">
-        <div>
-          <h3>Formato de los emails</h3>
-          <p className="muted">Cómo se ven los emails de tus suscripciones y licitaciones guardadas</p>
-        </div>
+    <div className={`em-format${open ? ' open' : ''}`} id="formato" ref={root}>
+      <div className="em-format-head">
+        <button type="button" className="em-format-toggle" aria-expanded={open} aria-controls="formato-body" onClick={() => setOpen(!open)}>
+          <ChevronRight size={16} className="em-chev" />
+          <span>
+            <span className="em-format-title">Formato de los emails</span>
+            <span className="muted">Compacto o detallado, a dónde llevan los enlaces y qué datos se muestran</span>
+          </span>
+        </button>
         {saved && <span className="ok-msg"><Check size={14} /> Guardado</span>}
       </div>
+      {open && <div className="em-format-body" id="formato-body">
       {error && <div className="err small">{error}</div>}
       {!prefs ? (!error && <div className="acc-loading"><LoaderCircle size={22} className="spinner" /> Cargando…</div>) : <>
         <section className="em-settings">
@@ -111,6 +121,7 @@ export default function EmailFormat() {
 
         <Preview prefs={prefs} />
       </>}
+      </div>}
     </div>
   )
 }

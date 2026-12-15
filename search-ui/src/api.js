@@ -239,12 +239,14 @@ export async function fetchEmailPreview(kind, prefs) {
   const q = buildQuery({ kind, prefs: prefs ? JSON.stringify(prefs) : undefined })
   const r = await fetch(`${BASE}/api/users/me/emails/preview?${q}`, { credentials: 'include' })
   if (!r.ok) throw new Error(r.statusText || 'preview failed')
-  return { html: await r.text(), sample: r.headers.get('X-Email-Sample') === '1' }
+  const subject = r.headers.get('X-Email-Subject')
+  return { html: await r.text(), sample: r.headers.get('X-Email-Sample') === '1', subject: subject ? decodeURIComponent(subject) : '' }
 }
 
 // ── One licitación (#/licitacion/<id>, where email links land) ─────────────
 
 /** {doc, pliego, award, pilot}: id is the index id or the syndication_id. */
 export const getLicitacion = (id) => call('GET', `/api/licitacion/${encodeURIComponent(id)}`)
-export const getSimilar = (id, { open = false, limit = 6 } = {}) =>
-  call('GET', `/api/licitacion/${encodeURIComponent(id)}/similar?${buildQuery({ open: open || undefined, limit })}`)
+/** {results, more}: the nearest first, each with `_similarity` (0–1); `offset` for the next page. */
+export const getSimilar = (id, { open = false, limit = 6, offset = 0 } = {}) =>
+  call('GET', `/api/licitacion/${encodeURIComponent(id)}/similar?${buildQuery({ open: open || undefined, limit, offset: offset || undefined })}`)

@@ -22,7 +22,10 @@ const DATA = {
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
-    const body = String(url).includes('/similar') ? { results: [{ _id: 'u2', title: 'Limpieza de piscinas' }] } : DATA
+    const body = String(url).includes('/similar')
+      ? (String(url).includes('offset=') ? { results: [{ _id: 'u3', title: 'Limpieza de playas', _similarity: 0.7 }], more: false }
+        : { results: [{ _id: 'u2', title: 'Limpieza de piscinas', _similarity: 0.913, contracting_authority: 'Ayto. X' }], more: true })
+      : DATA
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
   })
 })
@@ -61,6 +64,14 @@ describe('LicitacionPage', () => {
     // Similares
     fireEvent.click(screen.getByRole('tab', { name: 'Similares' }))
     expect(await screen.findByText('Limpieza de piscinas')).toBeInTheDocument()
+    // As the search shows a result, with how alike it is; the next ones on demand.
+    expect(screen.getByText('91%')).toBeInTheDocument()
+    expect(screen.getByText('Casi idéntica')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Limpieza de piscinas' })).toHaveAttribute('href', '#/licitacion/u2')
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar más' }))
+    expect(await screen.findByText('Limpieza de playas')).toBeInTheDocument()
+    expect(screen.getByText('Limpieza de piscinas')).toBeInTheDocument()
+    expect(screen.getByText(/2 similares: no hay más/)).toBeInTheDocument()
   })
 
   it('asks for similar open ones', async () => {

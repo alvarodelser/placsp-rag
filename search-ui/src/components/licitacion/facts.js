@@ -25,6 +25,17 @@ export function deadlineInfo(iso) {
   return { text: `Cierra en ${days} día${days === 1 ? '' : 's'} · ${formatDate(iso)}`, cls: days <= 7 ? 'soon' : '' }
 }
 
+/**
+ * The status to show beside a deadline: PLACSP leaves a licitación «En plazo» (or «Publicada») until the
+ * órgano publishes its next step, often weeks after the deadline. Past the deadline that label is stale, so
+ * it reads «Plazo cerrado» instead.
+ */
+export function liveStatus(label, deadline) {
+  if (!label) return ''
+  const past = deadline && new Date(`${String(deadline).slice(0, 10)}T23:59:59`) < new Date()
+  return past && /PLAZO|PUBLICAD/i.test(label) ? 'Plazo cerrado' : label
+}
+
 /** A status code as a sentence-case label ("EN PLAZO" → "En plazo"). */
 export function statusLabel(code, fallback) {
   const l = statusMap[code] || fallback || code || ''

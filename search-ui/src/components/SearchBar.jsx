@@ -4,8 +4,8 @@
 // page below becomes the contracting network (the parent follows `onScope`). There, "Licitaciones" goes back,
 // and "Empresas y órganos" searches both. On contracts the text is a query (`onSearch`); on companies and
 // authorities, suggestions drop below as an ARIA combobox and Enter or the button picks one (`onPick`).
-// On contracts, `suggestions` (useSuggestions: searches from what the user's company has won) drop below the
-// empty, focused box and give the placeholder its examples.
+// On contracts, `suggestions` (useSuggestions: searches from what the user's company has won) give the
+// placeholder its examples.
 // Whatever is passed as children sits to the right of the bar.
 //   <SearchBar scope="contract" onScope={(k) => …} value={q} onSearch={(text) => …} onPick={(org) => …}>{buttons}</SearchBar>
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -16,15 +16,23 @@ import { Suggestions } from '../red/OrgPicker.jsx'
 import '../red/red.css'
 
 export const SCOPES = [
-  { key: 'company', label: 'Empresas', Icon: Building2, placeholder: 'Nombre o NIF de una empresa: «limpiezas», B12345678…' },
-  { key: 'authority', label: 'Órganos', Icon: Landmark, placeholder: 'Nombre de un órgano: «Ayuntamiento de Sevilla», «Hospital»…' },
+  { key: 'company', label: 'Empresas', Icon: Building2, placeholder: 'Nombre o NIF de la empresa…' },
+  { key: 'authority', label: 'Órganos', Icon: Landmark, placeholder: 'Nombre del órgano…' },
 ]
-const CONTRACT_PLACEHOLDER = 'Buscar licitaciones: «servicios de limpieza», «mantenimiento de ascensores»… (o deja vacío y filtra)'
+// Each scope in its own colour: licitaciones the search's accent, empresas and órganos their nodes' colours;
+// both together, the two.
+const C_CONTRACT = 'var(--accent)'
+const C_COMPANY = KIND.company.color
+const C_AUTHORITY = KIND.authority.color
+const BOTH = `linear-gradient(90deg, ${C_COMPANY}, ${C_AUTHORITY})`
+const CONTRACT_PLACEHOLDER = 'Ej.: «limpieza», «ascensores»…'
 const ORG_LABEL = 'Buscar una empresa o un órgano de contratación'
 
 function contractPlaceholder(sugg) {
-  const ex = (sugg?.searches || []).slice(0, 2).map((s) => `«${s.text}»`)
-  return ex.length === 2 ? `Buscar licitaciones: ${ex.join(', ')}… (o deja vacío y filtra)` : CONTRACT_PLACEHOLDER
+  // The company's own searches as examples, as many as stay short: a placeholder must fit the box.
+  const ex = []
+  for (const s of (sugg?.searches || []).slice(0, 2)) if ([...ex, s.text].join('').length <= 44) ex.push(`«${s.text}»`)
+  return ex.length ? `Ej.: ${ex.join(', ')}…` : CONTRACT_PLACEHOLDER
 }
 
 export default function SearchBar({ scope = 'contract', onScope, value = '', onSearch, busy, onPick, autoFocus = true, suggestions, children }) {
@@ -59,37 +67,14 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
   }
   const listId = `${uid}-list`, optId = (i) => `${uid}-opt-${i}`
 
-  // Suggested searches (contracts only): shown while the box is focused and empty.
-  const ideas = contracts ? (suggestions?.searches || []) : []
-  const [ideasOpen, setIdeasOpen] = useState(false)
-  const [ideaAt, setIdeaAt] = useState(-1)
-  const showIdeas = ideasOpen && !text && ideas.length > 0
-  const runIdea = (s) => { setText(s.text); setIdeasOpen(false); setIdeaAt(-1); onSearch?.(s.text) }
-  const ideaKeys = (e) => {
-    if (!showIdeas) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      const d = e.key === 'ArrowDown' ? 1 : -1
-      setIdeaAt((i) => { const n = i + d; return n >= ideas.length ? -1 : n < -1 ? ideas.length - 1 : n })   // -1: the box
-    } else if (e.key === 'Enter' && ideaAt >= 0 && ideaAt < ideas.length) {
-      e.preventDefault(); runIdea(ideas[ideaAt])
-    } else if (e.key === 'Escape') setIdeasOpen(false)
-  }
-  const ideaProps = !ideas.length ? {} : {
-    role: 'combobox', autoComplete: 'off', 'aria-expanded': showIdeas, 'aria-controls': listId, 'aria-autocomplete': 'list',
-    'aria-activedescendant': showIdeas && ideaAt >= 0 && ideaAt < ideas.length ? optId(ideaAt) : undefined,
-    onFocus: () => setIdeasOpen(true), onClick: () => setIdeasOpen(true), onKeyDown: ideaKeys,
-    onBlur: () => setTimeout(() => setIdeasOpen(false), 150),
-  }
-
   // What sits above the bar: the scopes the reader is not in.
   const chips = !onScope ? [] : contracts ? SCOPES : [
     { key: 'contract', label: 'Licitaciones', Icon: FileText },
     ...SCOPES.filter((s) => s.key !== scope),
-    ...(org ? [{ key: 'all', label: 'Empresas y órganos', Icon: Search }] : []),
+    ...(org ? [{ key: 'all', label: 'Empresas y órganos' }] : []),
   ]
 
-  const comboProps = contracts ? ideaProps : {
+  const comboProps = contracts ? {} : {
     role: 'combobox', autoComplete: 'off',
     'aria-expanded': lk.expanded, 'aria-controls': listId, 'aria-autocomplete': 'list',
     'aria-activedescendant': lk.expanded && lk.active >= 0 ? optId(lk.active) : undefined,
@@ -102,10 +87,16 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
       {chips.length > 0 && (
         <div className="osearch-scopes" role="group" aria-label="Buscar en">
           {chips.map((s) => (
-            <button key={s.key} type="button" className="osearch-scope" style={{ '--k': s.key === 'contract' ? 'var(--accent)' : KIND[s.key]?.color || 'var(--muted)' }}
-              onClick={(e) => pick(s.key, e)}>
-              <s.Icon size={14} aria-hidden="true" /> {s.label}
-            </button>
+            s.key === 'all'
+              ? <button key={s.key} type="button" className="osearch-scope both" onClick={(e) => pick(s.key, e)}>
+                  <Building2 size={14} aria-hidden="true" style={{ color: C_COMPANY }} />
+                  <Landmark size={14} aria-hidden="true" style={{ color: C_AUTHORITY }} />
+                  <span><span style={{ color: C_COMPANY }}>Empresas</span> y <span style={{ color: C_AUTHORITY }}>órganos</span></span>
+                </button>
+              : <button key={s.key} type="button" className="osearch-scope" style={{ '--k': s.key === 'contract' ? C_CONTRACT : KIND[s.key].color }}
+                  onClick={(e) => pick(s.key, e)}>
+                  <s.Icon size={14} aria-hidden="true" /> {s.label}
+                </button>
           ))}
         </div>
       )}
@@ -119,8 +110,8 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
           <input id={`${uid}-input`} ref={input} type="search" autoFocus={autoFocus} {...comboProps}
             aria-label={contracts ? 'Buscar licitaciones' : org ? `${ORG_LABEL} (solo ${org.label.toLowerCase()})` : ORG_LABEL}
             value={contracts ? text : lk.q}
-            placeholder={contracts ? contractPlaceholder(suggestions) : org ? org.placeholder : 'Empresa u órgano de contratación: nombre o NIF…'}
-            onChange={(e) => (contracts ? (setText(e.target.value), setIdeaAt(-1)) : lk.setQ(e.target.value))} />
+            placeholder={contracts ? contractPlaceholder(suggestions) : org ? org.placeholder : 'Empresa u órgano: nombre o NIF…'}
+            onChange={(e) => (contracts ? setText(e.target.value) : lk.setQ(e.target.value))} />
           {!contracts && lk.st.status === 'loading' && <LoaderCircle size={16} className="spinner" aria-hidden="true" />}
           {(contracts ? text : lk.q) && (
             <button type="button" className="ss-x" aria-label="Borrar" onClick={() => {
@@ -129,27 +120,12 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
             }}><X size={16} /></button>
           )}
           <button ref={btn} type="submit" className="ss-go" disabled={contracts ? busy : !lk.results.length}
-            style={org ? { '--k': KIND[org.key].color } : undefined}>
+            style={org ? { '--k': KIND[org.key].color } : !contracts ? { background: BOTH, borderColor: 'transparent' } : undefined}>
             {org ? <><org.Icon size={15} aria-hidden="true" /> {org.label}</>
               : contracts ? <><FileText size={15} aria-hidden="true" /> Licitaciones</>
-              : <><Search size={15} aria-hidden="true" /> Buscar</>}
+              : <><Building2 size={15} aria-hidden="true" /><Landmark size={15} aria-hidden="true" /> Empresas y órganos</>}
           </button>
           {!contracts && lk.expanded && <Suggestions lk={lk} listId={listId} optId={optId} />}
-          {showIdeas && (
-            <ul id={listId} role="listbox" className="orgpick-list ss-ideas" aria-label="Búsquedas sugeridas">
-              <li className="ss-ideas-head" role="presentation">
-                {suggestions.generic || !suggestions.company ? 'Ideas para empezar'
-                  : <>Según lo que ha ganado <b>{suggestions.company.name}</b></>}
-              </li>
-              {ideas.map((s, i) => (
-                <li key={s.text} id={optId(i)} role="option" aria-selected={i === ideaAt}
-                  className={`orgpick-opt ss-idea${i === ideaAt ? ' on' : ''}`} title={s.why || undefined}
-                  onMouseDown={(e) => { e.preventDefault(); runIdea(s) }} onMouseEnter={() => setIdeaAt(i)}>
-                  <Search size={14} aria-hidden="true" /> <span>{s.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </form>
         {children}
       </div>

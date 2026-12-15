@@ -1,11 +1,10 @@
-// search-ui/src/red/Details.jsx — what the popup says of the selected node beyond what the map draws, in a few
-// words: a contract's state, type and amount; an authority's contracts and amount awarded; a company's wins
-// and amount won (search-api/graph_api.py `details`). Fetched once per node and kept for the session; the
+// search-ui/src/red/Details.jsx — what the popup says of the selected node beyond what the map draws, in one
+// line: a contract's state, amount and expediente; an authority's contracts, amount awarded and years; a
+// company's wins and amount won (search-api/graph_api.py `details`). Fetched once per node and kept for the session; the
 // node's own facts are shown meanwhile. The rest of the file (lots, tops, CPVs) is for the organization and
 // company pages.
 import { useEffect, useState } from 'react'
 import { money } from '../format.js'
-import typeMap from '../codelists/contract_type.json'
 import statusMap from '../codelists/status.json'
 import { details } from './redApi.js'
 import { nf } from './model.js'
@@ -30,34 +29,22 @@ export function useDetails(n) {
   return state
 }
 
-// The node's facts, at most four: the node's own (`n`) until the file (`d`) is in.
+// The node in one line, three facts at most: the node's own (`n`) until the file (`d`) is in.
 export function keyFacts(n, d) {
-  if (n.kind === 'contract') {
-    return [
-      (d?.expediente || n.expediente) && `Exp. ${d?.expediente || n.expediente}`,
-      d && statusMap[d.status_code] && cap(statusMap[d.status_code]),
-      d && typeMap[d.contract_type_code],
-      (d?.awarded ?? d?.budget_amount ?? n.amount) != null && money(d?.awarded ?? d?.budget_amount ?? n.amount),
-      !d && n.date && String(n.date).slice(0, 10),
-    ].filter(Boolean).slice(0, 4)
-  }
-  if (n.kind === 'authority') {
-    return [
-      d ? `${nf(d.contracts)} ${d.contracts === 1 ? 'contrato' : 'contratos'}` : n.key,
-      d?.awarded != null && `${money(d.awarded)} adjudicados`,
-      d && period(d),
-      (d?.org_top_level || n.org_top_level),
-    ].filter(Boolean).slice(0, 4)
-  }
-  if (n.kind === 'company') {
-    return [
-      `NIF ${n.key}`,
-      (d?.is_ute || n.is_ute) && 'UTE',
-      d && `${nf(d.won)} ${d.won === 1 ? 'ganado' : 'ganados'}${d.took_part > d.won ? ` de ${nf(d.took_part)}` : ''}`,
-      d?.awarded != null && `${money(d.awarded)} ganados`,
-    ].filter(Boolean).slice(0, 4)
-  }
-  return [n.expediente && `Exp. ${n.expediente}`, n.amount != null && money(n.amount), n.date && String(n.date).slice(0, 10)].filter(Boolean)
+  const parts = n.kind === 'contract' ? [
+    d && statusMap[d.status_code] && cap(statusMap[d.status_code]),
+    (d?.awarded ?? d?.budget_amount ?? n.amount) != null && money(d?.awarded ?? d?.budget_amount ?? n.amount),
+    (d?.expediente || n.expediente) && `Exp. ${d?.expediente || n.expediente}`,
+  ] : n.kind === 'authority' ? [
+    d && `${nf(d.contracts)} ${d.contracts === 1 ? 'contrato' : 'contratos'}`,
+    d?.awarded != null && money(d.awarded),
+    d && period(d),
+  ] : n.kind === 'company' ? [
+    (d?.is_ute || n.is_ute) && 'UTE',
+    d && `${nf(d.won)} ${d.won === 1 ? 'ganado' : 'ganados'}${d.took_part > d.won ? ` de ${nf(d.took_part)}` : ''}`,
+    d?.awarded != null && money(d.awarded),
+  ] : [n.amount != null && money(n.amount), n.date && String(n.date).slice(0, 10)]
+  return parts.filter(Boolean).slice(0, 3).join(' · ')
 }
 
 const period = (d) => {

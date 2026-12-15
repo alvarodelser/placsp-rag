@@ -13,7 +13,6 @@ import NlWords from './components/NlWords.jsx'
 import ResultCard from './components/ResultCard.jsx'
 import Pager from './components/Pager.jsx'
 import AuthPage from './components/AuthPage.jsx'
-import UserMenu from './components/UserMenu.jsx'
 import AccountApp from './components/account/AccountApp.jsx'
 import LicitacionPage from './components/licitacion/LicitacionPage.jsx'
 import { isLicitacion, licitacionId } from './components/licitacion/route.js'
@@ -26,7 +25,7 @@ import PilotApp from './pilot/PilotApp.jsx'
 import { isPilot, useHash } from './pilot/route.js'
 import RedApp from './red/RedApp.jsx'
 import { useGuideBridge } from './guide/GuideContext.jsx'
-import GuideButton from './guide/GuideButton.jsx'
+import AppHeader from './components/AppHeader.jsx'
 import { isRed } from './red/model.js'
 
 const K = 15
@@ -43,6 +42,14 @@ export function pruneEmpty(f) {
 }
 
 /** The page bar's inputs from a /api/search answer. */
+/** How many contracts the search found: «1.234 contratos», «Más de 200 contratos», '' when unknown. */
+export function countText(data) {
+  if (data.total == null) return ''
+  const n = data.total.toLocaleString('es-ES')
+  if (data.total_exact === false) return `Más de ${n} contratos`
+  return `${n} contrato${data.total === 1 ? '' : 's'}`
+}
+
 export function paging(data, shown, k) {
   const offset = data.offset || 0
   const page = Math.floor(offset / k) + 1
@@ -58,15 +65,13 @@ export function paging(data, shown, k) {
 
 /** "1.234 contratos", "Más de 200 contratos", … with the range shown. */
 
-// One filter for both views («el filtro dice qué contratos; la vista dice lista o red»): `filters` is what the
-// filter screen edits, live; `applied` what the results were last searched with, and what the network (RedApp,
-// through `host.filter`) draws with. The network changes it with `host.setFilter`, which the search follows the
-// next time it is shown; `host.showTenders` comes back to the search narrowed to an authority or a company.
+// The search and the network (RedApp) keep a filter each: one looks for licitaciones to bid on, the other
+// for who awards, wins and bids, and a criterion that suits one seldom suits the other. `filters` is what the
+// filter screen edits, live; `host.showTenders` comes back from the network to the search narrowed to an
+// authority or a company.
 export default function App() {
   const [term, setTerm] = useState(NEW_TERM)  // the API takes a list; the UI sends one for now
   const [filters, setFilters] = useState(EXPLORE)
-  const [applied, setApplied] = useState(EXPLORE)
-  const ranKey = useRef(null)  // the filter of the latest search, as JSON
   const [groupIndex, setGroupIndex] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(null)  // null | the tab to open on
   const [facetsData, setFacetsData] = useState({ total: null })
@@ -105,7 +110,6 @@ export default function App() {
   const inFlight = useRef(null)
   async function run(offset = 0, f = filters, t = term) {
     const seq = ++runSeq.current
-    setApplied(f); ranKey.current = JSON.stringify(f)
     const params = { mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) }
     inFlight.current?.abort()
     const ctrl = new AbortController()
@@ -137,22 +141,10 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
 
-  // The network changed the filter: the search follows when it is shown again.
-  const onSearchPage = !red && !isPilot(hash) && !isAccount(hash) && !isLicitacion(hash)
-  const appliedKey = JSON.stringify(applied)
-  useEffect(() => {
-    if (!user || !onSearchPage || !didRun.current || appliedKey === ranKey.current) return
-    run(0, applied)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appliedKey, onSearchPage, user])
-
-  // What RedApp gets to share the filter: the one in force, how to change it, and the way back to the list.
-  function setShared(next) {
-    const f = typeof next === 'function' ? next(applied) : next
-    setFilters(f); setApplied(f)
-  }
+  // The network's way back to the list: an organization's licitaciones, from the default filter (not the
+  // search's own, which was set for something else).
   function showTenders(org) {
-    const f = narrowTo(applied, org)
+    const f = narrowTo(EXPLORE, org)
     setFilters(f); setTerm(NEW_TERM); setGroupIndex(0)
     goSearch(); run(0, f, NEW_TERM)
   }
@@ -217,7 +209,7 @@ export default function App() {
   const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
   const network = seenRed && (
     <div hidden={!red || page !== 'search'}>
-      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef, filter: applied, setFilter: setShared, showTenders }} />
+      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef, showTenders }} />
     </div>
   )
   if (page === 'pilot') return <><PilotApp />{network}</>
@@ -250,15 +242,11 @@ export default function App() {
   return (
     <>
       <>
-      <header>
-        <div className="wrap">
-          <div className="header-top">
-            <div className="brand">
-              <h1>{red ? 'Red de contratación · PLACSP' : 'Búsqueda de licitaciones · PLACSP'}</h1>
-              <div className="sub">{red ? 'Quién adjudica, quién gana y quién licita' : 'Contratación del sector público — búsqueda y filtros'}</div>
-            </div>
-            <div className="header-tools"><GuideButton /><UserMenu /></div>
-          </div>
+      <AppHeader page={red ? 'red' : 'search'} onNav={(k) => {
+        if (k === 'search') { goSearch(); return }
+        if (k === 'red') { window.location.hash = lastRed.current; return }
+        return false
+      }}>
           <SearchBar scope={red ? orgScope : 'contract'} onScope={changeScope}
             value={term.text} onSearch={searchFor} busy={state.status === 'loading'} suggestions={suggestions}
             onPick={(o) => pickRef.current?.(o)}>
@@ -275,10 +263,13 @@ export default function App() {
                 ))
                 : nActive > 0 && <span className="filtros-badge">{nActive}</span>}
             </button>}
+            {!red && <button type="button" className="filtros-btn save-search-link" onClick={() => setSaveSearchOpen(true)}
+              aria-label="Guardar búsqueda" title="Recibe por email las licitaciones nuevas de esta búsqueda">
+              <BellPlus size={18} /> <span className="filtros-txt">Guardar búsqueda</span>
+            </button>}
           </SearchBar>
           <div ref={setTrailEl} />
-        </div>
-      </header>
+      </AppHeader>
 
       <main hidden={red}>
         <div className="wrap layout">
@@ -298,16 +289,14 @@ export default function App() {
                 aria-busy={state.status === 'loading'}>
                 <div className="meta">
                   <span>
-                    <FilterTally state={filters} onEdit={editGroup} lead={<span className="meta-lead">Filtrado por </span>} />
+                    {countText(data) && <b className="meta-count">{countText(data)}</b>}
+                    <FilterTally state={filters} onEdit={editGroup}
+                      lead={<span className="meta-lead">{countText(data) ? ' · ' : ''}Filtrado por </span>} />
                   </span>
                   <span className="meta-sort">Ordenar por
                     <Select label="Ordenar por" size="sm" align="right" value={sortShown}
                       options={scored ? SORTS : SORTS.filter(([v]) => v)} onChange={resort} />
                   </span>
-                  <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
-                    title="Recibe por email las licitaciones nuevas de esta búsqueda">
-                    <BellPlus size={15} /> Guardar búsqueda
-                  </button>
                 </div>
                 {data.errors && <div className="err">Weaviate: {JSON.stringify(data.errors)}</div>}
                 {results.length > 0 ? (
@@ -342,7 +331,7 @@ export default function App() {
               groupIndex={groupIndex} setGroupIndex={setGroupIndex}
               facetsData={facetsData}
               intro={<NlWords review ask={(text) => nlSearch(text)} onResult={fillFromWords}
-                placeholder="O escríbelo con palabras: «obras en plazo en Madrid», «limpieza adjudicada a B12345678 en 2025»…" />}
+                placeholder="O con palabras: «obras en plazo en Madrid»…" />}
               onClose={() => {
                 // A condición left blank is dropped, not kept as "Sin criterios".
                 const next = pruneEmpty(filters)
