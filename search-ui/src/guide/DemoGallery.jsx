@@ -4,11 +4,9 @@
 import { useState } from 'react'
 import Demo, { DEMOS } from './demos.jsx'
 import { TUTORIALS } from './tutorials.js'
-import { HINTS } from './hints.js'
 
 const WHERE = Object.fromEntries(Object.keys(DEMOS).map((id) => [id, [
   ...TUTORIALS.filter((t) => t.demo === id).map((t) => `Tutorial «${t.title}»`),
-  ...HINTS.filter((h) => h.demo === id).map((h) => `Pista «${h.title}»`),
 ]]))
 
 function Row({ id, query, width }) {

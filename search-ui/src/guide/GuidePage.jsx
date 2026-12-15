@@ -1,8 +1,9 @@
 // search-ui/src/guide/GuidePage.jsx — Perfil › Guía y tutoriales (#/cuenta/guia): the welcome tour again,
-// each tutorial with its minidemo (still until hovered), and the hints switch. Copy: docs/TUTORIALS.md.
+// the tutorials by topic, from the basics to the advanced (tutorials.js LEVELS), each with its minidemo
+// (still until hovered), and a reset. Copy: docs/TUTORIALS.md.
 import { useState } from 'react'
 import { useGuide } from './GuideContext.jsx'
-import { suggested } from './tutorials.js'
+import { LEVELS, suggested, tutorialById } from './tutorials.js'
 import Demo from './demos.jsx'
 
 const fmt = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -13,9 +14,8 @@ export default function GuidePage() {
   const [reset, setReset] = useState(false)
   if (!g) return null
   const done = g.state.done || {}
-  const [welcome, ...rest] = g.tutorials
+  const welcome = g.tutorials[0]
   const q = suggested(g.ctx)
-  const hintsOn = g.state.hintsOn !== false
 
   return (
     <div className="acc-page guide-page">
@@ -30,36 +30,38 @@ export default function GuidePage() {
         <button type="button" onClick={() => g.start(welcome.id)}>{done[welcome.id] ? 'Ver de nuevo' : 'Empezar'}</button>
       </section>
 
-      <h3 className="guide-h">Tutoriales</h3>
-      <div className="guide-grid">
-        {rest.map((t) => (
-          <article key={t.id} className="guide-card" onMouseEnter={() => setHover(t.id)} onMouseLeave={() => setHover(null)}
-            onFocus={() => setHover(t.id)} onBlur={() => setHover(null)}>
-            <Demo id={t.demo} query={q} paused={hover !== t.id} />
-            <div className="guide-card-body">
-              <div className="guide-card-head">
-                <h4>{t.title}</h4>
-                <span className={`guide-tag${done[t.id] ? ' seen' : ''}`}>{done[t.id] ? 'Visto' : 'Nuevo'}</span>
-              </div>
-              <p>{t.line}</p>
-              <button type="button" className="btn-link" onClick={() => g.start(t.id)}>{done[t.id] ? 'Repetir' : 'Ver'}</button>
+      {LEVELS.map((lv, n) => {
+        const ts = lv.ids.filter((id) => id !== welcome.id).map(tutorialById).filter(Boolean)
+        if (!ts.length) return null
+        return (
+          <section key={lv.id} className="guide-level" aria-labelledby={`guide-lv-${lv.id}`}>
+            <h3 className="guide-h" id={`guide-lv-${lv.id}`}><span className="guide-lv-n">{n + 1}</span>{lv.title}</h3>
+            <p className="guide-lv-line muted">{lv.line}</p>
+            <div className="guide-grid">
+              {ts.map((t) => (
+                <article key={t.id} className="guide-card" onMouseEnter={() => setHover(t.id)} onMouseLeave={() => setHover(null)}
+                  onFocus={() => setHover(t.id)} onBlur={() => setHover(null)}>
+                  <Demo id={t.demo} query={q} paused={hover !== t.id} />
+                  <div className="guide-card-body">
+                    <div className="guide-card-head">
+                      <h4>{t.title}</h4>
+                      <span className={`guide-tag${done[t.id] ? ' seen' : ''}`}>{done[t.id] ? 'Visto' : 'Nuevo'}</span>
+                    </div>
+                    <p>{t.line}</p>
+                    <button type="button" className="btn-link" onClick={() => g.start(t.id)}>{done[t.id] ? 'Repetir' : 'Ver'}</button>
+                  </div>
+                </article>
+              ))}
             </div>
-          </article>
-        ))}
-      </div>
+          </section>
+        )
+      })}
 
       <section className="guide-settings">
-        <label className="switch-row">
-          <span>
-            <b>Pistas la primera vez que abro algo</b>
-            <small className="muted">Un punto azul marca lo que aún no has visto.</small>
-          </span>
-          <input type="checkbox" className="switch" checked={hintsOn} onChange={(e) => g.setHintsOn(e.target.checked)} />
-        </label>
         <div className="guide-reset">
           <span>
             <b>Reiniciar la guía</b>
-            <small className="muted">Las pistas y los tutoriales vuelven a empezar.</small>
+            <small className="muted">Los tutoriales vuelven a empezar, y la bienvenida sale otra vez.</small>
           </span>
           <button type="button" className="btn-ghost" onClick={() => { g.resetAll(); setReset(true) }}>{reset ? 'Hecho' : 'Reiniciar'}</button>
         </div>

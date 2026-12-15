@@ -9,8 +9,7 @@ vi.mock('../AuthContext.jsx', () => ({ useAuth: () => ({ user: { user_id: 'u1', 
 import { GuideProvider, useGuideBridge, useGuide } from './GuideContext.jsx'
 import GuidePage from './GuidePage.jsx'
 import Demo, { DEMOS } from './demos.jsx'
-import { TUTORIALS } from './tutorials.js'
-import { HINTS } from './hints.js'
+import { TUTORIALS, LEVELS, nextTutorial } from './tutorials.js'
 import { EXPLORE } from '../filters.js'
 
 const SUGG = {
@@ -72,7 +71,8 @@ describe('the welcome tour', () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
     expect(await screen.findByText(/Sugerida para tu empresa: 3 lotes ganados con este CPV/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'limpieza de colegios públicos' }))
+    expect(screen.getByRole('button', { name: '«limpieza de colegios públicos»' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
     expect(await screen.findByText('1234 licitaciones encajan con «limpieza de colegios públicos»')).toBeInTheDocument()
   })
 
@@ -117,6 +117,40 @@ describe('the welcome tour', () => {
   })
 })
 
+describe('the step card', () => {
+  it('puts the step and its title on one line and the action at the foot, with a spinner while searching', async () => {
+    render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start primeros-pasos'))
+    const title = await screen.findByRole('heading', { name: /Paso 1 de 4\s*Busca como lo dirías/ })
+    expect(title).toBeInTheDocument()
+    expect(screen.getByText('Tu turno:')).toBeInTheDocument()
+    act(() => setApp((c) => ({ ...c, status: 'loading' })))
+    expect(await screen.findByText('Buscando licitaciones…')).toBeInTheDocument()
+  })
+
+  it('walks the filter criteria one by one, each its own link', async () => {
+    render(<GuideProvider><Host initial={{ filtersOpen: true }} /><Starter id="filtros" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start filtros'))
+    // The panel is open already: step 1 is done on its own.
+    expect(await screen.findByText('CPV por niveles')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Siguiente: Ubicación/ }))
+    expect(screen.getByText('Sobre el mapa')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Avanzado' }))
+    expect(screen.getByText('Condiciones a medida')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Terminar' }))
+    expect(await screen.findByText('Elige y mira cuántas quedan')).toBeInTheDocument()
+  })
+
+  it('«Elige» moves on when a criterion is chosen', async () => {
+    render(<GuideProvider><Host initial={{ filtersOpen: true }} /><Starter id="filtros" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start filtros'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Saltar el repaso' }))
+    await screen.findByText('Elige y mira cuántas quedan')
+    act(() => setApp((c) => ({ ...c, filters: { ...c.filters, groups: [{ ...c.filters.groups[0], nuts: ['ES300'] }] } })))
+    expect(await screen.findByText('Exigir o solo preferir')).toBeInTheDocument()
+  })
+})
+
 describe('the Red tutorial', () => {
   it('offers to load the user’s own company', async () => {
     render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red" /></GuideProvider>)
@@ -132,12 +166,10 @@ describe('Perfil › Guía y tutoriales', () => {
     render(<GuideProvider><Host initial={{ page: 'account' }} /><GuidePage /></GuideProvider>)
     expect(await screen.findByText('Recorrido de bienvenida')).toBeInTheDocument()
     expect(screen.getByText('sin hacer', { exact: false })).toBeInTheDocument()
-    for (const t of TUTORIALS.slice(1)) expect(screen.getByText(t.title)).toBeInTheDocument()
+    for (const t of TUTORIALS.slice(1)) expect(screen.getByRole('heading', { level: 4, name: t.title })).toBeInTheDocument()
     expect(screen.getAllByText('Visto')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Reiniciar' }))
     expect(api.putGuide).toHaveBeenLastCalledWith({ welcome: 'dismissed' })
-    fireEvent.click(screen.getByRole('checkbox'))
-    expect(api.putGuide).toHaveBeenLastCalledWith(expect.objectContaining({ hintsOn: false }))
   })
 })
 
@@ -149,15 +181,25 @@ describe('definitions', () => {
       expect(DEMOS[t.demo]).toBeTruthy()
       for (const s of t.steps) {
         expect(s.title).toBeTruthy()
-        expect(!!(s.done || s.event || s.ack)).toBe(true)
+        expect(!!(s.done || s.event || s.ack || s.parts)).toBe(true)
       }
     }
   })
-  it('hints point at real tutorials and demos', () => {
-    for (const h of HINTS) {
-      if (h.tutorial) expect(TUTORIALS.some((t) => t.id === h.tutorial)).toBe(true)
-      if (h.demo) expect(DEMOS[h.demo]).toBeTruthy()
+  it('every gesture is one the card knows how to draw', () => {
+    for (const t of TUTORIALS) {
+      for (const s of t.steps) {
+        for (const g of [s.gesture, ...(s.parts || []).map((x) => x.gesture)].filter(Boolean)) {
+          expect(['click', 'type', 'hover']).toContain(g.kind)
+        }
+      }
     }
+  })
+  it('every tutorial sits in one topic, the welcome first, and each leads to the next', () => {
+    const ids = LEVELS.flatMap((l) => l.ids)
+    expect([...ids].sort()).toEqual(TUTORIALS.map((t) => t.id).sort())
+    expect(ids[0]).toBe(TUTORIALS[0].id)
+    ids.slice(0, -1).forEach((id, i) => expect(nextTutorial(id).id).toBe(ids[i + 1]))
+    expect(nextTutorial(ids[ids.length - 1])).toBeNull()
   })
   it('each minidemo draws its last frame when paused, with its caption and description', () => {
     for (const id of Object.keys(DEMOS)) {

@@ -6,22 +6,23 @@ Diseño visual de referencia: https://claude.ai/artifact/YE76BzVyFupeng4pPa84wh
 
 ## Implementación
 
-Implementado en `search-ui/src/guide/` (los textos están en `tutorials.js` y `hints.js`: **si cambias el
+Implementado en `search-ui/src/guide/` (los textos están en `tutorials.js`: **si cambias el
 texto aquí, cámbialo también allí**). Lo que el usuario ha visto se guarda en el servidor
 (`GET/PUT /api/users/me/guide`, columna `users.guide_json`), así que la bienvenida sale una vez por cuenta.
 
-- Bienvenida, los 6 tutoriales, las 6 pistas en contexto, las 6 minidemos, el botón **?** de la
+- Bienvenida, los 6 tutoriales, las 6 minidemos, el botón **?** de la
   cabecera y la pestaña *Guía y tutoriales* (`#/cuenta/guia`).
 - Cada resultado tiene ahora **«Ver pliegos»** (antes solo se abrían desde Guardadas): lo necesita el paso 2.
 - **Diferencias con este doc:**
   - Red, paso 1: sin CIF de empresa, «Hazlo por mí» no se ofrece (no hay un «órgano grande» fijo).
   - Minidemos: con «reducir movimiento» se ve el fotograma final, quieto, sin botón ▶.
   - M4 usa siempre «obras en plazo en Madrid», porque sus etiquetas tienen que coincidir con la frase.
+  - M1 usa siempre «mantenimiento de ascensores»: los resultados que enseña tienen que decirlo con otras palabras, con una errata y en catalán, no la búsqueda del usuario.
 - Las sugerencias salen **solo del CIF** del perfil (el registro lo pedirá). Sin CIF, todo es genérico.
 
 
 - **Nunca se imponen.** El de bienvenida se ofrece una vez; los demás se abren desde
-  Perfil › Guía y tutoriales, desde el botón **?** de la cabecera o desde su pista en contexto.
+  Perfil › Guía y tutoriales o desde el botón **?** de la cabecera. No hay pistas (puntos azules) en la app.
 - **Lo hace el usuario.** Cada paso pide una acción real y avanza solo cuando se hace.
   El botón «Hazlo por mí» la hace por él con un valor de ejemplo.
 - **Todo paso opcional se puede saltar** con «Saltar este paso», sin perder el resto.
@@ -29,7 +30,22 @@ texto aquí, cámbialo también allí**). Lo que el usuario ha visto se guarda e
 - **Siempre se puede salir** con «Salir del recorrido». Al salir se avisa una vez:
   «Puedes retomarlo en Perfil › Guía y tutoriales».
 - **Cortos:** de 2 a 5 pasos. Si un tutorial pide más, se parte en dos.
-- Barra de progreso «Paso N de M» en todos los pasos.
+- **La misma tarjeta en todos los pasos**, de arriba abajo:
+  1. «Paso N de M» y el título en la misma línea; la ✕ para salir a la derecha.
+  2. La barra de progreso (una raya por paso).
+  3. El texto.
+  4. «Tu turno», destacado, con el icono del gesto (pulsar, escribir, pasar el ratón).
+  5. Al pie: a la derecha la acción del paso (**Buscar**, «Hazlo por mí», «Entendido», «Siguiente»);
+     a la izquierda, «Saltar» o «Hazlo por mí» según el paso.
+- **Gestos:** donde hay que actuar se dibuja el gesto con el color de la app: un puntero que pulsa
+  (con onda), un puntero que se desliza (pasar el ratón) o un teclado con cursor (escribir).
+- **Mientras la app trabaja** (buscar, interpretar, cargar la red) la tarjeta lo dice con un spinner:
+  «Buscando licitaciones…», y el botón que lo lanzó gira. Al cumplirse el paso, «✓ Hecho» un instante.
+- **El resaltado** es un contorno sobre el propio elemento, que se mueve con él al hacer scroll, y el
+  resto se atenúa. Si lo resaltado está en el panel de filtros, la tarjeta se acopla a la derecha y el
+  panel le hace sitio: nunca tapa lo que hay que pulsar.
+- **Pasos con recorrido propio:** un paso puede repasar varias cosas (los criterios del panel de filtros),
+  una por una con «Siguiente» o saltando a cualquiera desde sus enlaces.
 - Lo que el usuario haga se queda (la búsqueda, el filtro, lo guardado). Al acabar se le dice qué ha quedado hecho.
 
 ### Cómo leer cada paso
@@ -64,8 +80,8 @@ Cada texto existe para enseñar eso.
    «resultados muy relevantes».
 4. **Tono de colega experto.** Tuteo, directo y seguro. Sin exclamaciones, sin emojis, sin
    «¡Genial!», «fácil», «simplemente» ni «solo tienes que».
-5. **Precisión con la IA.** Decimos qué hace («busca por significado», «convierte tu frase en
-   criterios»), nunca «magia». No prometemos lo que no hace.
+5. **Lo que hace, no cómo.** Decimos qué hace («busca por significado», «convierte tu frase en
+   criterios»); no nombramos la IA ni hablamos de «magia». No prometemos lo que no hace.
 6. **Breve.** Título de 7 palabras como mucho; texto de 30 como mucho; una idea por paso.
 7. **Botones con verbo + objeto** («Ver resultados», «Guardar búsqueda»). Para salir, sin culpa:
    «Ahora no», «Así está bien».
@@ -103,13 +119,13 @@ debería lucir al menos uno.
 | # | Argumento | Dónde se enseña |
 |---|---|---|
 | A | **Búsqueda por significado**: entiende sinónimos, otros idiomas y erratas; no depende de acertar la palabra exacta | 1 · paso 1 |
-| B | **Pliegos ya leídos**: criterios de adjudicación, solvencia y clasificación, garantías y condiciones de ejecución, sin abrir el PDF | 1 · paso 2 |
-| C | **Puntuación explicada**: por qué está cada resultado y cuánto encaja con cada término | 1 · paso 2; pista |
+| B | **Los pliegos a mano**: criterios de adjudicación, solvencia y clasificación, garantías y condiciones de ejecución como los publica la plataforma, sin buscar el PDF. No es un análisis del pliego: no lo prometemos | 1 · paso 2 |
+| C | **Puntuación explicada**: por qué está cada resultado y cuánto encaja con cada término (en la tarjeta, no en los pliegos) | 1 · paso 2 |
 | D | **Parte de lo útil**: de entrada, solo licitaciones en plazo y anuncios previos | 1 · paso 3 |
 | E | **Exigir o preferir**: un criterio flexible baja lo que no lo cumple en vez de excluirlo | 2 · paso 4 |
 | F | **Varias búsquedas en una lista**, con color según el filtro que cumple cada resultado | 3 |
-| G | **El filtro escrito con palabras**: la IA convierte una frase en criterios que tú revisas | 4 |
-| H | **Avisos solo de lo nuevo**: emails con lo publicado o actualizado desde el último | 5 |
+| G | **El filtro escrito con palabras**: una frase se convierte en criterios que tú revisas | 4 |
+| H | **Avisos de lo nuevo y lo que cambia**: emails con lo publicado y lo actualizado (p. ej. ya adjudicada) desde el último | 5 |
 | I | **Red de contratación**: quién gana con qué órgano y cuánto, con condiciones avanzadas | 6 |
 
 ---
@@ -128,88 +144,115 @@ Hay una por tutorial (M1–M6).
 - **Nuestra interfaz, simplificada:** Inter, fondo `#f4f6fb`, tarjetas blancas de radio 12, acento
   índigo `#4f46e5`, colores de filtro reales. Sin cabecera ni menús: solo lo que actúa.
   Los textos de relleno son barras grises; solo se lee lo que cuenta la demo.
-- **Formato:** 480 × 300 (16:10), 6–8 s en bucle, sin sonido. Un cursor-punto índigo hace las
-  acciones, con un anillo al «pulsar».
+- **Formato:** 480 × 300 (16:10), 6–8 s en bucle, sin sonido.
+- **Cursor:** una flecha índigo (la misma mano de los recorridos) que **solo aparece para actuar**.
+  Entra junto a su objetivo, viaja en un arco suave con aceleración y frenada de mano (perfil de
+  mínimo tirón, 0,3–0,7 s según la distancia), llega un instante antes del clic, se hunde al pulsar con
+  un anillo, y se va en cuanto acaba. Si la siguiente acción tarda más de 1,6 s, sale y vuelve. Nunca
+  deambula ni se aparca encima de lo que la demo quiere enseñar; el fotograma quieto queda sin cursor
+  (salvo cuando lo que se enseña es un *hover*).
 - **Ritmo:** acción → resultado → 1,5 s quieta en el estado final → fundido rápido y vuelta a empezar.
 - **Rótulo:** una sola línea abajo, fija; el movimiento no compite con la lectura.
-- **Movimiento:** suave (`ease-out`, 200–400 ms). Los números cuentan al cambiar, las tarjetas
-  entran deslizando 8 px y las etiquetas «saltan» con un pequeño rebote.
+- **Movimiento:** suave (`ease-out`, 200–400 ms). Los números cuentan al cambiar (escala
+  logarítmica, frenan al llegar), las tarjetas entran deslizando 8 px y las etiquetas «saltan» con
+  un pequeño rebote (`backOut`).
 - **Accesibilidad:** con «reducir movimiento» se muestra el fotograma final, quieto, con ▶ para
   reproducirla. Cada una lleva un `aria-label` que describe lo que enseña.
 - **Datos:** las cifras son ilustrativas y redondas; nada de nombres reales de empresas.
   Para el texto se usa la búsqueda sugerida del usuario cuando la hay.
 
+Las piezas copian las de la aplicación: la tarjeta de resultado (`ResultCard`: etiquetas, puntuación,
+marca redondeada del filtro, «Cumple ● Filtro A», «No cumple Presupuesto (×0,70)», marcador de Guardar), el panel de
+filtros (`FilterWorkspace`: pestañas de filtro sobre banda gris, criterios a la izquierda, recuento y «Ver
+resultados» abajo), el email de avisos (`digest.py`) y la ficha de la Red (`red/Details`). **Nada de
+tooltips negros**: lo que se explica lo dice la propia interfaz, como en la aplicación.
+
+**Icono de la caja de frase:** `ListFilterPlus` (una lista de filtro con un «+»: tu frase añade criterios),
+el mismo que en la aplicación (`NlWords`). No usamos ✨ ni varitas: lo dicen todos y no explican nada.
+
+**Versión compacta** (caja de menos de 330 px: la cabecera de Perfil › Guía, tarjetas estrechas): en vez de
+encoger el escenario entero a la mitad, se mira por una ventana de 300 × 188 que sigue la acción
+(`cam` de cada demo: puntos [segundo, x, y] por los que pasa, con el mismo suavizado que el cursor), y el
+rótulo pasa a su versión corta (`short`): «Otras palabras, erratas, idiomas», «Exige o solo prefiere»,
+«Dos filtros, una lista», «Dilo en una frase», «Lo nuevo y lo que cambia», «Quién gana con quién».
+Así el texto se lee a 240 px.
+
 ### M1 · Buscar por significado (tutorial 1, escaparate)
 
-Rótulo: **Por significado, con los pliegos ya leídos**
+Rótulo: **Por significado: otras palabras, erratas, otros idiomas**
 
 | s | Qué pasa |
 |---|---|
-| 0–1,5 | La barra de búsqueda escribe letra a letra «{búsqueda sugerida}» (genérica: «software de nóminas») |
-| 1,5–2,5 | Entran tres tarjetas en cascada, cada una con su chip de puntuación (94 %, 89 %, 81 %) |
-| 2,5–3 | El cursor pulsa la primera |
-| 3–5 | Se despliega el resumen del pliego: barras de criterios de adjudicación (Precio 60 · Técnica 40) que crecen, y chips «Solvencia: 200.000 €» y «Garantía 5 %» |
-| 5–6,5 | Quieta |
+| 0–1,5 | La barra escribe «mantenimiento de ascensores» (siempre esta: los resultados tienen que decirlo de otra manera). Sin cursor: no hay nada que pulsar |
+| 1,5–2 | Entran tres tarjetas de resultado con su puntuación (94 %, 91 %, 89 %): «Conservación de aparatos elevadores municipales», «Mantenimeinto de ascensores en colegios» (con la errata, como llegan de la plataforma), «Manteniment dels ascensors municipals» |
+| 2–3,2 | En cada título se subraya lo que encaja: otras palabras, la errata, el catalán |
+| 3,2–6 | Quieta |
 
-### M2 · Exigir o preferir (tutorial 2, pista de «flexible»)
+### M2 · Exigir o preferir (tutorial «Filtros»)
 
-Rótulo: **Lo que no cumple baja, no desaparece**
-
-| s | Qué pasa |
-|---|---|
-| 0–1 | Panel con pestañas; el cursor pulsa Presupuesto y marca «más de 100.000 €» |
-| 1–2 | El recuento cuenta hacia abajo (1.240 → 310) y dos tarjetas salen de la lista |
-| 2,5–3 | El cursor pulsa «flexible»; aparece el deslizador de penalización en 30 % |
-| 3–4,5 | Las dos tarjetas vuelven al final de la lista, atenuadas y con la etiqueta «−30 %»; el recuento sube a 1.240 |
-| 4,5–6 | Quieta |
-
-### M3 · Dos búsquedas, una lista (tutorial 3)
-
-Rótulo: **Dos búsquedas, una lista**
+Rótulo: **Exige un criterio, o solo prefiérelo**
 
 | s | Qué pasa |
 |---|---|
-| 0–1 | Pestaña de filtro índigo «Limpieza · Madrid»; lista con tres tarjetas marcadas en índigo |
-| 1–2 | El cursor pulsa «+ filtro»; aparece una pestaña naranja «Jardinería · Toledo» |
-| 2–3,5 | Entran tarjetas naranjas intercaladas por fecha; una tarjeta recibe las dos marcas |
-| 3,5–4,5 | El cursor pasa por la tarjeta con dos marcas: un tooltip dice «Cumple los dos filtros» |
-| 4,5–6 | Quieta |
+| 0–1 | El panel de filtros; el cursor pulsa Presupuesto, que se rellena con el color del filtro |
+| 1–1,8 | El cursor arrastra el mínimo de la barra hasta 100.000 €; el recuento baja de 1.240 a 310 |
+| 1,8–2,9 | Aparece «Flexibilizar»; el cursor lo pulsa: «≈ Flexible · −30 %», y el recuento vuelve a 1.240 |
+| 2,9–3,5 | El cursor pulsa «Ver resultados» y el panel se cierra |
+| 3,5–4,6 | La lista: arriba las que cumplen (92 %, 85 %); al final las que no, con «No cumple Presupuesto (×0,70)» |
+| 4,6–6,6 | Quieta |
 
-### M4 · Dilo en una frase (tutorial 4, pista de la caja ✨)
+### M3 · Dos búsquedas, una lista (tutorial «Varios filtros a la vez»)
 
-Rótulo: **Dilo en una frase; la IA monta el filtro**
-
-| s | Qué pasa |
-|---|---|
-| 0–1,5 | La caja ✨ escribe «{ejemplo sugerido}» (genérico: «obras en plazo en Madrid») |
-| 1,5–2,5 | El cursor pulsa «Interpretar»; el brillo ✨ recorre el botón |
-| 2,5–3,5 | Debajo saltan tres etiquetas de «Entendido»: Tipo: Obras · Estado: En plazo · Ubicación: Madrid |
-| 3,5–4,5 | Cada etiqueta vuela a su pestaña de criterio, que se marca con un punto índigo |
-| 4,5–6 | El recuento aparece («312 licitaciones») y queda quieta |
-
-### M5 · Solo lo nuevo, en tu email (tutorial 5)
-
-Rótulo: **Solo lo nuevo, en tu email**
+Rótulo: **Dos filtros, una sola lista**
 
 | s | Qué pasa |
 |---|---|
-| 0–1 | El cursor pulsa «Guardar búsqueda» y se abre la ventana, simplificada |
+| 0–1 | Pestaña «● Filtro A»; tres tarjetas con su marca azul (redondeada, separada del borde, como en la app) y «Cumple ● Filtro A» |
+| 1–1,5 | El cursor pulsa «+», justo a la derecha de las pestañas, como en la aplicación: se abre hueco y salta «● Filtro B», con la línea «Contratos que cumplen Filtro A o Filtro B» |
+| 1,9–2,3 | Se abre hueco y entra una tarjeta cian, «Cumple ● Filtro B» |
+| 2,5–3,4 | Una tarjeta azul gana la segunda marca y «y ● Filtro B» |
+| 3,4–5,6 | Quieta |
+
+Colores: los dos primeros reales de `INCLUDE_COLORS` (azul y cian).
+
+### M4 · Dilo en una frase (tutorial «Autofiltros»)
+
+Rótulo: **Dilo en una frase y el filtro se rellena**
+
+| s | Qué pasa |
+|---|---|
+| 0–1,5 | En la caja de frase de arriba del panel de filtros se escribe «obras en plazo en Madrid» (siempre esta) |
+| 1,5–2,3 | El cursor pulsa «Interpretar»; el botón gira su indicador de carga, como en la aplicación |
+| 2,3–2,9 | Saltan las etiquetas de «Entendido:» (Tipo: Obras · Estado: En plazo · Ubicación: Madrid), que se quedan |
+| 3–3,9 | De cada etiqueta sale una chispa a su criterio, que muestra su valor al lado («Tipo · Obras») y su contador «1» |
+| 4–4,6 | El recuento del pie baja de 48.210 a 312 |
+| 4,6–6,4 | Quieta |
+
+### M5 · Lo nuevo y lo que cambia, en tu email (tutorial «Búsquedas y avisos»)
+
+Rótulo: **Lo nuevo y lo que cambia, en tu email**
+
+| s | Qué pasa |
+|---|---|
+| 0–1 | El cursor pulsa «Guardar búsqueda» y se abre la ventana |
 | 1–2 | En «Avisos por email» se elige «Cada día · 8:00» y se pulsa Guardar |
-| 2–3 | La ventana se pliega en una campana que se va a la esquina |
-| 3–5 | Desde arriba entra una tarjeta de email: «3 licitaciones nuevas para "{búsqueda}"», con tres filas que aparecen una a una con la etiqueta «Nueva» |
-| 5–6,5 | Quieta |
+| 2–2,9 | La ventana se encoge hacia la esquina y se convierte en la campana, que suena |
+| 2,9–3,9 | Entra el email como lo escribe `digest.py`: «Suscripción diaria · 3 novedades», «{búsqueda}», *Nuevas publicaciones (2)*, *Actualizadas (1)* |
+| 4,4–4,9 | En la actualizada, «En plazo» cambia a «Adjudicada» y aparece «Adjudicada a Limpiezas Norte SL por 212.000 €» |
+| 4,9–6,8 | Quieta |
 
-### M6 · Quién gana con quién (tutorial 6, primera visita a la Red)
+### M6 · Quién gana con quién (tutorial «Red de contratación»)
 
 Rótulo: **Quién gana con quién, y por cuánto**
 
 | s | Qué pasa |
 |---|---|
-| 0–1 | Un nodo de órgano aparece en el centro |
-| 1–2,5 | Salen líneas hacia seis empresas; cada nodo crece según el importe adjudicado |
-| 2,5–3,5 | El cursor pasa por la empresa mayor: se iluminan sus líneas y sale el tooltip «4 contratos · 1,2 M€» |
-| 3,5–5 | Al pulsar, se despliegan sus otros órganos: la red crece un nivel |
-| 5–6,5 | Quieta |
+| 0–1 | Aparece el órgano, «Ayto. Móstoles» |
+| 0,6–2 | Salen líneas hacia seis empresas; cada una del tamaño de lo que ha ganado |
+| 2,5 | El cursor pulsa la mayor, «Limpiezas Norte»: se resalta y las demás se apagan |
+| 2,6–3,6 | La red deja sitio y entra la ficha, como en el panel de la Red: NIF, contratos ganados, adjudicado y «Órganos con los que más ganó», fila a fila |
+| 3,4–4 | Sus otros órganos entran en la red |
+| 4–6,4 | Quieta |
 
 ---
 
@@ -281,14 +324,14 @@ Argumentos que luce: A, B, C, D (ver *Argumentos de venta*) · Minidemo: M1.
 - **Texto:** Buscamos por significado, no por palabras exactas: entendemos sinónimos, otros idiomas y erratas.
 - **Tu turno:** escribe lo que ofrece tu empresa.
 - **Avanza cuando:** se lanza una búsqueda con texto
-- **Hazlo por mí:** busca la primera búsqueda sugerida para su empresa (ver *Sugerencias personalizadas*); genérica: «software de gestión de nóminas»
+- **Buscar** (botón del paso; la sugerencia también es un enlace, «Prueba con «…»»): busca la primera búsqueda sugerida para su empresa (ver *Sugerencias personalizadas*); genérica: «software de gestión de nóminas»
 
 ### Paso 2 de 4 · Resultados y pliegos
 
 - **Resalta:** la primera tarjeta de resultado
 - **Título:** {N} licitaciones encajan con «{búsqueda}»
   *(si el total no es exacto: «Más de {N} licitaciones encajan…»)*
-- **Texto:** Ordenadas por parecido con lo que buscas. Abre una: los pliegos ya están leídos, con criterios de adjudicación, solvencia y garantías, sin abrir el PDF.
+- **Texto:** Ordenadas por parecido con lo que buscas. Abre los pliegos de una: criterios de adjudicación, solvencia y garantías, como los publica la plataforma, sin buscar el PDF.
 - **Tu turno:** abre la que más te interese.
 - **Avanza cuando:** se abre el detalle o los pliegos de cualquier resultado
 - **Hazlo por mí:** abre los pliegos del primer resultado
@@ -322,10 +365,12 @@ Argumentos que luce: A, B, C, D (ver *Argumentos de venta*) · Minidemo: M1.
 
 | Tarjeta (minidemo) | Línea | Tutorial |
 |---|---|---|
+| Escríbelo con palabras (M4) | «Obras en plazo en Madrid», y el filtro se rellena. | 4 |
+| Avisos (M5) | Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues. | 5 |
 | Exigir o preferir (M2) | Lo que no cumple un criterio baja en la lista, no desaparece. | 2 |
-| Escríbelo con palabras (M4) | «Obras en plazo en Madrid», y la IA monta el filtro. | 4 |
-| Avisos (M5) | Te escribimos solo cuando sale algo nuevo que encaja. | 5 |
 | Red de contratación (M6) | Quién gana con qué órgano, y por cuánto. | 6 |
+
+En el orden de los temas (abajo), de lo básico a lo avanzado.
 
 - **Botón principal (si buscó):** Recibir avisos de «{búsqueda}» → abre «Guardar búsqueda»
 - **Botones:** Seguir buscando · Ver todos los tutoriales
@@ -334,32 +379,52 @@ Argumentos que luce: A, B, C, D (ver *Argumentos de venta*) · Minidemo: M1.
 
 ## 2. Filtros
 
-Duración: ~45 s · 3 pasos · desde Perfil › Guía o desde la pista del panel de filtros.
+Duración: ~1 min · 4 pasos · desde Perfil › Guía.
 Argumentos que luce: D, E · Minidemo: M2.
 
-### Paso 1 de 3 · El panel
+### Paso 1 de 4 · El panel
 
-- **Resalta:** botón Filtros
-- **Título:** Diez criterios en un solo panel
-- **Texto:** CPV, ubicación, órgano, fechas, presupuesto, estado, resultado, tipo y procedimiento. El recuento se actualiza mientras eliges.
-- **Tu turno:** abre los filtros. Aqui seria cool que cada una de las categorias se a un link
+- **Resalta:** botón Filtros · gesto: pulsar
+- **Título:** Todos los criterios en un panel
+- **Texto:** El recuento se actualiza mientras eliges, antes de ver un solo resultado.
+- **Tu turno:** abre los filtros.
 - **Avanza cuando:** se abre el panel
+- **Hazlo por mí:** «Abrir los filtros»
 
-### Paso 2 de 3 · Elige
+### Paso 2 de 4 · Un repaso, criterio a criterio *(opcional)*
 
-- **Resalta:** las pestañas de criterio y el recuento
+Un recorrido dentro del paso: abre cada pestaña y resalta su vista. Cada criterio es un enlace de la
+tarjeta; «Siguiente: {criterio}» pasa al siguiente y «Terminar» cierra el paso. Saltar: «Saltar el repaso».
+
+| Enlace | Pestaña | Título | Texto |
+|---|---|---|---|
+| CPV | CPV | CPV por niveles | Baja del grupo a la clase o al código exacto. Cada nivel dice cuántas licitaciones tiene con lo que ya has elegido. |
+| Ubicación | Ubicación | Sobre el mapa | Marca comunidades o provincias. Cada zona muestra cuántas licitaciones tiene. |
+| Órgano | Órgano de contratación | Órganos de contratación | Añade uno o varios por nombre o identificador: ves los contratos de cualquiera de ellos. |
+| Empresa | Empresa | Lo que ganó otra empresa | Por nombre o NIF, las licitaciones que ganó. Sirve para seguir a tu competencia. |
+| Fechas | Publicación | Tres fechas, tres pestañas | Publicación, adjudicación y fin de presentación. Las barras muestran cuántas caen cada mes. |
+| Presupuesto | Presupuesto | Dónde está el dinero | Arrastra los extremos. La forma de la barra dice cuántas licitaciones hay en cada tramo de importe. |
+| Estado | Estado | En qué punto está | Por defecto, lo que aún acepta ofertas. En Resultado eliges cómo terminó: adjudicado, desierto o cancelado. |
+| Tipo | Tipo | Tipo y procedimiento | Obras, servicios o suministros. En Procedimiento, cómo se adjudica: abierto, negociado, contrato menor… |
+| Actualización | Última actualización | Fuera lo abandonado | Descarta expedientes que nadie ha tocado en PLACSP en meses. Por defecto, 4. |
+| Avanzado | Avanzado | Condiciones a medida | Describe un patrón, como «contratos con una sola oferta». Empieza por un ejemplo y cámbialo. |
+
+### Paso 3 de 4 · Elige
+
+- **Resalta:** el panel entero (con el recuento abajo) · gesto: pulsar en la vista del criterio
 - **Título:** Elige y mira cuántas quedan
-- **Texto:** Varias opciones dentro de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez.
-- **Tu turno:** elige un criterio.
-- **Avanza cuando:** algún criterio tiene valor
-- **Hazlo por mí:** Ubicación → {provincia sugerida}; sin provincia, CPV → {CPV sugerido}; sin ninguno, no se ofrece
+- **Texto:** Varias opciones de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez. Abajo, el recuento.
+- **Tu turno:** marca una opción en cualquier criterio.
+- **Avanza cuando:** cambia algún criterio
+- **Hazlo por mí:** Ubicación → {provincia sugerida}; sin provincia, Madrid
 
-### Paso 3 de 3 · Exigir o preferir *(opcional)*
+### Paso 4 de 4 · Exigir o preferir *(opcional)*
 
-- **Resalta:** el botón «flexible» del criterio elegido Aqui estaria cool una minidemo representando como sumaria la puntuacion de un criterio felxibel con una visualizacion
+- **Resalta:** el botón «Flexibilizar» del criterio elegido · gesto: pulsar
+  Pendiente: una minidemo que muestre cómo suma la puntuación de un criterio flexible.
 - **Título:** Exigir o solo preferir
 - **Texto:** Un criterio flexible no deja fuera lo que no lo cumple: lo baja en la lista según la penalización que elijas.
-- **Tu turno:** si quieres, hazlo flexible.
+- **Tu turno:** pulsa «Flexibilizar» en el criterio que elegiste.
 - **Avanza cuando:** un criterio pasa a flexible
 - **Saltar:** «Prefiero exigirlo»
 
@@ -395,15 +460,15 @@ Argumento que luce: F · Minidemo: M3.
 
 ## 4. Autofiltros · el filtro escrito con palabras
 
-Duración: ~45 s · 3 pasos · desde Perfil › Guía o desde la pista de la caja ✨ del panel de filtros.
+Duración: ~45 s · 3 pasos · desde Perfil › Guía.
 Funciona igual en Búsqueda y en la Red; los ejemplos son los de la vista en la que se abre.
 Argumento que luce: G · Minidemo: M4.
 
 ### Paso 1 de 3 · Dilo
 
-- **Resalta:** la caja ✨ «O escríbelo con palabras»
+- **Resalta:** la caja de frase «O escríbelo con palabras»
 - **Título:** Dilo en una frase
-- **Texto:** La IA convierte lo que escribes en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.
+- **Texto:** Lo que escribes se convierte en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.
 - **Tu turno:** escribe una frase o pulsa un ejemplo.
 - **Ejemplos (se pueden pulsar):** {filter_examples sugeridos}; genéricos: «obras en plazo en Madrid» ·
   «limpieza adjudicada en 2025 de más de 100.000 €» · en la Red: «empresas que ganaron obras en Andalucía»
@@ -453,7 +518,7 @@ Argumento que luce: H · Minidemo: M5.
 
 ## 6. Red de contratación
 
-Duración: ~1 min · 4 pasos · desde Perfil › Guía o desde la pista de la primera visita a la Red.
+Duración: ~1 min · 4 pasos · desde Perfil › Guía.
 Argumento que luce: I · Minidemo: M6.
 
 ### Paso 1 de 4 · Empieza por alguien
@@ -493,37 +558,33 @@ Argumento que luce: I · Minidemo: M6.
 
 ---
 
-## Ayuda en contexto
-
-Un punto azul (*hotspot*) la **primera vez** que el usuario llega a algo complejo. Al pulsarlo se abre
-una tarjeta con la minidemo, una línea y un enlace. «Entendido» la cierra para siempre.
-Se pueden desactivar todas en Perfil › Guía y tutoriales.
-
-| Dónde | Título | Texto | Minidemo | Enlace |
-|---|---|---|---|---|
-| Primera visita a la Red | Quién gana con quién | Parte de una empresa o un órgano y ve sus adjudicaciones como una red. | M6 | Tutorial 6 |
-| Caja ✨ del panel de filtros | Dilo en una frase | La IA monta el filtro; tú lo revisas antes de aplicarlo. | M4 | Tutorial 4 |
-| Botón «flexible» | Exigir o solo preferir | Lo que no lo cumple baja en la lista, no desaparece. | M2 | Tutorial 2 |
-| Pestaña Avanzado (condiciones Cypher) | Condiciones a medida | Describe un patrón, como «contratos con una sola oferta». Empieza por un ejemplo. | — | Ver un ejemplo |
-| % de puntuación de un resultado | Por qué está aquí | Cuánto encaja con cada término de tu búsqueda. | — | — |
-| Segundo filtro creado | Dos búsquedas, una lista | El color de cada resultado dice qué filtro cumple. | M3 | Tutorial 3 |
-
----
-
 ## Perfil › Guía y tutoriales
 
 - **Cabecera:** Recorrido de bienvenida · 1 min · {completado el fecha | sin hacer} · botón **Ver de nuevo**
-- **Tutoriales:** una tarjeta por tutorial con su minidemo (en pausa hasta pasar el ratón), su línea,
-  el estado *Visto* / *Nuevo* y el botón *Repetir* / *Ver*.
+- **Tutoriales, por temas** (`LEVELS` en `tutorials.js`), de lo básico a lo avanzado. Cada tema, con
+  su número, su título y una línea; debajo, una tarjeta por tutorial con su minidemo (en pausa hasta
+  pasar el ratón), su línea, el estado *Visto* / *Nuevo* y el botón *Repetir* / *Ver*. El recorrido de
+  bienvenida va en la cabecera, no se repite en el tema 1.
+- Al terminar un tutorial, su tarjeta «hecho» ofrece **el siguiente en este orden** («Siguiente: {título}»),
+  salvo que el tutorial diga otro; tras el último, solo «Cerrar».
+
+| Tema | Línea | Tutoriales |
+|---|---|---|
+| 1 · Empezar | Buscar, decir en una frase lo que quieres y enterarte de lo nuevo. | Recorrido de bienvenida · Autofiltros · Búsquedas y avisos |
+| 2 · Filtros | Criterios exactos o flexibles, y varias búsquedas en una lista. | Filtros · Varios filtros a la vez |
+| 3 · Red de contratación | Quién gana con qué órgano, y por cuánto. | Red de contratación |
+
+Por qué este orden: primero lo que da valor sin aprender nada (buscar, describir lo que quieres en una
+frase, que te avisen); luego los filtros, del panel de criterios a combinar varios; y al final la Red,
+que es otra forma de mirar los datos.
 
 | Tutorial | Línea |
 |---|---|
+| Autofiltros | Dilo en una frase y el filtro se rellena. |
+| Búsquedas y avisos | Solo lo nuevo, en tu email. |
 | Filtros | Exige o solo prefiere: tú decides qué deja fuera. |
 | Varios filtros | Dos búsquedas en una sola lista. |
-| Autofiltros | Dilo en una frase; la IA monta el filtro. |
-| Búsquedas y avisos | Solo lo nuevo, en tu email. |
 | Red de contratación | Quién gana con quién, y por cuánto. |
 
 - **Ajustes:**
-  - Interruptor: «Pistas la primera vez que abro algo»
-  - Botón: «Reiniciar la guía», con el subtexto «Las pistas y el recorrido vuelven a empezar.»
+  - Botón: «Reiniciar la guía», con el subtexto «Los tutoriales vuelven a empezar, y la bienvenida sale otra vez.»

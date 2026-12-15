@@ -6,25 +6,38 @@
 // and `s`, a snapshot of it taken when the step began. Step fields:
 //   target    what to light up: selector, function or list (the first visible wins)
 //   title, body, task   copy (strings or functions of c)
+//   gesture { kind: 'click' | 'type' | 'hover', at }   the hand drawn where the task is done (at: a target;
+//             default the lit one)
+//   busy(c)   a line with a spinner while the app works on what the reader asked (null when idle)
+//   parts     a short tour inside the step: [{ label, title, body, task, target, gesture, before }], walked
+//             with «Siguiente» or by its links; the step ends with «Terminar»
+//   marks     what the final screen says was done ('filtered' | 'saved')
 //   done(c, s)          true when the reader has done it (checked on every change and every 300 ms)
 //   event { type, selector, count }   …or done when that DOM event happens there (count times)
 //   ack       label of a button that is the action (reading steps)
 //   doIt(c), canDoIt(c), doItLabel    «Hazlo por mí»
-//   chip(c)   a suggestion to run with one click: { text, why }
+//   chip(c)   the suggested search: the step's «Buscar» runs it ({ text, why })
 //   optional, skip      may be skipped, with that label
 //   before(c)           run once when the step begins (open the panel it needs, say)
 import { EMPTY_GROUP } from '../filters.js'
-import { exists, find, click, typeInto } from './dom.js'
+import { exists, find, click, byText, typeInto } from './dom.js'
 
 export const GENERIC_SEARCH = 'software de gestión de nóminas'
 const GENERIC_EXAMPLES = ['obras en plazo en Madrid', 'limpieza adjudicada en 2025 de más de 100.000 €']
 const RED_EXAMPLE = 'empresas que ganaron obras en Andalucía'
+
+/** Types a sentence into the phrase box and asks for it to be interpreted. */
+function runNl(text) {
+  typeInto(`${NL_BOX} input`, text)
+  setTimeout(() => click(`${NL_BOX} .ss-go`), 60)
+}
 
 const nf = (x) => Number(x).toLocaleString('es-ES')
 export const suggested = (c) => c?.suggestions?.searches?.[0]?.text || GENERIC_SEARCH
 export const examples = (c) => (c?.suggestions?.filter_examples?.length ? c.suggestions.filter_examples : GENERIC_EXAMPLES)
 const province = (c) => c?.suggestions?.province || null
 const key = (f) => JSON.stringify(f)
+const MADRID = { nuts: 'ES300', name: 'Madrid' }   // «Hazlo por mí» without a province of the user's own
 
 /** The filtro being shown with this criterion set (the first one; criteria are per filtro). */
 function withNuts(f, nuts) {
@@ -36,13 +49,29 @@ const nCriteria = (g) => Object.entries(g).filter(([k, v]) => !['labels', 'soft'
 const anySoft = (f) => f.groups.some((g) => Object.keys(g.soft || {}).length > 0)
 
 const SAVE_DIALOG = '.modal[aria-label="Guardar búsqueda"]'
+const SEARCHING = (c) => (c.status === 'loading' ? 'Buscando licitaciones…' : null)
+
+/** Tutorial 2, step 2: each criterion of the filter panel, its tab opened and its view lit. */
+const tab = (label) => () => click(byText('.ws-cat', label))
+const CRITERIA = [
+  ['CPV', 'CPV', 'CPV por niveles', 'Baja del grupo a la clase o al código exacto. Cada nivel dice cuántas licitaciones tiene con lo que ya has elegido.'],
+  ['Ubicación', 'Ubicación', 'Sobre el mapa', 'Marca comunidades o provincias. Cada zona muestra cuántas licitaciones tiene.'],
+  ['Órgano', 'Órgano', 'Órganos de contratación', 'Añade uno o varios por nombre o identificador: ves los contratos de cualquiera de ellos.'],
+  ['Empresa', 'Empresa', 'Lo que ganó otra empresa', 'Por nombre o NIF, las licitaciones que ganó. Sirve para seguir a tu competencia.'],
+  ['Fechas', 'Publicación', 'Tres fechas, tres pestañas', 'Publicación, adjudicación y fin de presentación. Las barras muestran cuántas caen cada mes.'],
+  ['Presupuesto', 'Presupuesto', 'Dónde está el dinero', 'Arrastra los extremos. La forma de la barra dice cuántas licitaciones hay en cada tramo de importe.'],
+  ['Estado', 'Estado', 'En qué punto está', 'Por defecto, lo que aún acepta ofertas. En Resultado eliges cómo terminó: adjudicado, desierto o cancelado.'],
+  ['Tipo', 'Tipo', 'Tipo y procedimiento', 'Obras, servicios o suministros. En Procedimiento, cómo se adjudica: abierto, negociado, contrato menor…'],
+  ['Actualización', 'Última actualización', 'Fuera lo abandonado', 'Descarta expedientes que nadie ha tocado en PLACSP en meses. Por defecto, 4.'],
+  ['Avanzado', 'Avanzado', 'Condiciones a medida', 'Describe un patrón, como «contratos con una sola oferta». Empieza por un ejemplo y cámbialo.'],
+].map(([label, tabLabel, title, body]) => ({ label, title, body, target: '.ws-body', before: tab(tabLabel) }))
 const NL_BOX = '.rws-words .ss-bar'
 
 export const TUTORIALS = [
   {
     id: 'primeros-pasos',
     title: 'Recorrido de bienvenida',
-    line: 'Buscar por significado, los pliegos ya leídos y lo que guardas.',
+    line: 'Buscar por significado, ver los pliegos y guardar lo que preparas.',
     demo: 'M1',
     minutes: 1,
     page: 'search',
@@ -52,7 +81,9 @@ export const TUTORIALS = [
         target: '.ss-bar',
         title: 'Busca como lo dirías',
         body: 'Buscamos por significado, no por palabras exactas: entendemos sinónimos, otros idiomas y erratas.',
-        task: 'escribe lo que ofrece tu empresa.',
+        task: 'escribe lo que ofrece tu empresa y pulsa Intro.',
+        gesture: { kind: 'type', at: '.ss-bar input' },
+        busy: SEARCHING,
         chip: (c) => ({ text: suggested(c), why: c?.suggestions?.generic === false ? c.suggestions.searches?.[0]?.why : null }),
         done: (c, s) => !!c.term && c.term !== s.term && c.status === 'done',
       },
@@ -61,8 +92,10 @@ export const TUTORIALS = [
         before: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
         title: (c) => (c.total == null ? 'Estas licitaciones encajan'
           : `${c.totalExact ? '' : 'Más de '}${nf(c.total)} licitaciones encajan con «${c.term}»`),
-        body: 'Ordenadas por parecido con lo que buscas. Abre una: los pliegos ya están leídos, con criterios de adjudicación, solvencia y garantías, sin abrir el PDF.',
+        body: 'Ordenadas por parecido con lo que buscas. Abre los pliegos de una: criterios de adjudicación, solvencia y garantías, como los publica la plataforma, sin buscar el PDF.',
         task: 'abre los pliegos de la que más te interese.',
+        gesture: { kind: 'click', at: '.results .card .pliegos-btn' },
+        busy: SEARCHING,
         done: () => exists('.pliegos-modal'),
         doIt: () => click('.results .card .pliegos-btn'),
         canDoIt: () => exists('.results .card .pliegos-btn'),
@@ -75,6 +108,9 @@ export const TUTORIALS = [
         title: 'Ya ves solo lo que está abierto',
         body: 'Partimos de licitaciones en plazo y anuncios previos, de la más reciente a la más antigua. Afina por ubicación, CPV, presupuesto o fechas.',
         task: (c) => (province(c) ? `si quieres, filtra por ${province(c).name}.` : 'si quieres, filtra por tu provincia.'),
+        gesture: { kind: 'click', at: '.filtros-btn' },
+        marks: 'filtered',
+        busy: SEARCHING,
         done: (c, s) => !c.filtersOpen && key(c.filters) !== s.filtersKey,
         canDoIt: (c) => !!province(c),
         doItLabel: (c) => `Filtrar por ${province(c)?.name}`,
@@ -86,7 +122,9 @@ export const TUTORIALS = [
         skip: 'Ahora no',
         title: 'Guarda las que vas a preparar',
         body: 'Quedan en tu perfil, en Guardadas.',
-        task: 'guarda una.',
+        task: 'pulsa el marcador de una licitación.',
+        gesture: { kind: 'click' },
+        marks: 'saved',
         done: (c, s) => c.savedCount > s.savedCount,
       },
     ],
@@ -101,22 +139,32 @@ export const TUTORIALS = [
     steps: [
       {
         target: ['.ws-panel', '.filtros-btn'],
-        title: 'Diez criterios en un solo panel',
-        body: 'CPV, ubicación, órgano, fechas, presupuesto, estado, resultado, tipo y procedimiento. El recuento se actualiza mientras eliges.',
+        title: 'Todos los criterios en un panel',
+        body: 'El recuento se actualiza mientras eliges, antes de ver un solo resultado.',
         task: 'abre los filtros.',
+        gesture: { kind: 'click', at: '.filtros-btn' },
         done: (c) => c.filtersOpen,
         doIt: (c) => c.actions.openFilters('cpv'),
+        doItLabel: 'Abrir los filtros',
       },
       {
-        target: ['.ws-cats', '.filtros-btn'],
+        target: '.ws-body',
         before: (c) => { if (!c.filtersOpen) c.actions.openFilters('cpv') },
+        optional: true,
+        skip: 'Saltar el repaso',
+        title: 'Un repaso, criterio a criterio',
+        parts: CRITERIA,
+      },
+      {
+        target: ['.ws-panel', '.filtros-btn'],
+        before: (c) => { if (!c.filtersOpen) c.actions.openFilters('nuts') },
         title: 'Elige y mira cuántas quedan',
-        body: 'Varias opciones dentro de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez.',
-        task: 'elige un criterio.',
+        body: 'Varias opciones de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez. Abajo, el recuento.',
+        task: 'marca una opción en cualquier criterio.',
+        gesture: { kind: 'click', at: '.ws-view' },
         done: (c, s) => key(c.filters) !== s.filtersKey && c.filters.groups.some((g) => nCriteria(g) > 0),
-        canDoIt: (c) => !!province(c),
-        doItLabel: (c) => `Ubicación: ${province(c)?.name}`,
-        doIt: (c) => c.actions.setFilters(withNuts(c.filters, province(c).nuts)),
+        doItLabel: (c) => `Ubicación: ${(province(c) || MADRID).name}`,
+        doIt: (c) => c.actions.setFilters(withNuts(c.filters, (province(c) || MADRID).nuts)),
       },
       {
         target: ['.strict-btn', '.ws-cats'],
@@ -124,7 +172,8 @@ export const TUTORIALS = [
         skip: 'Prefiero exigirlo',
         title: 'Exigir o solo preferir',
         body: 'Un criterio flexible no deja fuera lo que no lo cumple: lo baja en la lista según la penalización que elijas.',
-        task: 'si quieres, hazlo flexible con el botón ≈.',
+        task: 'pulsa «Flexibilizar» en el criterio que elegiste.',
+        gesture: { kind: 'click', at: '.strict-btn' },
         done: (c) => anySoft(c.filters),
         doIt: () => click('.strict-btn'),
         canDoIt: () => exists('.strict-btn'),
@@ -145,7 +194,9 @@ export const TUTORIALS = [
         before: (c) => { if (!c.filtersOpen) c.actions.openFilters('nuts') },
         title: 'Dos búsquedas en una sola lista',
         body: 'Cada filtro es un conjunto de criterios. Con dos, ves lo que cumpla cualquiera de ellos, sin repetir búsquedas.',
-        task: 'añade un segundo filtro con algún criterio y pulsa «Ver resultados».',
+        task: 'pulsa + para añadir un segundo filtro, elige algún criterio y pulsa «Ver resultados».',
+        gesture: { kind: 'click', at: '.ws-gadd' },
+        busy: SEARCHING,
         done: (c) => !c.filtersOpen && c.filters.groups.filter((g) => nCriteria(g) > 0).length >= 2,
         doIt: (c) => {
           const g0 = c.filters.groups[0] || EMPTY_GROUP
@@ -159,6 +210,7 @@ export const TUTORIALS = [
         title: 'El color dice de dónde viene',
         body: 'Cada licitación lleva el color del filtro que cumple; si cumple varios, todos.',
         task: 'pasa el ratón por una marca de color.',
+        gesture: { kind: 'hover', at: '.results .card .match-group' },
         event: { type: 'mouseover', selector: '.match-group, .results .card' },
         ack: 'Entendido',
       },
@@ -167,7 +219,7 @@ export const TUTORIALS = [
   {
     id: 'autofiltros',
     title: 'Autofiltros',
-    line: 'Dilo en una frase; la IA monta el filtro.',
+    line: 'Dilo en una frase y el filtro se rellena.',
     demo: 'M4',
     minutes: 0.75,
     page: 'any',
@@ -176,10 +228,14 @@ export const TUTORIALS = [
         target: [NL_BOX, '.filtros-btn'],
         before: () => { if (!exists(NL_BOX)) click('.filtros-btn') },
         title: 'Dilo en una frase',
-        body: 'La IA convierte lo que escribes en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.',
+        body: 'Lo que escribes se convierte en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.',
         task: 'escribe una frase y pulsa «Interpretar», o usa un ejemplo.',
+        gesture: { kind: 'type', at: `${NL_BOX} input` },
+        busy: () => (exists('.rws-words .ss-go:disabled') ? 'Interpretando tu frase…' : null),
+        doItLabel: 'Probar un ejemplo',
+        doIt: (c) => runNl((c.page === 'red' ? [RED_EXAMPLE] : examples(c))[0]),
         examples: (c) => (c.page === 'red' ? [RED_EXAMPLE] : examples(c).slice(0, 2)),
-        runExample: (text) => { typeInto(`${NL_BOX} input`, text); setTimeout(() => click(`${NL_BOX} .ss-go`), 60) },
+        runExample: (text) => runNl(text),
         done: () => exists('.rws-msg:not(.err)') && !exists('.rws-msg.warn b'),
         retry: () => (exists('.rws-msg.warn b') ? 'No vemos un filtro en esa frase. Prueba con qué, dónde o cuándo.' : null),
       },
@@ -194,6 +250,8 @@ export const TUTORIALS = [
         title: 'Un filtro normal, listo para retocar',
         body: 'Los criterios quedan en sus pestañas y sustituyen a los del filtro en el que estás.',
         task: 'ajusta lo que quieras y pulsa «Ver resultados».',
+        gesture: { kind: 'click', at: '.ws-apply' },
+        doItLabel: 'Ver resultados',
         done: () => !exists('.ws-panel'),
         doIt: () => click('.ws-apply'),
       },
@@ -212,7 +270,9 @@ export const TUTORIALS = [
         before: (c) => { if (!c.term) c.actions.search(suggested(c)) },
         title: 'Que las licitaciones te encuentren',
         body: 'Guardamos el texto y los filtros. Cuando se publique o actualice algo que encaje, te escribimos.',
-        task: 'guarda esta búsqueda.',
+        task: 'pulsa «Guardar búsqueda».',
+        gesture: { kind: 'click', at: '.save-search-link' },
+        busy: SEARCHING,
         done: (c) => c.saveSearchOpen,
         doIt: (c) => c.actions.openSaveSearch(),
       },
@@ -223,6 +283,7 @@ export const TUTORIALS = [
         title: 'Solo lo nuevo, al ritmo que elijas',
         body: 'Cada email trae lo publicado o actualizado desde el anterior. Frecuencias, pausas y bajas, en Perfil › Suscripciones.',
         task: 'elige la frecuencia y guarda.',
+        gesture: { kind: 'click', at: `${SAVE_DIALOG} select, ${SAVE_DIALOG}` },
         done: (c) => exists(`${SAVE_DIALOG} .modal-body.done`) || !c.saveSearchOpen,
       },
     ],
@@ -240,6 +301,8 @@ export const TUTORIALS = [
         title: 'Quién gana con quién',
         body: 'Parte de una empresa (nombre o NIF) o de un órgano de contratación y ve sus adjudicaciones como una red.',
         task: 'busca una empresa o un órgano.',
+        gesture: { kind: 'type', at: '.ss-bar input' },
+        busy: () => (exists('.red-loading') ? 'Cargando la red…' : null),
         done: () => exists('.red-trail li'),
         canDoIt: (c) => !!c?.suggestions?.company?.nif,
         doItLabel: (c) => `Cargar ${c.suggestions.company.name}`,
@@ -250,6 +313,7 @@ export const TUTORIALS = [
         title: 'Toda la relación de un vistazo',
         body: 'Empresas, órganos y contratos, unidos por quién adjudicó, ganó u ofertó.',
         task: 'pasa el ratón por un nodo.',
+        gesture: { kind: 'hover', at: '.rg-canvas' },
         event: { type: 'mousemove', selector: '.rg-canvas', count: 25 },
         ack: 'Entendido',
       },
@@ -260,6 +324,8 @@ export const TUTORIALS = [
         title: 'Sigue el hilo',
         body: 'Cada nodo muestra sus vecinos agrupados por tipo. Amplía desde cualquiera; arriba queda el camino para volver.',
         task: 'abre un nodo y carga sus vecinos.',
+        gesture: { kind: 'click', at: '#red-panel .btn' },
+        busy: () => (exists('#red-panel .spinner') ? 'Cargando vecinos…' : null),
         done: (c, s) => document.querySelectorAll('.red-trail li').length > s.trail,
       },
       {
@@ -269,6 +335,7 @@ export const TUTORIALS = [
         title: 'Lo que un filtro normal no puede',
         body: 'Filtra por adjudicación, importe, CPV o ubicación. En Avanzado escribes condiciones propias: «contratos con una sola oferta».',
         task: 'si quieres, aplica un filtro.',
+        gesture: { kind: 'click', at: '.ss-tools .filtros-btn' },
         done: (c, s) => exists('.red-active') && !s.redActive && !exists('.ws-panel'),
       },
     ],
@@ -276,6 +343,17 @@ export const TUTORIALS = [
 ]
 
 export const tutorialById = (id) => TUTORIALS.find((t) => t.id === id) || null
+
+/** The tutorials by topic, from the basics to the advanced (docs/TUTORIALS.md «Por temas»): Perfil › Guía
+ * lists them so, and each one's «hecho» card offers the next in this order. */
+export const LEVELS = [
+  { id: 'empezar', title: 'Empezar', line: 'Buscar, decir en una frase lo que quieres y enterarte de lo nuevo.', ids: ['primeros-pasos', 'autofiltros', 'avisos'] },
+  { id: 'filtros', title: 'Filtros', line: 'Criterios exactos o flexibles, y varias búsquedas en una lista.', ids: ['filtros', 'varios-filtros'] },
+  { id: 'red', title: 'Red de contratación', line: 'Quién gana con qué órgano, y por cuánto.', ids: ['red'] },
+]
+const ORDER = LEVELS.flatMap((l) => l.ids)
+/** The tutorial after this one, by topic; null after the last. */
+export const nextTutorial = (id) => tutorialById(ORDER[ORDER.indexOf(id) + 1])
 
 /** What a step compares against: the state when it began. */
 export function snapshot(c) {

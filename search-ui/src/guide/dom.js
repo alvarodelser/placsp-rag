@@ -1,4 +1,4 @@
-// search-ui/src/guide/dom.js — how the guide finds and drives what it points at. Tutorials and hints name
+// search-ui/src/guide/dom.js — how the guide finds and drives what it points at. Tutorials name
 // their targets with CSS selectors (or a function), never with refs: the guide stays out of the components
 // it explains, which only need stable class names.
 

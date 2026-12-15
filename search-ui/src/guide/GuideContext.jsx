@@ -1,19 +1,17 @@
 // search-ui/src/guide/GuideContext.jsx — the guide: the welcome on the first sign-in, the guided tutorials
-// (tutorials.js), help in context (hints.js) and what the user has seen of them (useGuideState). Copy and
-// rules: docs/TUTORIALS.md.
+// (tutorials.js) and what the user has seen of them (useGuideState). Copy and rules: docs/TUTORIALS.md.
 //
 // App.jsx shares its state with useGuideBridge(ctx) on every render; the guide reads it to know when a step
 // is done and calls ctx.actions for «Hazlo por mí». The bridge setter is a context of its own, stable, so
 // sharing never re-renders App: only the guide's layer follows it.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../AuthContext.jsx'
 import useGuideState from './useGuideState.js'
-import { TUTORIALS, tutorialById, snapshot, suggested } from './tutorials.js'
-import { HINTS } from './hints.js'
+import { TUTORIALS, tutorialById, nextTutorial, snapshot, suggested } from './tutorials.js'
 import { find, reveal } from './dom.js'
 import Demo from './demos.jsx'
-import { X } from '../icons.js'
+import { X, Check, ChevronLeft, ChevronRight, LoaderCircle, Search, MousePointer2, Keyboard } from '../icons.js'
 import './guide.css'
 
 const BridgeCtx = createContext(() => {})
@@ -25,7 +23,7 @@ export function useGuideBridge(value) {
   useEffect(() => { set(value) })
 }
 
-/** The guide: { state, ready, start(id), stop(), resetAll(), setHintsOn(on), tutorials }. */
+/** The guide: { state, ready, start(id), stop(), resetAll(), tutorials }. */
 export const useGuide = () => useContext(GuideCtx)
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -34,8 +32,8 @@ const text = (v, c) => (typeof v === 'function' ? v(c) : v)
 function goPage(page) {
   const h = window.location.hash
   if (page === 'red' && !h.startsWith('#/red')) window.location.hash = '#/red'
-  if (page === 'search' && (h.startsWith('#/red') || h.startsWith('#/cuenta') || h.startsWith('#/pilot'))) window.location.hash = ''
-  if (page === 'any' && (h.startsWith('#/cuenta') || h.startsWith('#/pilot'))) window.location.hash = ''
+  if (page === 'search' && (h.startsWith('#/red') || h.startsWith('#/cuenta') || h.startsWith('#/pilot') || h.startsWith('#/licitacion'))) window.location.hash = ''
+  if (page === 'any' && (h.startsWith('#/cuenta') || h.startsWith('#/pilot') || h.startsWith('#/licitacion'))) window.location.hash = ''
 }
 
 export function GuideProvider({ children }) {
@@ -53,8 +51,8 @@ export function GuideProvider({ children }) {
     if (!def) return
     setFinal(null)
     goPage(def.page)
-    setTour({ id, i: 0, from: snapshot(ctx) })
-  }, [ctx])
+    setTour({ id, i: 0 })
+  }, [])
 
   const finish = useCallback((did) => {
     if (!tour) return
@@ -82,9 +80,7 @@ export function GuideProvider({ children }) {
   const value = useMemo(() => ({
     state, ready, ctx, tutorials: TUTORIALS, start, stop,
     active: tour?.id || null,
-    setHintsOn: (on) => update((s) => ({ ...s, hintsOn: on })),
     resetAll: () => update(() => ({ welcome: 'dismissed' })),
-    dismissHint: (id) => update((s) => ({ ...s, hints: { ...(s.hints || {}), [id]: 1 } })),
   }), [state, ready, ctx, tour, start, stop, update])
 
   const busy = !!tour || !!final
@@ -102,7 +98,7 @@ export function GuideProvider({ children }) {
                 onLater={() => update((s) => ({ ...s, welcome: 'dismissed' }))} />
             )}
             {tour && (
-              <Tour key={`${tour.id}-${tour.i}`} def={tutorialById(tour.id)} i={tour.i} ctx={ctx} from={tour.from}
+              <Tour key={`${tour.id}-${tour.i}`} def={tutorialById(tour.id)} i={tour.i} ctx={ctx}
                 onNext={(did) => {
                   const def = tutorialById(tour.id)
                   const nextDid = { ...(tour.did || {}), ...did }
@@ -112,7 +108,6 @@ export function GuideProvider({ children }) {
                 onExit={stop} />
             )}
             {final && <Final {...final} ctx={ctx} onClose={() => setFinal(null)} onStart={start} />}
-            {!busy && !welcome && state.hintsOn !== false && <Hints ctx={ctx} seen={state.hints || {}} onSeen={value.dismissHint} onStart={start} />}
             {toast && <div className="gt-toast" role="status">{toast}</div>}
           </div>,
           document.body,
@@ -139,74 +134,184 @@ function Welcome({ name, onStart, onLater }) {
   )
 }
 
-// ── Where the target is, followed while the page moves ──────────────────────
-function useTarget(target, tick) {
-  const [rect, setRect] = useState(null)
-  useEffect(() => {
-    const el = find(target)
-    if (!el) { setRect(null); return }
-    const r = el.getBoundingClientRect()
-    setRect((old) => (old && old.top === r.top && old.left === r.left && old.width === r.width && old.height === r.height
-      ? old : { top: r.top, left: r.left, width: r.width, height: r.height }))
-  }, [target, tick])
-  return rect
+// ── Following the target ────────────────────────────────────────────────────
+// Every animation frame, not on React renders: the light, the card and the gesture are written straight to
+// the DOM, so they stay on the target while the page scrolls. The ring is an outline on the target itself
+// ([data-gt-on]), drawn by the browser with the element, so it never lags; the dim around it is an overlay.
+const frame = typeof window !== 'undefined' && window.requestAnimationFrame
+  ? (f) => window.requestAnimationFrame(f) : (f) => setTimeout(f, 16)
+const unframe = typeof window !== 'undefined' && window.cancelAnimationFrame
+  ? (id) => window.cancelAnimationFrame(id) : (id) => clearTimeout(id)
+
+const M = 12     // margin to the screen edge
+const GAP = 14   // between the target and the card
+const PAD = 8    // the light's margin around the target
+const DOCK_W = 900
+
+/** Where a card w×h goes beside rect: the side it was on if it still fits, else below, above, right or left,
+ * the first that fits without covering it; always inside the screen. */
+function place(rect, w, h, prev, vw = window.innerWidth, vh = window.innerHeight) {
+  const clampX = (x) => Math.min(Math.max(M, x), Math.max(M, vw - w - M))
+  const clampY = (y) => Math.min(Math.max(M, y), Math.max(M, vh - h - M))
+  if (!rect) return { side: null, left: clampX((vw - w) / 2), top: clampY((vh - h) / 2) }
+  const b = rect.top + rect.height
+  const r = rect.left + rect.width
+  const sides = [
+    { side: 'below', left: rect.left, top: b + GAP, room: vh - (b + GAP) - h },
+    { side: 'above', left: rect.left, top: rect.top - GAP - h, room: rect.top - GAP - h },
+    { side: 'right', left: r + GAP, top: rect.top, room: vw - (r + GAP) - w },
+    { side: 'left', left: rect.left - GAP - w, top: rect.top, room: rect.left - GAP - w },
+  ]
+  const pick = sides.find((c) => c.side === prev && c.room >= 0)
+    || sides.find((c) => c.room >= M)
+    || sides.slice(0, 2).sort((x, y) => y.room - x.room)[0]
+  return { side: pick.side, left: clampX(pick.left), top: clampY(pick.top) }
 }
 
-function useTick(ms) {
-  const [tick, setTick] = useState(0)
+/** Where the card docks when the target lives in a full-screen panel (the filters): a rail on the right,
+ * which the panel makes room for (body.gt-dock), or the bottom on narrow screens. */
+function dock(w, h, vw, vh) {
+  return vw >= DOCK_W
+    ? { left: vw - w - 20, top: Math.max(M, (vh - h) / 2) }
+    : { left: Math.max(M, (vw - w) / 2), top: vh - h - M }
+}
+
+function useFollow(target, gestureAt, refs) {
+  useLayoutEffect(() => {
+    let id = 0
+    let n = 0
+    let el = null
+    let gel = null
+    let side = null
+    const mark = (next) => {
+      if (next === el) return
+      el?.removeAttribute('data-gt-on')
+      el = next
+      el?.setAttribute('data-gt-on', '')
+    }
+    const tick = () => {
+      if (n++ % 12 === 0 || (el && !el.isConnected)) {
+        mark(find(target))
+        gel = gestureAt ? find(gestureAt) || el : el
+      }
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const spot = refs.spot.current
+      const card = refs.card.current
+      const hand = refs.hand.current
+      const r = el?.getBoundingClientRect()
+      const docked = !!el?.closest('.ws-overlay')
+      document.body.classList.toggle('gt-dock', docked)
+      if (spot) {
+        if (r) {
+          spot.classList.remove('full')
+          spot.style.translate = `${r.left - PAD}px ${r.top - PAD}px`
+          spot.style.width = `${r.width + 2 * PAD}px`
+          spot.style.height = `${r.height + 2 * PAD}px`
+        } else spot.classList.add('full')
+      }
+      if (card) {
+        const w = card.offsetWidth
+        const h = card.offsetHeight
+        document.body.style.setProperty('--gt-dock-h', `${h}px`)
+        let pos
+        if (docked) pos = dock(w, h, vw, vh)
+        else { pos = place(r, w, h, side, vw, vh); side = pos.side }
+        card.style.translate = `${Math.round(pos.left)}px ${Math.round(pos.top)}px`
+        card.style.visibility = 'visible'
+      }
+      if (hand) {
+        const g = gel?.getBoundingClientRect()
+        const onScreen = g && g.bottom > 0 && g.top < vh && g.width > 0
+        hand.style.visibility = onScreen ? 'visible' : 'hidden'
+        if (onScreen) {
+          const kind = hand.dataset.kind
+          const x = kind === 'type' ? g.left + Math.min(28, g.width / 2) : g.left + g.width / 2
+          const y = kind === 'type' ? g.top : g.top + g.height / 2
+          hand.style.translate = `${Math.round(x)}px ${Math.round(y)}px`
+        }
+      }
+      id = frame(tick)
+    }
+    tick()
+    return () => {
+      unframe(id)
+      mark(null)
+      document.body.classList.remove('gt-dock')
+    }
+  }, [target, gestureAt, refs])
+}
+
+/** A beat that re-checks steps that read the page (a modal opened, a message shown). */
+function useBeat(ms) {
+  const [beat, setBeat] = useState(0)
   useEffect(() => {
-    const id = setInterval(() => setTick((x) => x + 1), ms)
-    const now = () => setTick((x) => x + 1)
-    window.addEventListener('scroll', now, true)
-    window.addEventListener('resize', now)
-    return () => { clearInterval(id); window.removeEventListener('scroll', now, true); window.removeEventListener('resize', now) }
+    const id = setInterval(() => setBeat((x) => x + 1), ms)
+    return () => clearInterval(id)
   }, [ms])
-  return tick
+  return beat
 }
 
-/** Where a card of size w×h goes beside rect: below, above, right or left, the first that fits on screen
- * without covering it; else the side with most room, still off the target where it can be. */
-function place(rect, w, h) {
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-  const m = 12
-  const gap = 14
-  if (!rect) return { left: Math.max(m, (vw - w) / 2), top: Math.max(m, (vh - h) / 2) }
-  const clampX = (x) => Math.min(Math.max(m, x), vw - w - m)
-  const clampY = (y) => Math.min(Math.max(m, y), vh - h - m)
-  const below = { left: clampX(rect.left), top: rect.top + rect.height + gap, room: vh - (rect.top + rect.height + gap) - h }
-  const above = { left: clampX(rect.left), top: rect.top - gap - h, room: rect.top - gap - h }
-  const right = { left: rect.left + rect.width + gap, top: clampY(rect.top), room: vw - (rect.left + rect.width + gap) - w }
-  const left = { left: rect.left - gap - w, top: clampY(rect.top), room: rect.left - gap - w }
-  const fit = [below, above, right, left].find((c) => c.room >= m)
-  if (fit) return { left: fit.left, top: fit.top }
-  const best = [below, above].sort((x, y) => y.room - x.room)[0]
-  return { left: best.left, top: clampY(best.top) }
+// ── Gestures: what to do with the hand, drawn where to do it ────────────────
+const GESTURE_WORD = { click: 'Pulsa', type: 'Escribe', hover: 'Pasa el ratón' }
+
+function Gesture({ kind, handRef }) {
+  return (
+    <div ref={handRef} className={`gt-hand gt-hand-${kind}`} data-kind={kind} aria-hidden="true">
+      {kind === 'type'
+        ? <span className="gt-keys"><Keyboard size={15} /><i className="gt-caret" /></span>
+        : <>
+            {kind === 'click' && <span className="gt-ripple" />}
+            <svg className="gt-pointer" width="26" height="26" viewBox="0 0 24 24">
+              <path d="M4.5 3.2 19 10.1c.8.4.7 1.5-.1 1.8l-5.9 1.7-2.6 5.6c-.4.8-1.5.7-1.8-.1L3.3 4.4c-.3-.8.5-1.5 1.2-1.2Z" />
+            </svg>
+          </>}
+    </div>
+  )
 }
 
 // ── A tutorial, one step at a time ──────────────────────────────────────────
-function Tour({ def, i, ctx, from, onNext, onExit }) {
+// Every step is the same card: «Paso N de M · título», the progress, the explanation, what to do (with its
+// gesture) and, at the foot, the step's own action on the right and «Saltar» / «Hazlo por mí» on the left.
+// A step with `parts` is a short tour of its own (the filter criteria, one by one) inside the same card.
+function Tour({ def, i, ctx, onNext, onExit }) {
   const step = def.steps[i]
-  const tick = useTick(300)
-  const rect = useTarget(step.target, tick)
+  const parts = step.parts || null
+  const [p, setP] = useState(0)
+  const part = parts?.[p] || null
+  const beat = useBeat(250)
   const begun = useRef(null)
   const fired = useRef(false)
+  const [doneFlash, setDoneFlash] = useState(false)
+  const [working, setWorking] = useState(null)   // which button started something slow
+  const spot = useRef(null)
   const card = useRef(null)
-  const [size, setSize] = useState({ w: 360, h: 220 })
+  const hand = useRef(null)
+  const refs = useMemo(() => ({ spot, card, hand }), [])
+
+  const target = part?.target || step.target
+  const gesture = part ? part.gesture : step.gesture
+  useFollow(target, gesture?.at || null, refs)
 
   // The step begins: what it compares against, what it needs open, and its target in view.
   useEffect(() => {
     begun.current = snapshot(ctx)
     step.before?.(ctx)
-    const id = setTimeout(() => reveal(find(step.target)), 150)
-    return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  useEffect(() => {
+    part?.before?.(ctx)
+    const id = setTimeout(() => reveal(find(target)), 120)
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p])
 
-  const advance = useCallback((did) => {
+  const advance = useCallback((did, flash) => {
     if (fired.current) return
     fired.current = true
-    onNext(did)
+    if (!flash) { onNext(did); return }
+    setDoneFlash(true)
+    setTimeout(() => onNext(did), 280)
   }, [onNext])
 
   // Done by the reader: the app's state or the page says so.
@@ -214,97 +319,160 @@ function Tour({ def, i, ctx, from, onNext, onExit }) {
     if (!step.done || !begun.current) return
     if (step.done(ctx, begun.current)) {
       const did = {}
-      if (def.id === 'primeros-pasos' && i === 2) did.filtered = true
-      if (def.id === 'primeros-pasos' && i === 3) did.saved = true
-      advance(did)
+      if (def.id === 'primeros-pasos' && step.marks) did[step.marks] = true
+      advance(did, true)
     }
-  }, [ctx, tick, step, advance, def.id, i])
+  }, [ctx, beat, step, advance, def.id])
 
   // …or by an event where the step points (a hover, a move over the graph).
   useEffect(() => {
     if (!step.event) return
     let n = 0
     const on = (e) => {
-      if (e.target instanceof Element && e.target.closest(step.event.selector) && ++n >= (step.event.count || 1)) advance()
+      if (e.target instanceof Element && e.target.closest(step.event.selector) && ++n >= (step.event.count || 1)) advance({}, true)
     }
     document.addEventListener(step.event.type, on, true)
     return () => document.removeEventListener(step.event.type, on, true)
   }, [step, advance])
 
+  // A slow action gives up its spinner if nothing comes of it.
   useEffect(() => {
-    if (card.current) {
-      const r = card.current.getBoundingClientRect()
-      if (Math.abs(r.width - size.w) > 2 || Math.abs(r.height - size.h) > 2) setSize({ w: r.width, h: r.height })
-    }
-  })
+    if (!working) return
+    const id = setTimeout(() => setWorking(null), 12000)
+    return () => clearTimeout(id)
+  }, [working])
+  useEffect(() => { if (ctx.status === 'error') setWorking(null) }, [ctx.status])
 
-  const canDo = step.doIt && (!step.canDoIt || step.canDoIt(ctx))
+  const busy = step.busy?.(ctx)
+  const retry = step.retry?.()
   const chip = step.chip?.(ctx)
   const examples = step.examples?.(ctx) || []
-  const retry = step.retry?.()
-  const pos = place(rect, size.w, size.h)
-  const pad = 6
+  const canDo = step.doIt && (!step.canDoIt || step.canDoIt(ctx))
+  const run = (which, fn) => { setWorking(which); fn() }
   const n = def.steps.length
+  const title = part ? part.title : text(step.title, ctx)
+  const body = part ? part.body : text(step.body, ctx)
+  const task = part ? part.task : text(step.task, ctx)
+
+  // The foot: one action on the right, at most one way out on the left.
+  let primary = null
+  let secondary = null
+  if (parts) {
+    const last = p === parts.length - 1
+    primary = { label: last ? 'Terminar' : `Siguiente: ${parts[p + 1].label}`, icon: last ? null : 'next', act: () => (last ? advance() : setP(p + 1)) }
+    if (step.optional) secondary = { label: step.skip || 'Saltar este paso', act: () => advance() }
+  } else {
+    if (step.ack) primary = { label: step.ack, act: () => advance() }
+    else if (chip) primary = { id: 'search', label: 'Buscar', icon: 'search', act: () => run('search', () => ctx.actions.search(chip.text)) }
+    const doIt = canDo && { id: 'doit', label: step.doItLabel ? text(step.doItLabel, ctx) : 'Hazlo por mí', act: () => run('doit', () => step.doIt(ctx)) }
+    if (!primary && doIt) primary = doIt
+    else if (doIt) secondary = doIt
+    if (step.optional) {
+      const skip = { label: step.skip || 'Saltar este paso', act: () => advance() }
+      if (!primary) primary = skip
+      else secondary = skip
+    }
+  }
+  const btn = (b, cls) => b && (
+    <button type="button" className={cls} disabled={!!working && working === b.id} onClick={b.act}>
+      {working && working === b.id
+        ? <LoaderCircle size={16} className="spinner" aria-hidden="true" />
+        : b.icon === 'search' && <Search size={16} aria-hidden="true" />}
+      <span>{b.label}</span>
+      {b.icon === 'next' && <ChevronRight size={16} aria-hidden="true" />}
+    </button>
+  )
 
   return (
     <>
-      {rect
-        ? <div className="gt-spot" style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad }} />
-        : <div className="gt-dim" />}
-      <section ref={card} className="gt-card" style={pos} role="dialog" aria-live="polite" aria-labelledby="gt-c-title">
-        <div className="gt-card-head">
-          <span className="gt-step" title={def.title}>Paso {i + 1} de {n}</span>
-          <button type="button" className="gt-exit" onClick={onExit}>Salir del recorrido</button>
-        </div>
+      <div ref={spot} className="gt-spot full" />
+      {gesture && !busy && !doneFlash && <Gesture key={`${p}-${gesture.kind}`} kind={gesture.kind} handRef={hand} />}
+      <section ref={card} className={`gt-card${doneFlash ? ' is-done' : ''}`} role="dialog" aria-live="polite"
+        aria-labelledby="gt-c-title" style={{ visibility: 'hidden' }}>
+        <header className="gt-head">
+          <h3 id="gt-c-title">
+            <span className="gt-step">Paso {i + 1} de {n}</span>
+            <span className="gt-title">{title}</span>
+            {step.optional && !part && <span className="gt-opt">opcional</span>}
+          </h3>
+          <button type="button" className="gt-exit" aria-label="Salir del recorrido" title="Salir del recorrido" onClick={onExit}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </header>
         <div className="gt-progress" aria-hidden="true">
-          {def.steps.map((_, k) => <span key={k} className={k <= i ? 'on' : ''} />)}
+          {def.steps.map((_, k) => (
+            <span key={k} className={k < i || (k === i && doneFlash) ? 'done' : k === i ? 'now' : ''}>
+              {k === i && parts && !doneFlash && <i style={{ width: `${((p + 1) / parts.length) * 100}%` }} />}
+            </span>
+          ))}
         </div>
-        <h3 id="gt-c-title">{text(step.title, ctx)}{step.optional && <small className="gt-opt"> · opcional</small>}</h3>
-        {step.body && <p className="gt-body">{text(step.body, ctx)}</p>}
-        {step.task && <p className="gt-task"><b>Tu turno:</b> {text(step.task, ctx)}</p>}
+        {body && <p className="gt-body">{body}</p>}
+        {parts && (
+          <nav className="gt-parts" aria-label="Criterios">
+            {parts.map((x, k) => (
+              <button key={x.label} type="button" className={`gt-part${k === p ? ' on' : ''}${k < p ? ' seen' : ''}`}
+                aria-current={k === p ? 'step' : undefined} onClick={() => setP(k)}>{x.label}</button>
+            ))}
+          </nav>
+        )}
+        {doneFlash ? (
+          <p className="gt-task gt-ok"><Check size={16} aria-hidden="true" /> Hecho</p>
+        ) : busy ? (
+          <p className="gt-task gt-busy" role="status"><LoaderCircle size={16} className="spinner" aria-hidden="true" /> {busy}</p>
+        ) : task && (
+          <p className="gt-task">
+            {gesture
+              ? <span className="gt-task-ico" title={GESTURE_WORD[gesture.kind]}>{gesture.kind === 'type' ? <Keyboard size={15} /> : <MousePointer2 size={15} />}</span>
+              : <span className="gt-task-ico"><ChevronRight size={15} /></span>}
+            <span><b>Tu turno:</b> {task}</span>
+          </p>
+        )}
         {retry && <p className="gt-retry" role="alert">{retry}</p>}
-        {chip && (
-          <div className="gt-chips">
-            <button type="button" className="gt-chip" onClick={() => ctx.actions.search(chip.text)}>{chip.text}</button>
+        {chip && !busy && (
+          <p className="gt-suggest">
+            <span>Prueba con <button type="button" className="gt-inline" onClick={() => run('search', () => ctx.actions.search(chip.text))}>«{chip.text}»</button></span>
             {chip.why && <small className="gt-why">Sugerida para tu empresa: {chip.why}</small>}
-          </div>
+          </p>
         )}
         {examples.length > 0 && (
           <div className="gt-chips">
             {examples.map((x) => <button key={x} type="button" className="gt-chip" onClick={() => step.runExample(x)}>{x}</button>)}
           </div>
         )}
-        <div className="gt-actions">
-          {step.ack && <button type="button" className="gt-primary" onClick={() => advance()}>{step.ack}</button>}
-          {canDo && (
-            <button type="button" className={step.ack ? 'gt-ghost' : 'gt-primary'} onClick={() => step.doIt(ctx)}>
-              {step.doItLabel ? text(step.doItLabel, ctx) : 'Hazlo por mí'}
-            </button>
-          )}
-          {step.optional && <button type="button" className="gt-ghost" onClick={() => advance()}>{step.skip || 'Saltar este paso'}</button>}
-        </div>
+        {(primary || secondary || parts) && (
+          <footer className="gt-actions">
+            {parts && p > 0 && (
+              <button type="button" className="gt-back" aria-label="Anterior" onClick={() => setP(p - 1)}><ChevronLeft size={18} /></button>
+            )}
+            {btn(secondary, 'gt-ghost')}
+            <span className="gt-grow" />
+            {btn(primary, 'gt-primary')}
+          </footer>
+        )}
       </section>
     </>
   )
 }
 
 // ── After a tutorial ────────────────────────────────────────────────────────
+// In the order of the topics (tutorials.js LEVELS): from the basics to the advanced.
 const SHOWCASE = [
+  ['M4', 'Escríbelo con palabras', '«Obras en plazo en Madrid», y el filtro se rellena.', 'autofiltros'],
+  ['M5', 'Avisos', 'Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues.', 'avisos'],
   ['M2', 'Exigir o preferir', 'Lo que no cumple un criterio baja en la lista, no desaparece.', 'filtros'],
-  ['M4', 'Escríbelo con palabras', '«Obras en plazo en Madrid», y la IA monta el filtro.', 'autofiltros'],
-  ['M5', 'Avisos', 'Te escribimos solo cuando sale algo nuevo que encaja.', 'avisos'],
   ['M6', 'Red de contratación', 'Quién gana con qué órgano, y por cuánto.', 'red'],
 ]
 
 function Final({ id, did, ctx, onClose, onStart }) {
   const def = tutorialById(id)
   if (!def.showcase) {
-    const next = tutorialById(def.final.next)
+    // The next one by topic, unless the tutorial names its own.
+    const next = def.final?.next ? tutorialById(def.final.next) : nextTutorial(id)
     return (
       <section className="gt-card gt-final-sm" role="dialog" aria-label={`${def.title}: hecho`}>
         <h3>{def.title}: hecho</h3>
         <div className="gt-actions">
-          <button type="button" className="gt-primary" onClick={() => onStart(next.id)}>{def.final.text}</button>
+          {next && <button type="button" className="gt-primary" onClick={() => onStart(next.id)}>{def.final?.text || `Siguiente: ${next.title}`}</button>}
           <button type="button" className="gt-ghost" onClick={onClose}>Cerrar</button>
         </div>
       </section>
@@ -342,45 +510,5 @@ function Final({ id, did, ctx, onClose, onStart }) {
         </div>
       </section>
     </div>
-  )
-}
-
-// ── Help in context ─────────────────────────────────────────────────────────
-function Hints({ ctx, seen, onSeen, onStart }) {
-  const tick = useTick(600)
-  const [open, setOpen] = useState(null)
-  // The first hint not yet seen whose target is on screen: one dot at a time.
-  const hint = useMemo(() => HINTS.find((h) => !seen[h.id] && (!h.when || h.when(ctx)) && find(h.target)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctx, seen, tick])
-  const rect = useTarget(hint?.target, tick)
-  if (!hint || !rect) return null
-  const dot = { top: rect.top - 7, left: rect.left + rect.width - 7 }
-  const isOpen = open === hint.id
-  const pos = place({ top: dot.top, left: Math.max(12, dot.left - 300), width: 320, height: 14 }, 320, hint.demo ? 330 : 150)
-  return (
-    <>
-      <button type="button" className="gt-hotspot" style={dot} aria-expanded={isOpen}
-        aria-label={`Novedad: ${hint.title}`} onClick={() => setOpen(isOpen ? null : hint.id)}>
-        <span className="gt-ping" aria-hidden="true" />
-      </button>
-      {isOpen && (
-        <section className="gt-hint" style={pos} role="dialog" aria-label={hint.title}>
-          {hint.demo && <Demo id={hint.demo} query={suggested(ctx)} />}
-          <div className="gt-hint-body">
-            <h3>{hint.title}</h3>
-            <p>{hint.text}</p>
-            <div className="gt-actions">
-              {hint.tutorial && (
-                <button type="button" className="gt-link" onClick={() => { onSeen(hint.id); setOpen(null); onStart(hint.tutorial) }}>
-                  Ver el tutorial
-                </button>
-              )}
-              <button type="button" className="gt-primary" onClick={() => { onSeen(hint.id); setOpen(null) }}>Entendido</button>
-            </div>
-          </div>
-        </section>
-      )}
-    </>
   )
 }

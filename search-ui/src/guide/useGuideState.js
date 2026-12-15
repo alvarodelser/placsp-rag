@@ -1,7 +1,7 @@
 // search-ui/src/guide/useGuideState.js — what the user has seen of the guide, kept on the server
 // (GET/PUT /api/users/me/guide) so the welcome shows once per account, not once per browser. Shape:
-//   { welcome: 'started' | 'dismissed', done: { <tutorial id>: ISO date }, hints: { <hint id>: 1 },
-//     hintsOn: bool (default on), exitNotice: 1 (the «puedes retomarlo» toast was shown) }
+//   { welcome: 'started' | 'dismissed', done: { <tutorial id>: ISO date },
+//     exitNotice: 1 (the «puedes retomarlo» toast was shown) }
 // When the server cannot be reached the state lives in localStorage, so the welcome does not come back on
 // every reload of a server without the endpoint.
 import { useCallback, useEffect, useRef, useState } from 'react'

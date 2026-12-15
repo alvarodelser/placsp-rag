@@ -5,7 +5,7 @@
 // chips (and any name it could not find), so the reader checks it before applying; without it the caller
 // shows it elsewhere. A 503 is the feature being off on this server: said once, plainly.
 import { useState } from 'react'
-import { Sparkles, LoaderCircle } from '../icons.js'
+import { ListFilterPlus, LoaderCircle } from '../icons.js'
 
 export default function NlWords({ ask, onResult, review = false, placeholder, label = 'Describe con palabras lo que quieres ver' }) {
   const [text, setText] = useState('')
@@ -27,11 +27,11 @@ export default function NlWords({ ask, onResult, review = false, placeholder, la
   return (
     <div className="rws-words">
       <form className="ss-bar" role="search" onSubmit={go}>
-        <Sparkles size={16} className="ss-icon" aria-hidden="true" />
+        <ListFilterPlus size={16} className="ss-icon" aria-hidden="true" />
         <input type="search" value={text} onChange={(e) => setText(e.target.value)} maxLength={400}
           aria-label={label} placeholder={placeholder} />
         <button type="submit" className="ss-go" disabled={st.status === 'loading'}>
-          {st.status === 'loading' ? <LoaderCircle size={15} className="spinner" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />} Interpretar
+          {st.status === 'loading' ? <LoaderCircle size={15} className="spinner" aria-hidden="true" /> : <ListFilterPlus size={15} aria-hidden="true" />} Interpretar
         </button>
       </form>
       <div role="status" aria-live="polite">
