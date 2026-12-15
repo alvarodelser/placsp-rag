@@ -1,4 +1,4 @@
-"""Email digests of saved searches (Suscripciones).
+"""Email digests of saved searches (Suscripciones), and alerts about saved licitaciones.
 
 A saved search with a frequency other than 'off' is a subscription: at its slot (daily, weekly on
 a weekday, or monthly on a day of the month, at an hour in Europe/Madrid) the scheduler runs the
@@ -7,6 +7,9 @@ rest to the owner. A subscription that finds nothing new sends nothing when `ski
 
 The scheduler is a thread inside the API (start_scheduler), on when SMTP_HOST is set. Each due
 subscription is claimed with a conditional UPDATE, so several workers never send one twice.
+Saved alerts (saved_alerts) work the same way over the user's saved licitaciones: what changed in
+each since it was last reported, and the deadlines about to close. How every email looks (layout,
+facts shown, where links go) is the user's email preferences (users.get_email_prefs).
 `python digest.py` runs one pass by hand (cron, or to try the SMTP settings).
 
 Env:
@@ -28,6 +31,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Callable
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import users
@@ -225,7 +229,7 @@ def read_unsubscribe_token(token: str) -> tuple[str, int] | None:
 
 
 def links(sub: dict, app_url: str, api_url: str) -> dict:
-    """The URLs an email carries; empty when the public URLs are not configured."""
+    """The URLs a subscription email carries; empty when the public URLs are not configured."""
     app_url, api_url = app_url.rstrip("/"), (api_url or app_url).rstrip("/")
     out = {"open": "", "manage": "", "unsubscribe": ""}
     if app_url:
@@ -234,6 +238,15 @@ def links(sub: dict, app_url: str, api_url: str) -> dict:
     if api_url and sub.get("user_id"):
         out["unsubscribe"] = f"{api_url}/api/unsubscribe?t={unsubscribe_token(sub)}"
     return out
+
+
+def item_url(h: dict, prefs: dict, app_url: str) -> str:
+    """Where a licitación's title links to: our licitación page or PLACSP, as the user chose
+    (the other one when the chosen one is not available)."""
+    app_url = app_url.rstrip("/")
+    ours = f"{app_url}/#/licitacion/{quote(str(h['_id']), safe='')}" if app_url and h.get("_id") else ""
+    theirs = h.get("source_url") or ""
+    return (ours or theirs) if prefs.get("links", "app") == "app" else (theirs or ours)
 
 
 def subject_for(sub: dict, n_new: int, n_upd: int) -> str:
@@ -251,151 +264,340 @@ def _esc(s) -> str:
     return html.escape(str(s or ""), quote=True)
 
 
-def _card_html(h: dict, today) -> str:
-    title = h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
-    url = h.get("source_url") or ""
-    t = f'<a href="{_esc(url)}" style="color:{ACCENT};text-decoration:none">{_esc(title)}</a>' if url else _esc(title)
-    pills = []
-    if h.get("status_label"):
-        bg, fg = status_colors(h["status_label"])
-        pills.append(f'<span style="display:inline-block;background:{bg};color:{fg};font-size:11px;font-weight:700;'
-                     f'text-transform:uppercase;letter-spacing:.3px;padding:2px 8px;border-radius:999px">{_esc(h["status_label"])}</span>')
-    if h.get("contract_type"):
-        pills.append(f'<span style="display:inline-block;background:#eef0fe;color:{ACCENT};font-size:11px;font-weight:700;'
-                     f'text-transform:uppercase;letter-spacing:.3px;padding:2px 8px;border-radius:999px">{_esc(h["contract_type"])}</span>')
-    dl = deadline(h.get("submission_deadline"), today)
-    if dl:
-        pills.append(f'<span style="display:inline-block;white-space:nowrap;font-size:12px;font-weight:600;color:{dl[1]}">{_esc(dl[0])}</span>')
-    authority = h.get("contracting_authority") or ""
-    facts = []
-    if _money(h.get("budget_amount")):
-        facts.append(f'<b style="color:{INK}">Presupuesto:</b> {_money(h["budget_amount"])}')
-    elif _money(h.get("estimated_value")):
-        facts.append(f'<b style="color:{INK}">Valor estimado:</b> {_money(h["estimated_value"])}')
-    place = h.get("nuts_label") or h.get("city")
-    if place:
-        facts.append(_esc(place))
-    if h.get("procedure"):
-        facts.append(_esc(h["procedure"]))
-    award = ""
-    if h.get("adjudicatario"):
-        amt = _money(h.get("awarded_amount"))
-        award = (f'<div style="margin-top:6px;font-size:13px;color:#1a7a4d">Adjudicada a <b>{_esc(h["adjudicatario"])}</b>'
-                 f'{" por " + amt if amt else ""}</div>')
-    return (
-        f'<tr><td style="padding:16px 0;border-top:1px solid {LINE}">'
-        f'<div style="margin-bottom:6px">{" &nbsp;".join(pills)}</div>'
-        f'<div style="font-size:16px;line-height:1.35;font-weight:600">{t}</div>'
-        + (f'<div style="font-size:13px;color:{MUTED};margin-top:4px">{_esc(authority)}</div>' if authority else "")
-        + (f'<div style="font-size:13px;color:{MUTED};margin-top:4px">{" &nbsp;·&nbsp; ".join(facts)}</div>' if facts else "")
-        + award + "</td></tr>")
+def _title(h: dict) -> str:
+    return h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
 
 
-def _card_text(h: dict, today) -> list[str]:
-    title = h.get("title") or h.get("expediente") or h.get("syndication_id") or "Sin título"
-    dl = deadline(h.get("submission_deadline"), today)
-    meta = [h.get("status_label"), h.get("contracting_authority"),
-            _money(h.get("budget_amount")) or _money(h.get("estimated_value")), dl and dl[0]]
-    lines = [f"* {title}", "  " + " · ".join(m for m in meta if m)]
-    if h.get("adjudicatario"):
-        amt = _money(h.get("awarded_amount"))
-        lines.append(f"  Adjudicada a {h['adjudicatario']}{' por ' + amt if amt else ''}")
-    if h.get("source_url"):
-        lines.append(f"  {h['source_url']}")
+def _facts(h: dict, prefs: dict, today, *, with_authority: bool) -> list[tuple[str, str | None]]:
+    """The facts the user chose to see, in order, as (text, colour or None)."""
+    f = set(prefs.get("fields") or [])
+    out = []
+    if "status" in f and h.get("status_label"):
+        out.append((h["status_label"], status_colors(h["status_label"])[1]))
+    if "type" in f and h.get("contract_type"):
+        out.append((h["contract_type"], None))
+    if with_authority and "authority" in f and h.get("contracting_authority"):
+        out.append((h["contracting_authority"], None))
+    if "amount" in f:
+        amt = _money(h.get("budget_amount")) or _money(h.get("estimated_value"))
+        if amt:
+            out.append((amt, None))
+    if "deadline" in f:
+        dl = deadline(h.get("submission_deadline"), today)
+        if dl:
+            out.append(dl)
+    if "place" in f and (h.get("nuts_label") or h.get("city")):
+        out.append((h.get("nuts_label") or h.get("city"), None))
+    if "procedure" in f and h.get("procedure"):
+        out.append((h["procedure"], None))
+    return out
+
+
+def _award(h: dict, prefs: dict) -> str:
+    if "award" not in (prefs.get("fields") or []) or not h.get("adjudicatario"):
+        return ""
+    amt = _money(h.get("awarded_amount"))
+    return f"Adjudicada a {h['adjudicatario']}{' por ' + amt if amt else ''}"
+
+
+def _facts_html(facts) -> str:
+    return " &middot; ".join(
+        f'<span style="color:{c};font-weight:600">{_esc(t)}</span>' if c and c not in (INK, MUTED) else _esc(t)
+        for t, c in facts)
+
+
+def _item_html(h: dict, prefs: dict, app_url: str, today, *, tag: str = "", extra: str = "") -> str:
+    """One licitación: title (linked), then one line of facts (compact) or a few (detailed)."""
+    url = item_url(h, prefs, app_url)
+    title = _esc(_title(h))
+    t = f'<a href="{_esc(url)}" style="color:{ACCENT};text-decoration:none">{title}</a>' if url else title
+    detailed = prefs.get("layout") == "detailed"
+    facts = _facts(h, prefs, today, with_authority=not detailed)
+    award = _award(h, prefs)
+    line = f'<div style="font-size:13px;color:{MUTED};margin-top:3px;line-height:1.5">{{}}</div>'
+    rows = []
+    if detailed and "authority" in (prefs.get("fields") or []) and h.get("contracting_authority"):
+        rows.append(line.format(_esc(h["contracting_authority"])))
+    if tag or facts:
+        lead = f'<span style="color:{ACCENT};font-weight:600">{_esc(tag)}</span>' if tag else ""
+        rows.append(line.format(" &middot; ".join(x for x in (lead, _facts_html(facts)) if x)))
+    if award:
+        rows.append(f'<div style="font-size:13px;color:#1a7a4d;margin-top:3px">{_esc(award)}</div>')
+    pad = "14px" if detailed else "11px"
+    return (f'<tr><td style="padding:{pad} 0;border-top:1px solid {LINE}">'
+            f'<div style="font-size:{15 if detailed else 14.5}px;line-height:1.35;font-weight:600">{t}</div>'
+            + extra + "".join(rows) + "</td></tr>")
+
+
+def _item_text(h: dict, prefs: dict, app_url: str, today, *, tag: str = "", extra: list[str] = ()) -> list[str]:
+    facts = [t for t, _ in _facts(h, prefs, today, with_authority=True)]
+    lines = [f"* {_title(h)}", *extra]
+    meta = " · ".join(([tag] if tag else []) + facts)
+    if meta:
+        lines.append("  " + meta)
+    if _award(h, prefs):
+        lines.append("  " + _award(h, prefs))
+    url = item_url(h, prefs, app_url)
+    if url:
+        lines.append(f"  {url}")
     return lines
 
 
-def _section_html(title: str, items: list[dict], today) -> str:
-    if not items:
-        return ""
-    return (f'<tr><td style="padding:22px 0 6px;font-size:12px;font-weight:700;color:{MUTED};'
-            f'text-transform:uppercase;letter-spacing:.6px">{_esc(title)} ({len(items)})</td></tr>'
-            + "".join(_card_html(h, today) for h in items))
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
-def render(sub: dict, found: dict, app_url: str = "", api_url: str = "",
-           now: datetime | None = None) -> tuple[str, str, str]:
-    """(subject, plain text, html) of a digest."""
-    now = now or datetime.now(timezone.utc)
-    today = now.astimezone(TZ).date()
-    items, total, since = found["items"], found["total"], found["since"]
-    new, upd = split_new(items, since)
-    # The counts in the subject cover everything found, not only the items shown.
-    n_new = found.get("new_total", len(new))
-    subject = subject_for(sub, n_new, total - n_new)
-    url = links(sub, app_url, api_url)
-    summary = (sub.get("state") or {}).get("summary") or []
-    when = schedule_text(sub)
-    more = total - len(items)
-
-    # ── plain text
-    text = [sub["name"], f"{total} novedad{'es' if total != 1 else ''} desde el {_day(since)} ({when})", ""]
-    if summary:
-        text += ["Criterios: " + " | ".join(summary), ""]
-    for label, group in (("NUEVAS PUBLICACIONES", new), ("ACTUALIZADAS", upd)):
-        if group:
-            text += [f"{label} ({len(group)})", ""]
-            for h in group:
-                text += _card_text(h, today) + [""]
-    if not items:
-        text += ["No hay licitaciones nuevas desde el último envío.", ""]
-    if more > 0:
-        text.append(f"… y {more} más.")
-    if url["open"]:
-        text.append(f"Ver todas en el buscador: {url['open']}")
-    text += ["", "--", f"Recibes este email porque estás suscrito a «{sub['name']}» ({when})."]
-    if url["manage"]:
-        text.append(f"Cambiar o pausar: {url['manage']}")
-    if url["unsubscribe"]:
-        text.append(f"Dejar de recibir este aviso: {url['unsubscribe']}")
-
-    # ── html
-    first = items[0] if items else None
-    preheader = (f"{first.get('title') or ''} — {first.get('contracting_authority') or ''}"
-                 + (f" y {total - 1} más" if total > 1 else "")) if first else "No hay licitaciones nuevas desde el último envío."
-    crit = ""
-    if summary:
-        crit = (f'<tr><td style="padding:14px 16px;background:{BG};border-radius:10px;font-size:12.5px;color:{MUTED};line-height:1.6">'
-                + "<br>".join(_esc(s) for s in summary) + "</td></tr>")
-    body = (_section_html("Nuevas publicaciones", new, today) + _section_html("Actualizadas", upd, today)) or (
-        f'<tr><td style="padding:24px 0;color:{MUTED};font-size:14px;border-top:1px solid {LINE}">'
-        'No hay licitaciones nuevas desde el último envío.</td></tr>')
-    cta = ""
-    if url["open"]:
-        label = f"Ver las {total} en el buscador" if more > 0 else "Abrir la búsqueda"
-        cta = (f'<tr><td style="padding:24px 0 4px" align="left">'
-               + (f'<div style="font-size:13px;color:{MUTED};margin-bottom:12px">… y {more} más que no caben en este email.</div>' if more > 0 else "")
-               + f'<a href="{_esc(url["open"])}" style="display:inline-block;background:{ACCENT};color:#ffffff;text-decoration:none;'
-               f'font-weight:600;font-size:14px;padding:11px 20px;border-radius:9px">{_esc(label)}</a></td></tr>')
-    elif more > 0:
-        cta = f'<tr><td style="padding:20px 0 0;font-size:13px;color:{MUTED}">… y {more} más.</td></tr>'
-    foot_links = " &nbsp;·&nbsp; ".join(
-        f'<a href="{_esc(u)}" style="color:{MUTED};text-decoration:underline">{l}</a>'
-        for l, u in (("Cambiar o pausar", url["manage"]), ("Dejar de recibir este aviso", url["unsubscribe"])) if u)
-    html_doc = f"""<!DOCTYPE html>
+def _shell(subject: str, preheader: str, head: str, body: str, foot: str) -> str:
+    """The frame every email shares: a 600px white card on a light background, a footer under it."""
+    return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
 <title>{_esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:{BG};font-family:{FONT};color:{INK}">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">{_esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{BG}"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:14px;border:1px solid {LINE}">
-<tr><td style="height:4px;background:{ACCENT};border-radius:14px 14px 0 0;font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td style="padding:24px 28px 28px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:12px;border:1px solid {LINE}">
+<tr><td style="padding:22px 26px 24px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr><td style="font-size:11.5px;font-weight:700;color:{ACCENT};text-transform:uppercase;letter-spacing:.8px">Licitaciones PLACSP · Suscripción {_esc(FREQ_LABEL[sub["frequency"]].lower())}</td></tr>
-<tr><td style="padding:6px 0 2px;font-size:22px;font-weight:700;letter-spacing:-.3px;line-height:1.3">{_esc(sub["name"])}</td></tr>
-<tr><td style="padding-bottom:14px;font-size:14px;color:{MUTED}">{total} novedad{"es" if total != 1 else ""} desde el {_esc(_day(since))}</td></tr>
-{crit}
+<tr><td style="font-size:12px;color:{MUTED}">Licitaciones PLACSP</td></tr>
+{head}
 {body}
-{cta}
 </table></td></tr></table>
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px">
-<tr><td style="padding:18px 28px;font-size:12px;line-height:1.6;color:{MUTED}" align="center">
-Recibes este email porque estás suscrito a «{_esc(sub["name"])}» ({_esc(when)}).<br>{foot_links}
-</td></tr></table>
+<tr><td style="padding:16px 26px;font-size:12px;line-height:1.6;color:{MUTED}" align="center">{foot}</td></tr></table>
 </td></tr></table></body></html>"""
-    return subject, "\n".join(text), html_doc
+
+
+def _head(title: str, line: str) -> str:
+    return (f'<tr><td style="padding:4px 0 2px;font-size:20px;font-weight:700;letter-spacing:-.2px;line-height:1.3">{_esc(title)}</td></tr>'
+            f'<tr><td style="padding-bottom:12px;font-size:14px;color:{MUTED}">{_esc(line)}</td></tr>')
+
+
+def _foot(why: str, url_pairs) -> str:
+    links_html = " &nbsp;&middot;&nbsp; ".join(
+        f'<a href="{_esc(u)}" style="color:{MUTED};text-decoration:underline">{_esc(l)}</a>' for l, u in url_pairs if u)
+    return _esc(why) + (f"<br>{links_html}" if links_html else "")
+
+
+def render(sub: dict, found: dict, app_url: str = "", api_url: str = "",
+           now: datetime | None = None, prefs: dict | None = None) -> tuple[str, str, str]:
+    """(subject, plain text, html) of a subscription digest, laid out as *prefs* says."""
+    prefs = {**users.DEFAULT_EMAIL_PREFS, **(prefs or sub.get("prefs") or {})}
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(TZ).date()
+    items, total, since = found["items"], found["total"], found["since"]
+    new, upd = split_new(items, since)
+    # The counts cover everything found, not only the items shown.
+    n_new = found.get("new_total", len(new))
+    n_upd = total - n_new
+    subject = subject_for(sub, n_new, n_upd)
+    url = links(sub, app_url, api_url)
+    summary = ((sub.get("state") or {}).get("summary") or []) if prefs.get("criteria") else []
+    when = schedule_text(sub)
+    more = total - len(items)
+    counts = " · ".join(x for x in (n_new and _plural(n_new, "nueva", "nuevas"),
+                                    n_upd and _plural(n_upd, "actualizada", "actualizadas")) if x)
+    line = f"{counts} desde el {_day(since)}" if counts else f"Nada nuevo desde el {_day(since)}"
+    ordered = [(h, "") for h in new] + [(h, "Actualizada") for h in upd]
+
+    # ── plain text
+    text = [sub["name"], line, ""]
+    if summary:
+        text += ["Criterios: " + " | ".join(summary), ""]
+    for h, tag in ordered:
+        text += _item_text(h, prefs, app_url, today, tag=tag) + [""]
+    if more > 0:
+        text.append(f"… y {more} más.")
+    if url["open"]:
+        text.append(f"Ver en el buscador: {url['open']}")
+    text += ["", "--", f"Suscripción «{sub['name']}», {when}."]
+    if url["manage"]:
+        text.append(f"Cambiar o pausar: {url['manage']}")
+    if url["unsubscribe"]:
+        text.append(f"Darse de baja: {url['unsubscribe']}")
+
+    # ── html
+    first = items[0] if items else None
+    preheader = (f"{_title(first)} — {first.get('contracting_authority') or ''}"
+                 + (f" y {total - 1} más" if total > 1 else "")) if first else line
+    crit = ""
+    if summary:
+        crit = (f'<tr><td style="padding:0 0 12px;font-size:12.5px;color:{MUTED};line-height:1.6">'
+                + "<br>".join(_esc(x) for x in summary) + "</td></tr>")
+    body = "".join(_item_html(h, prefs, app_url, today, tag=tag) for h, tag in ordered)
+    cta = ""
+    if url["open"] or more > 0:
+        label = f"Ver las {total} en el buscador" if more > 0 else "Abrir la búsqueda"
+        link = (f'<a href="{_esc(url["open"])}" style="color:{ACCENT};font-weight:600;text-decoration:none">{_esc(label)} &rarr;</a>'
+                if url["open"] else f"… y {more} más.")
+        cta = f'<tr><td style="padding:16px 0 0;border-top:1px solid {LINE};font-size:14px">{link}</td></tr>'
+    foot = _foot(f"Suscripción «{sub['name']}», {when}.",
+                 (("Cambiar o pausar", url["manage"]), ("Darse de baja", url["unsubscribe"])))
+    return subject, "\n".join(text), _shell(subject, preheader, _head(sub["name"], line), crit + body + cta, foot)
+
+
+# ── Saved alerts ───────────────────────────────────────────────────────────
+#
+# A user's saved licitaciones are looked up again at their alert's slot; what changed since they
+# were last reported (the save itself, the first time) and the deadlines about to close are
+# emailed. The state reported is kept per item (saved_items.seen_json), so a change is told once.
+
+# What each kind of change compares, and how a field is named in the email.
+TRACK = {"status": ("status_label", "result_label"), "deadline": ("submission_deadline",),
+         "award": ("adjudicatario", "awarded_amount"), "amount": ("budget_amount", "estimated_value")}
+FIELD_LABEL = {"status_label": "Estado", "result_label": "Resultado", "submission_deadline": "Plazo",
+               "adjudicatario": "Adjudicataria", "awarded_amount": "Importe adjudicado",
+               "budget_amount": "Presupuesto", "estimated_value": "Valor estimado"}
+MONEY_KEYS = {"budget_amount", "estimated_value", "awarded_amount"}
+# What a saved licitación keeps of the document (as search-ui/src/AuthContext.jsx SNAPSHOT_FIELDS).
+SNAPSHOT_FIELDS = ["expediente", "contracting_authority", "org_top_level", "contract_type", "procedure",
+                   "status_label", "result_label", "budget_amount", "estimated_value", "awarded_amount", "cpv",
+                   "adjudicatario", "nuts_label", "city", "publication_date", "submission_deadline", "source_url"]
+
+
+def snapshot_of(doc: dict) -> dict:
+    return {k: doc[k] for k in SNAPSHOT_FIELDS if doc.get(k) not in (None, "", [])}
+
+
+def _norm(key: str, v):
+    if v in (None, "", []):
+        return None
+    if key == "submission_deadline":
+        return str(v)[:10]
+    if key in MONEY_KEYS:
+        try:
+            return round(float(v), 2)
+        except (TypeError, ValueError):
+            return str(v)
+    return str(v).strip()
+
+
+def _show(key: str, v) -> str:
+    if v in (None, "", []):
+        return "—"
+    if key == "submission_deadline":
+        return _day(str(v))
+    if key in MONEY_KEYS:
+        return _money(v) or str(v)
+    return str(v)
+
+
+def changes(before: dict, after: dict, kinds) -> list[dict]:
+    """What changed from *before* to *after* among the *kinds* of change watched. A field the
+    document no longer has is not a change (the index may simply lack it)."""
+    out = []
+    for kind in kinds:
+        for k in TRACK.get(kind, ()):
+            b, a = _norm(k, before.get(k)), _norm(k, after.get(k))
+            if a is not None and a != b:
+                out.append({"field": k, "label": FIELD_LABEL[k], "before": _show(k, before.get(k)), "after": _show(k, after.get(k))})
+    return out
+
+
+def collect_saved(conn, alert: dict, fetch_fn: Callable[[list[str]], dict], now: datetime) -> dict:
+    """The saved licitaciones with changes, those closing soon, and the state to record for each."""
+    today = now.astimezone(TZ).date()
+    items = users.saved_for_alert(conn, alert["user_id"])
+    ids = [i["item_id"] for i in items]
+    docs: dict = {}
+    for at in range(0, len(ids), 100):
+        docs.update(fetch_fn(ids[at:at + 100]) or {})
+    changed, closing, updates = [], [], []
+    for it in items:
+        doc = docs.get(it["item_id"])
+        if not doc:
+            continue
+        base = it["seen"] or {}
+        ch = changes(base, doc, alert.get("changes") or users.ALERT_CHANGES)
+        dl = (doc.get("submission_deadline") or "")[:10]
+        soon = False
+        if alert.get("remind_days") and dl and base.get("_reminded") != dl:
+            try:
+                soon = 0 <= (datetime.fromisoformat(dl).date() - today).days <= alert["remind_days"]
+            except ValueError:
+                pass
+        entry = {**doc, "_id": it["item_id"], "title": doc.get("title") or it["title"], "changes": ch}
+        if ch:
+            changed.append(entry)
+        elif soon:
+            closing.append(entry)
+        seen = snapshot_of(doc)
+        if dl and (soon or base.get("_reminded") == dl):
+            seen["_reminded"] = dl
+        updates.append((it["item_id"], seen, snapshot_of(doc)))
+    return {"changed": changed, "closing": closing, "updates": updates, "checked": len(docs)}
+
+
+def saved_links(alert: dict, app_url: str, api_url: str) -> dict:
+    app_url, api_url = app_url.rstrip("/"), (api_url or app_url).rstrip("/")
+    return {"manage": f"{app_url}/#/cuenta/guardadas" if app_url else "",
+            "unsubscribe": f"{api_url}/api/unsubscribe?t={unsubscribe_token({'user_id': alert['user_id'], 'id': 0})}"
+            if api_url and alert.get("user_id") else ""}
+
+
+def saved_subject(found: dict) -> str:
+    ch, cl = found["changed"], found["closing"]
+    if ch and cl:
+        return f"{_plural(len(ch), 'cambio', 'cambios')} y {_plural(len(cl), 'cierre próximo', 'cierres próximos')} · Licitaciones guardadas"
+    if len(ch) == 1:
+        return f"Cambios en «{_title(ch[0])[:60]}»"
+    if ch:
+        return f"Cambios en {len(ch)} licitaciones guardadas"
+    if len(cl) == 1:
+        return f"Cierra pronto: «{_title(cl[0])[:60]}»"
+    if cl:
+        return f"{len(cl)} licitaciones guardadas cierran pronto"
+    return "Sin cambios en tus licitaciones guardadas"
+
+
+def render_saved(alert: dict, found: dict, app_url: str = "", api_url: str = "",
+                 now: datetime | None = None, prefs: dict | None = None) -> tuple[str, str, str]:
+    """(subject, plain text, html) of a saved alert."""
+    prefs = {**users.DEFAULT_EMAIL_PREFS, **(prefs or alert.get("prefs") or {})}
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(TZ).date()
+    subject = saved_subject(found)
+    url = saved_links(alert, app_url, api_url)
+    ch, cl = found["changed"], found["closing"]
+    line = " · ".join(x for x in (ch and _plural(len(ch), "con cambios", "con cambios"),
+                                  cl and _plural(len(cl), "cierra pronto", "cierran pronto")) if x) or "Sin cambios desde el último aviso"
+    when = schedule_text(alert)
+
+    def change_html(c):
+        return (f'<div style="font-size:13px;margin-top:3px;line-height:1.5">{_esc(c["label"])}: '
+                f'<span style="color:{MUTED};text-decoration:line-through">{_esc(c["before"])}</span> &rarr; '
+                f'<b>{_esc(c["after"])}</b></div>')
+
+    def without(fields):  # the facts a change or a reminder already tells
+        return {**prefs, "fields": [f for f in prefs.get("fields") or [] if f not in fields]}
+
+    def told(h):  # the facts of the fields that changed
+        kinds = {"status_label": "status", "result_label": "status", "adjudicatario": "award", "awarded_amount": "award",
+                 "submission_deadline": "deadline", "budget_amount": "amount", "estimated_value": "amount"}
+        return without({kinds[c["field"]] for c in h["changes"]})
+
+    def closes(h):
+        dl = deadline(h.get("submission_deadline"), today)
+        return dl[0] if dl else "Cierra pronto"
+
+    body = "".join(_item_html(h, told(h), app_url, today, extra="".join(change_html(c) for c in h["changes"])) for h in ch)
+    body += "".join(_item_html(h, without({"deadline"}), app_url, today, tag=closes(h)) for h in cl)
+    if not body:
+        body = f'<tr><td style="padding:14px 0;border-top:1px solid {LINE};font-size:14px;color:{MUTED}">Ninguna de tus licitaciones guardadas ha cambiado.</td></tr>'
+    text = ["Tus licitaciones guardadas", line, ""]
+    for h in ch:
+        text += _item_text(h, told(h), app_url, today, extra=[f"  {c['label']}: {c['before']} → {c['after']}" for c in h["changes"]]) + [""]
+    for h in cl:
+        text += _item_text(h, without({"deadline"}), app_url, today, tag=closes(h)) + [""]
+    text += ["--", f"Avisos de tus licitaciones guardadas, {when}."]
+    if url["manage"]:
+        text.append(f"Cambiar o pausar: {url['manage']}")
+    if url["unsubscribe"]:
+        text.append(f"Darse de baja: {url['unsubscribe']}")
+    foot = _foot(f"Avisos de tus licitaciones guardadas, {when}.",
+                 (("Cambiar o pausar", url["manage"]), ("Darse de baja", url["unsubscribe"])))
+    pre = _title((ch or cl)[0]) if (ch or cl) else line
+    return subject, "\n".join(text), _shell(subject, pre, _head("Tus licitaciones guardadas", line), body, foot)
 
 
 # ── Send ───────────────────────────────────────────────────────────────────
@@ -451,7 +653,8 @@ def deliver(conn, sub: dict, search_fn, send_fn, now: datetime, *, force: bool =
         return {"sent": False, "new": 0}
     app = app_url if app_url is not None else os.getenv("APP_URL", "")
     api = os.getenv("PUBLIC_API_URL", "") or app
-    subject, text, html_body = render(sub, found, app, api, now)
+    prefs = sub.get("prefs") or (users.get_email_prefs(conn, sub["user_id"]) if sub.get("user_id") else None)
+    subject, text, html_body = render(sub, found, app, api, now, prefs)
     headers = {}
     unsub = links(sub, app, api)["unsubscribe"]
     if unsub:  # RFC 8058 one-click unsubscribe: mail clients show their own "Cancelar suscripción"
@@ -462,10 +665,55 @@ def deliver(conn, sub: dict, search_fn, send_fn, now: datetime, *, force: bool =
     return {"sent": True, "new": found["total"]}
 
 
-def run_due(conn, search_fn, send_fn=send_email, now: datetime | None = None) -> list[dict]:
-    """One scheduler pass: deliver every due subscription. Returns a line per subscription handled."""
+def _claim_alert(conn, alert: dict, now: datetime) -> bool:
+    cur = conn.execute(
+        "UPDATE saved_alerts SET last_run_at = ? WHERE user_id = ? AND (last_run_at IS ? OR last_run_at = ?)",
+        (now.isoformat(), alert["user_id"], alert.get("last_run_at"), alert.get("last_run_at")))
+    conn.commit()
+    return cur.rowcount == 1
+
+
+def deliver_saved(conn, alert: dict, fetch_fn, send_fn, now: datetime, *, force: bool = False,
+                  app_url: str | None = None) -> dict:
+    """Check and email one user's saved licitaciones; records the state reported.
+    *force* sends even when nothing changed (the "Enviar ahora" button)."""
+    found = collect_saved(conn, alert, fetch_fn, now)
+    n = len(found["changed"]) + len(found["closing"])
+    if not n and not force:
+        users.set_seen(conn, alert["user_id"], found["updates"])
+        users.mark_alert_run(conn, alert["user_id"], emailed=False, when=now.isoformat())
+        return {"sent": False, "changes": 0}
+    app = app_url if app_url is not None else os.getenv("APP_URL", "")
+    api = os.getenv("PUBLIC_API_URL", "") or app
+    prefs = alert.get("prefs") or users.get_email_prefs(conn, alert["user_id"])
+    subject, text, html_body = render_saved(alert, found, app, api, now, prefs)
+    unsub = saved_links(alert, app, api)["unsubscribe"]
+    headers = {"List-Unsubscribe": f"<{unsub}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"} if unsub else {}
+    send_fn(alert["email"], subject, text, html_body, headers=headers)
+    users.set_seen(conn, alert["user_id"], found["updates"])
+    users.mark_alert_run(conn, alert["user_id"], emailed=True, when=now.isoformat())
+    return {"sent": True, "changes": n}
+
+
+def run_due(conn, search_fn, send_fn=send_email, now: datetime | None = None,
+            fetch_fn: Callable[[list[str]], dict] | None = None) -> list[dict]:
+    """One scheduler pass: deliver every due subscription, and every due saved alert when *fetch_fn*
+    (ids → documents) is given. Returns a line per subscription or alert handled."""
     now = now or datetime.now(timezone.utc)
     done = []
+    if fetch_fn is not None:
+        for alert in users.active_saved_alerts(conn):
+            if not is_due(alert, now) or not _claim_alert(conn, alert, now):
+                continue
+            try:
+                res = deliver_saved(conn, alert, fetch_fn, send_fn, now)
+            except Exception as e:  # leave it due: the next pass tries again
+                log.exception("saved alert %s failed", alert["user_id"])
+                conn.execute("UPDATE saved_alerts SET last_run_at = ? WHERE user_id = ?",
+                             (alert.get("last_run_at"), alert["user_id"]))
+                conn.commit()
+                res = {"sent": False, "error": str(e)}
+            done.append({"saved_alert": alert["user_id"], **res})
     for sub in users.active_subscriptions(conn):
         if not is_due(sub, now) or not _claim(conn, sub, now):
             continue
@@ -481,7 +729,7 @@ def run_due(conn, search_fn, send_fn=send_email, now: datetime | None = None) ->
     return done
 
 
-def start_scheduler(conn_factory, search_fn) -> threading.Thread | None:
+def start_scheduler(conn_factory, search_fn, fetch_fn=None) -> threading.Thread | None:
     """Start the background scheduler thread, when email is configured."""
     if not smtp_configured() or os.getenv("DIGEST_SCHEDULER", "1").lower() in ("0", "false", "no"):
         log.info("digest scheduler off (SMTP_HOST unset or DIGEST_SCHEDULER=0)")
@@ -493,7 +741,7 @@ def start_scheduler(conn_factory, search_fn) -> threading.Thread | None:
             try:
                 conn = conn_factory()
                 try:
-                    for line in run_due(conn, search_fn):
+                    for line in run_due(conn, search_fn, fetch_fn=fetch_fn):
                         log.info("digest %s", line)
                 finally:
                     conn.close()
@@ -510,5 +758,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     import search_api
     c = search_api._users_conn()
-    for line in run_due(c, search_api.run_saved_search):
+    for line in run_due(c, search_api.run_saved_search, fetch_fn=search_api._by_id):
         print(line)

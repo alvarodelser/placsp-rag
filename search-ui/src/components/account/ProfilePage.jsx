@@ -6,7 +6,6 @@ import { updateProfile, changePassword, logoutAll, deleteAccount, exportUrl } fr
 import { UserRound, Bell, KeyRound, Monitor, Download, Trash2, Check, LoaderCircle, Bookmark, Clock, Building2 } from '../../icons.js'
 import { formatDate, formatDateTime } from './schedule.js'
 import { goAccount } from './route.js'
-import Avatar from '../Avatar.jsx'
 
 function Section({ icon: Icon, title, desc, children, danger = false }) {
   return (
@@ -69,6 +68,7 @@ export default function ProfilePage() {
 
   if (!user) return null
   const stats = user.stats || {}
+  const initial = (user.display_name || user.email || '?')[0].toUpperCase()
   const pwMismatch = pw.confirm && pw.next !== pw.confirm
 
   async function saveName(e) {
@@ -106,7 +106,7 @@ export default function ProfilePage() {
   return (
     <div className="acc-page">
       <div className="profile-card">
-        <Avatar name={user.display_name || user.email} size={64} />
+        <span className="profile-avatar">{initial}</span>
         <div className="profile-id">
           <h2>{user.display_name}</h2>
           <div className="muted">{user.email}</div>
@@ -175,11 +175,11 @@ export default function ProfilePage() {
         )}
       </Section>
 
-      <Section icon={Bell} title="Notificaciones" desc="Los emails de tus búsquedas guardadas.">
+      <Section icon={Bell} title="Notificaciones" desc="Los emails de tus suscripciones y licitaciones guardadas.">
         <label className="switch-row">
           <span>
-            <b>Recibir emails de mis suscripciones</b>
-            <small className="muted">Desactívalo para pausar todos los avisos sin borrar las búsquedas.</small>
+            <b>Recibir emails</b>
+            <small className="muted">Desactívalo para pausar todos los avisos (suscripciones y guardadas) sin borrar nada.</small>
           </span>
           <input type="checkbox" className="switch" checked={!!user.email_notifications}
             disabled={notifAct.busy} onChange={(e) => toggleNotif(e.target.checked)} />

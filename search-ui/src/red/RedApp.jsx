@@ -24,6 +24,7 @@ import { Network, LoaderCircle, Plus, Trash2, Funnel, X, Check, Search } from '.
 import SearchBar from '../components/SearchBar.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
 import Legend, { Glyph, Line } from './Legend.jsx'
+import Details from './Details.jsx'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import ActiveFilters from '../components/ActiveFilters.jsx'
 import { EMPTY_GROUP, criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
@@ -296,6 +297,26 @@ export default function RedApp({ host }) {
   const current = loads.some((l) => l.center === selected) ? selected : loads[loads.length - 1]?.center
   const trailRef = useRef(null)
   useEffect(() => { trailRef.current?.querySelector('.on')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [current, loads.length])
+  // No scrollbar: an end fades out when there is more past it, and the wheel scrolls the trail sideways.
+  useEffect(() => {
+    const ol = trailRef.current
+    if (!ol) return undefined
+    const edges = () => {
+      ol.classList.toggle('more-l', ol.scrollLeft > 2)
+      ol.classList.toggle('more-r', ol.scrollLeft + ol.clientWidth < ol.scrollWidth - 2)
+    }
+    const wheel = (e) => {
+      if (ol.scrollWidth <= ol.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      e.preventDefault(); ol.scrollLeft += e.deltaY
+    }
+    edges()
+    ol.addEventListener('scroll', edges, { passive: true })
+    ol.addEventListener('wheel', wheel, { passive: false })
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(edges) : null
+    ro?.observe(ol)
+    return () => { ol.removeEventListener('scroll', edges); ol.removeEventListener('wheel', wheel); ro?.disconnect() }
+  }, [loads.length > 0, host?.trailEl]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const ol = trailRef.current; if (ol) { ol.classList.toggle('more-l', ol.scrollLeft > 2); ol.classList.toggle('more-r', ol.scrollLeft + ol.clientWidth < ol.scrollWidth - 2) } }, [loads])
   const trail = loads.length > 0 && (
     <nav className={`red-trail ${host ? '' : 'red-wrap'}`} aria-label="Lo cargado en la red"
       title={`${graph?.nodes.length || 0} de ${CACHE_MAX} entidades en memoria`}>
@@ -455,7 +476,8 @@ function Panel({ graph, shown, selected, loads, loaded, busy, hidden, host, act 
       <div className="red-card">
         <div className="red-kind"><Glyph kind={n.kind} />{KIND[n.kind].es}</div>
         <h2>{n.name}</h2>
-        <div className="red-facts">{facts(n).map((f) => <span key={f}>{f}</span>)}</div>
+        {explorable(n) ? <Details n={n} onOrg={act.load} />
+          : <div className="red-facts">{facts(n).map((f) => <span key={f}>{f}</span>)}</div>}
         <p className="sub">{nodeSummary(n, graph)}</p>
         {l && l.kind !== 'contract' && <Pages l={l} graph={graph} busy={busy} act={act} />}
         {hiddenBidders && (

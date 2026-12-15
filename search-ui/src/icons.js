@@ -16,7 +16,7 @@ export {
   Check, ChevronLeft, Plus,
   // User space
   Bell, BellOff, BellPlus, KeyRound, Trash2, Download, Send, Pencil, Clock, ShieldCheck, ExternalLink, UserRound, Monitor,
-  History, House, Sparkles, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
-  // Guide (tutorials, hints)
-  CircleHelp, Play,
+  History, House, Sparkles, ListFilterPlus, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
+  // Guide (tutorials)
+  CircleHelp, Play, MousePointer2, Keyboard,
 } from 'lucide-react'

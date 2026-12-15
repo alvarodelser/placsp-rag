@@ -294,3 +294,18 @@ def test_orgs_view_refuses_a_contract_and_bad_bidders(api):
     with pytest.raises(HTTPException) as e:
         api.neighbourhood(kind="company", id="X0000000", view="orgs")
     assert e.value.status_code == 404
+
+
+def test_details_of_each_kind(api):
+    c = api.details(kind="contract", id="c2")
+    assert c["authority"]["id"] == "L01280796" and [lo["name"] for lo in c["lots"]] == ["Norte", "Sur"]
+    assert c["lots"][1]["winners"][0]["nif"] == "A87654321" and c["n_bidders"] == 2
+    a = api.details(kind="authority", id="L01280796")
+    assert a["contracts"] == 2 and a["n_companies"] == 2 and a["top_companies"][0]["id"] == "B12345678"
+    assert a["cpv"] == [{"code": "90000000", "n": 1}]
+    co = api.details(kind="company", id="A87654321")
+    assert co["won"] == 2 and co["took_part"] == 3 and co["awarded"] == 50.0 and co["n_authorities"] == 2
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        api.details(kind="company", id="X0000000")
+    assert e.value.status_code == 404

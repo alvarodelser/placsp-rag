@@ -147,3 +147,26 @@ def test_dealt_edges_go_from_authority_to_company():
     e = g.out(co)["edges"][0]
     assert (e["src"], e["dst"], e["last"]) == ("authority:L1", "company:B1", None)
     assert g.nodes["authority:L1"]["org_top_level"] == "Local"
+
+
+def test_top_drops_rows_without_id_and_ranks_by_amount():
+    rows = [{"id": "a", "name": "A", "amount": 5}, {"id": None, "amount": 99}, {"id": "b", "name": "B", "amount": None},
+            {"id": "c", "name": "C", "amount": 7}]
+    assert [r["id"] for r in shape.top(rows, n=2)] == ["c", "a"]
+    assert [r["id"] for r in shape.top(rows)] == ["c", "a", "b"]
+
+
+def test_cpv_divisions_group_by_two_digits():
+    rows = [{"code": "90", "n": 2}, {"code": "45", "n": 3}, {"code": "90", "n": 2}, {"code": None, "n": 9}]
+    assert shape.cpv_divisions(rows) == [{"code": "90000000", "n": 4}, {"code": "45000000", "n": 3}]
+
+
+def test_contract_details_lots_winners_and_bidders():
+    ct = {"syndication_id": "c2", "title": "Parques", "budget_amount": 100.0, "procedure_code": "1"}
+    lots = [{"lot_key": "c2:2", "name": "Sur", "cpv": ["77310000"], "winners": [{"nif": "A1", "name": "SER", "amount": 20.0}]},
+            {"lot_key": "c2:1", "name": "Norte", "cpv": ["77310000", "45000000"], "winners": [{"nif": "B1", "name": "LIM", "amount": 10.0}]}]
+    d = shape.contract_details(ct, {"id": "au1", "name": "Ayto"}, ["ES300", None], lots, ["A1", "B1", "B1", None])
+    assert d["name"] == "Parques" and d["authority"]["name"] == "Ayto" and d["nuts"] == ["ES300"]
+    assert [lo["key"] for lo in d["lots"]] == ["c2:1", "c2:2"]
+    assert d["cpv"] == ["45000000", "77310000"] and d["awarded"] == 30.0 and d["n_bidders"] == 2
+    assert shape.contract_details(ct, None, [], [], [])["authority"] is None

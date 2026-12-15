@@ -1,0 +1,41 @@
+// search-ui/src/components/licitacion/facts.js — how a licitación's facts read, shared by its page,
+// the saved list and the search results.
+import statusMap from '../../codelists/status.json'
+
+/** The href of a licitación's own page: by index id, else by syndication_id. */
+export const licitacionHref = (r) => {
+  const id = r?._id || r?.item_id || r?.syndication_id
+  return id ? `#/licitacion/${encodeURIComponent(id)}` : null
+}
+
+export function formatDate(iso) {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10)
+    : d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** {text, cls} for a submission deadline: closed, today, in N days (soon within a week). */
+export function deadlineInfo(iso) {
+  if (!iso) return null
+  const days = Math.ceil((new Date(iso) - new Date()) / 86400000)
+  if (Number.isNaN(days)) return null
+  if (days < 0) return { text: `Plazo cerrado (${formatDate(iso)})`, cls: 'closed' }
+  if (days === 0) return { text: 'Cierra hoy', cls: 'soon' }
+  return { text: `Cierra en ${days} día${days === 1 ? '' : 's'} · ${formatDate(iso)}`, cls: days <= 7 ? 'soon' : '' }
+}
+
+/** A status code as a sentence-case label ("EN PLAZO" → "En plazo"). */
+export function statusLabel(code, fallback) {
+  const l = statusMap[code] || fallback || code || ''
+  return l ? l.charAt(0).toUpperCase() + l.slice(1).toLowerCase() : ''
+}
+
+/** A file name to show for a document URL, or null when the URL has none (a download service). */
+export function docName(url) {
+  try {
+    const u = new URL(url)
+    const last = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '')
+    return /\.[a-z0-9]{2,5}$/i.test(last) && last.length < 80 ? last : null
+  } catch { return null }
+}

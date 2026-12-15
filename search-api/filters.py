@@ -354,6 +354,14 @@ def score_doc(doc: dict, spec: dict) -> tuple[float, int, list[str]] | None:
     return best
 
 
+def met_groups(doc: dict, spec: dict) -> list[int]:
+    """Indices of every positive group `doc` satisfies: all its hard criteria hold (a failed
+    soft criterion only lowers the score). Shown as one colour band per filtro on the result."""
+    return [gi for gi, g in positive_groups(spec)
+            if all(matches(doc, key, g) for key in CRITERIA
+                   if _has(g, key) and key not in (g.get("soft") or {}))]
+
+
 # ── Search terms: several queries whose scores add up ────────────────────────
 
 # target -> BM25 properties (None = the whole document, hybrid with the vector)

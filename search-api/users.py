@@ -74,6 +74,22 @@ CREATE TABLE IF NOT EXISTS saved_searches (
     last_run_at     TEXT                      -- last time the scheduler handled it
 );
 
+-- Emails about the user's saved licitaciones (digest.py): at its slot, what changed in each since it was last
+-- reported (status, deadline, award, amounts) and the deadlines about to close. One row per user; none = off.
+CREATE TABLE IF NOT EXISTS saved_alerts (
+    user_id         TEXT PRIMARY KEY REFERENCES users(user_id),
+    frequency       TEXT NOT NULL DEFAULT 'off',      -- off | daily | weekly | monthly
+    weekday         INTEGER NOT NULL DEFAULT 0,
+    month_day       INTEGER NOT NULL DEFAULT 1,
+    hour            INTEGER NOT NULL DEFAULT 8,       -- Europe/Madrid
+    changes_json    TEXT NOT NULL DEFAULT '["status","deadline","award","amount"]',  -- what counts as a change
+    remind_days     INTEGER NOT NULL DEFAULT 3,       -- remind this many days before a deadline; 0 = never
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    last_sent_at    TEXT,
+    last_run_at     TEXT
+);
+
 -- Search suggestions computed for the user (suggestions.py), keyed by what they depend on (profile CIF or
 -- email domain): a change of either recomputes them.
 CREATE TABLE IF NOT EXISTS user_suggestions (
@@ -129,6 +145,8 @@ MIGRATIONS = [
     ("users", "signup_code", "TEXT"),          # the company code (invite link) they signed up with
     ("users", "company_nif_locked", "INTEGER NOT NULL DEFAULT 0"),   # CIF given by the admin: the user cannot change it
     ("allowed_emails", "company_nif", "TEXT"),  # the CIF the account gets when this email signs up
+    ("users", "email_prefs_json", "TEXT"),     # how the user's emails look (email_prefs)
+    ("saved_items", "seen_json", "TEXT"),      # the licitación as last reported by a saved alert (digest.py)
 ]
 
 
@@ -336,7 +354,7 @@ def delete_user_data(conn: sqlite3.Connection, user_id: str) -> None:
     """Delete a user and everything that belongs to them."""
     conn.execute("DELETE FROM subscription_hits WHERE search_id IN"
                  " (SELECT id FROM saved_searches WHERE user_id = ?)", (user_id,))
-    for table in ("refresh_tokens", "saved_items", "saved_searches", "user_events", "user_suggestions", "users"):
+    for table in ("refresh_tokens", "saved_items", "saved_searches", "saved_alerts", "user_events", "user_suggestions", "users"):
         conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
     conn.commit()
 
@@ -613,9 +631,14 @@ def delete_search(conn: sqlite3.Connection, user_id: str, search_id: int) -> boo
 def active_subscriptions(conn: sqlite3.Connection) -> list[dict]:
     """Every subscription that sends email, with its owner's email and name."""
     rows = conn.execute(
-        "SELECT s.*, u.email, u.display_name FROM saved_searches s JOIN users u USING (user_id)"
+        "SELECT s.*, u.email, u.display_name, u.email_prefs_json FROM saved_searches s JOIN users u USING (user_id)"
         " WHERE s.frequency != 'off' AND u.is_active = 1 AND u.email_notifications = 1").fetchall()
-    return [_search_row(r) for r in rows]
+    out = []
+    for r in rows:
+        d = _search_row(r)
+        d["prefs"] = email_prefs_of(d.pop("email_prefs_json"))
+        out.append(d)
+    return out
 
 
 def sent_item_ids(conn: sqlite3.Connection, search_id: int) -> set[str]:
@@ -660,4 +683,144 @@ def put_suggestions(conn: sqlite3.Connection, user_id: str, key: str, payload: s
     conn.execute("INSERT INTO user_suggestions (user_id, key, payload, computed_at) VALUES (?, ?, ?, ?)"
                  " ON CONFLICT(user_id) DO UPDATE SET key = excluded.key, payload = excluded.payload,"
                  " computed_at = excluded.computed_at", (user_id, key, payload, computed_at))
+    conn.commit()
+
+
+# ── Email preferences ──────────────────────────────────────────────────────
+# One set per user, for every email they get (subscriptions and saved alerts): the layout, where the
+# links go (our licitación page or PLACSP) and which facts each licitación shows.
+
+EMAIL_LAYOUTS = ("compact", "detailed")
+EMAIL_LINKS = ("app", "placsp")
+EMAIL_FIELDS = ("status", "type", "authority", "amount", "deadline", "place", "procedure", "award")
+DEFAULT_EMAIL_PREFS = {"layout": "compact", "links": "app",
+                       "fields": ["status", "authority", "amount", "deadline", "award"], "criteria": False}
+
+
+def check_email_prefs(p: dict) -> dict:
+    """The valid subset of *p*; raises ValueError."""
+    out = {}
+    if "layout" in p:
+        if p["layout"] not in EMAIL_LAYOUTS:
+            raise ValueError(f"layout must be one of {EMAIL_LAYOUTS}")
+        out["layout"] = p["layout"]
+    if "links" in p:
+        if p["links"] not in EMAIL_LINKS:
+            raise ValueError(f"links must be one of {EMAIL_LINKS}")
+        out["links"] = p["links"]
+    if "fields" in p:
+        if not isinstance(p["fields"], list) or any(f not in EMAIL_FIELDS for f in p["fields"]):
+            raise ValueError(f"fields must be a list of {EMAIL_FIELDS}")
+        out["fields"] = [f for f in EMAIL_FIELDS if f in p["fields"]]
+    if "criteria" in p:
+        out["criteria"] = bool(p["criteria"])
+    return out
+
+
+def email_prefs_of(raw: str | None) -> dict:
+    try:
+        stored = check_email_prefs(json.loads(raw or "{}"))
+    except (ValueError, TypeError):
+        stored = {}
+    return {**DEFAULT_EMAIL_PREFS, **stored}
+
+
+def get_email_prefs(conn: sqlite3.Connection, user_id: str) -> dict:
+    row = conn.execute("SELECT email_prefs_json FROM users WHERE user_id = ?", (user_id,)).fetchone()
+    return email_prefs_of(row["email_prefs_json"] if row else None)
+
+
+def set_email_prefs(conn: sqlite3.Connection, user_id: str, patch: dict) -> dict:
+    prefs = {**get_email_prefs(conn, user_id), **check_email_prefs(patch)}
+    conn.execute("UPDATE users SET email_prefs_json = ? WHERE user_id = ?", (json.dumps(prefs), user_id))
+    conn.commit()
+    return prefs
+
+
+# ── Saved alerts ───────────────────────────────────────────────────────────
+
+ALERT_CHANGES = ("status", "deadline", "award", "amount")
+ALERT_SETTINGS = ("frequency", "weekday", "month_day", "hour", "changes", "remind_days")
+
+
+def _alert_row(row) -> dict:
+    d = dict(row)
+    d["changes"] = json.loads(d.pop("changes_json"))
+    return d
+
+
+def get_saved_alert(conn: sqlite3.Connection, user_id: str) -> dict:
+    """The user's saved alert; when they never set one, the defaults (off, not stored)."""
+    row = conn.execute("SELECT * FROM saved_alerts WHERE user_id = ?", (user_id,)).fetchone()
+    if row:
+        return _alert_row(row)
+    return {"user_id": user_id, "frequency": "off", "weekday": 0, "month_day": 1, "hour": 8,
+            "changes": list(ALERT_CHANGES), "remind_days": 3, "created_at": None, "updated_at": None,
+            "last_sent_at": None, "last_run_at": None}
+
+
+def set_saved_alert(conn: sqlite3.Connection, user_id: str, settings: dict) -> dict:
+    out = check_search_settings({k: v for k, v in settings.items() if k in ("frequency", "weekday", "month_day", "hour")})
+    if "changes" in settings:
+        ch = settings["changes"]
+        if not isinstance(ch, list) or any(c not in ALERT_CHANGES for c in ch):
+            raise ValueError(f"changes must be a list of {ALERT_CHANGES}")
+        out["changes_json"] = json.dumps([c for c in ALERT_CHANGES if c in ch])
+    if "remind_days" in settings:
+        v = int(settings["remind_days"])
+        if not 0 <= v <= 30:
+            raise ValueError("remind_days must be in 0..30")
+        out["remind_days"] = v
+    now = _now()
+    conn.execute("INSERT OR IGNORE INTO saved_alerts (user_id, created_at, updated_at) VALUES (?, ?, ?)",
+                 (user_id, now, now))
+    if out:
+        conn.execute(f"UPDATE saved_alerts SET {', '.join(f'{k} = ?' for k in out)}, updated_at = ? WHERE user_id = ?",
+                     (*out.values(), now, user_id))
+    conn.commit()
+    return get_saved_alert(conn, user_id)
+
+
+def active_saved_alerts(conn: sqlite3.Connection) -> list[dict]:
+    """Every saved alert that sends email, with its owner's email and email preferences."""
+    rows = conn.execute(
+        "SELECT a.*, u.email, u.display_name, u.email_prefs_json FROM saved_alerts a JOIN users u USING (user_id)"
+        " WHERE a.frequency != 'off' AND u.is_active = 1 AND u.email_notifications = 1").fetchall()
+    out = []
+    for r in rows:
+        d = _alert_row(r)
+        d["prefs"] = email_prefs_of(d.pop("email_prefs_json"))
+        out.append(d)
+    return out
+
+
+def saved_for_alert(conn: sqlite3.Connection, user_id: str) -> list[dict]:
+    """The user's saved licitaciones with the state last reported (else the one saved)."""
+    rows = conn.execute(
+        "SELECT item_id, syndication_id, title, snapshot_json, seen_json FROM saved_items"
+        " WHERE user_id = ? AND removed_at IS NULL ORDER BY saved_at DESC", (user_id,)).fetchall()
+    out = []
+    for r in rows:
+        snap = json.loads(r["snapshot_json"] or "null") or {}
+        seen = json.loads(r["seen_json"] or "null")
+        out.append({"item_id": r["item_id"], "syndication_id": r["syndication_id"], "title": r["title"],
+                    "snapshot": snap, "seen": seen if seen is not None else snap})
+    return out
+
+
+def set_seen(conn: sqlite3.Connection, user_id: str, rows: list[tuple[str, dict, dict]]) -> None:
+    """Record (item_id, seen, fresh snapshot) for saved items after an alert run."""
+    conn.executemany(
+        "UPDATE saved_items SET seen_json = ?, snapshot_json = ? WHERE user_id = ? AND item_id = ?",
+        [(json.dumps(seen, ensure_ascii=False), json.dumps(snap, ensure_ascii=False), user_id, i)
+         for i, seen, snap in rows])
+    conn.commit()
+
+
+def mark_alert_run(conn: sqlite3.Connection, user_id: str, *, emailed: bool, when: str | None = None) -> None:
+    when = when or _now()
+    if emailed:
+        conn.execute("UPDATE saved_alerts SET last_sent_at = ?, last_run_at = ? WHERE user_id = ?", (when, when, user_id))
+    else:
+        conn.execute("UPDATE saved_alerts SET last_run_at = ? WHERE user_id = ?", (when, user_id))
     conn.commit()

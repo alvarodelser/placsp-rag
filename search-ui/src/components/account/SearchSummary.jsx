@@ -9,10 +9,10 @@ export default function SearchSummary({ state }) {
   const filters = state?.filters || { groups: [] }
   const terms = (state?.terms || []).filter((t) => t.text?.trim())
   return (
-    <div className="ss">
+    <div className="crit">
       {terms.length > 0 && (
-        <div className="ss-row">
-          <span className="ss-cat">Términos</span>
+        <div className="crit-row">
+          <span className="crit-cat">Términos</span>
           {terms.map((t, i) => <span className="ss-chip term" key={i}>{TARGET_LABEL[t.target] || ''}{t.text}</span>)}
         </div>
       )}
@@ -22,19 +22,19 @@ export default function SearchSummary({ state }) {
         const months = groupMonths(g, filters)
         if (!cats.length && !months) return null
         return (
-          <div className={`ss-cond${g.negate ? ' neg' : ''}`} key={gi} style={{ '--g': groupColor(gi, filters.groups) }}>
-            {groupJoin(g, gi) && <span className="ss-or">{groupJoin(g, gi)}</span>}
+          <div className={`crit-cond${g.negate ? ' neg' : ''}`} key={gi} style={{ '--g': groupColor(gi, filters.groups) }}>
+            {groupJoin(g, gi) && <span className="crit-or">{groupJoin(g, gi)}</span>}
             {cats.map((cat) => (
-              <div className="ss-row" key={cat}>
-                <span className="ss-cat">{CRITERION_LABELS[cat]}</span>
+              <div className="crit-row" key={cat}>
+                <span className="crit-cat">{CRITERION_LABELS[cat]}</span>
                 {items[cat].slice(0, MAX_CHIPS).map((e) => (
                   <span className={`ss-chip${g.soft?.[cat] != null ? ' soft' : ''}`} key={String(e.value)}>{labelFor(e)}</span>
                 ))}
-                {items[cat].length > MAX_CHIPS && <span className="ss-more">+{items[cat].length - MAX_CHIPS}</span>}
+                {items[cat].length > MAX_CHIPS && <span className="crit-more">+{items[cat].length - MAX_CHIPS}</span>}
               </div>
             ))}
             {months > 0 && (
-              <div className="ss-row"><span className="ss-cat">Actualizados</span>
+              <div className="crit-row"><span className="crit-cat">Actualizados</span>
                 <span className="ss-chip">últimos {freshnessLabel(months)}</span></div>
             )}
           </div>

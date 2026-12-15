@@ -12,12 +12,15 @@ vi.mock('../../AuthContext.jsx', () => ({
 const { default: SaveSearchModal } = await import('./SaveSearchModal.jsx')
 const { default: SubscriptionsPage } = await import('./SubscriptionsPage.jsx')
 const { default: SavedPage } = await import('./SavedPage.jsx')
+const { default: EmailsPage } = await import('./EmailsPage.jsx')
+const { isLicitacion, licitacionId } = await import('../licitacion/route.js')
 
 function mockFetch(routes) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
     const key = `${init.method || 'GET'} ${String(url).replace(/^.*\/api/, '/api').split('?')[0]}`
     const body = typeof routes === 'function' ? routes(key, init) : routes[key]
-    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body ?? {}) })
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body ?? {}),
+      text: () => Promise.resolve(String(body ?? '')), headers: { get: () => '1' } })
   })
 }
 
@@ -31,7 +34,7 @@ describe('schedule helpers', () => {
     expect(scheduleText({ ...DEFAULT_SCHEDULE, frequency: 'off' })).toMatch(/sin emails/)
   })
   it('names a search after its terms, else its criteria', () => {
-    expect(defaultName(EMPTY, [{ text: 'limpieza', target: 'all' }])).toBe('«limpieza»')
+    expect(defaultName(EMPTY, [{ text: 'limpieza', target: 'all' }])).toBe('limpieza')
     expect(defaultName(EMPTY, [])).toBe('Mi búsqueda')
     expect(defaultName({ ...EMPTY, groups: [{ ...EMPTY_GROUP, budget_min: '1000' }] }, [])).toMatch(/1000/)
   })
@@ -66,7 +69,7 @@ describe('SaveSearchModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await screen.findByText(/guardada/)
     const body = JSON.parse(f.mock.calls.find(([u]) => String(u).includes('/searches'))[1].body)
-    expect(body.name).toBe('«obras»')
+    expect(body.name).toBe('obras')
     expect(body.frequency).toBe('daily')
     expect(body.state.terms).toEqual([{ text: 'obras', target: 'all' }])
     expect(JSON.parse(body.params.terms)).toEqual([{ text: 'obras', target: 'all' }])
@@ -84,7 +87,7 @@ describe('SubscriptionsPage', () => {
   it('explains how to add one when there are none', async () => {
     mockFetch({ 'GET /api/users/me/searches': { items: [], email_configured: true } })
     render(<SubscriptionsPage onOpenSearch={() => {}} />)
-    expect(await screen.findByText(/Aún no tienes búsquedas guardadas/)).toBeInTheDocument()
+    expect(await screen.findByText(/Aún no tienes suscripciones/)).toBeInTheDocument()
   })
 
   it('lists, pauses and reopens a subscription', async () => {
@@ -97,19 +100,26 @@ describe('SubscriptionsPage', () => {
     render(<SubscriptionsPage onOpenSearch={open} />)
     expect(await screen.findByText('Obras Madrid')).toBeInTheDocument()
     expect(screen.getByText('Cada lunes a las 08:00')).toBeInTheDocument()
-    expect(screen.getByText(/no está configurado/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Enviar ahora/ })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: /Activa/ }))
-    await screen.findByRole('button', { name: /Pausada/ })
+    expect(screen.getByText(/no está disponible/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Enviar ahora/ })).not.toBeInTheDocument()
+    const sw = screen.getByRole('switch', { name: 'Emails' })
+    expect(sw).toBeChecked()
+    fireEvent.click(sw)
+    await waitFor(() => expect(sw).not.toBeChecked())
     expect(JSON.parse(f.mock.calls.find(([, i]) => i?.method === 'PATCH')[1].body)).toEqual({ frequency: 'off' })
     fireEvent.click(screen.getByRole('button', { name: /Abrir en la búsqueda/ }))
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }))
   })
 })
 
+const ALERT = { frequency: 'off', weekday: 0, month_day: 1, hour: 8, changes: ['status', 'deadline', 'award', 'amount'], remind_days: 3 }
+const PREFS = { layout: 'compact', links: 'app', fields: ['status', 'amount'], criteria: false }
+const SETTINGS = { prefs: PREFS, saved_alert: ALERT, email_configured: true }
+
 describe('SavedPage', () => {
   it('shows saved licitaciones with their snapshot and removes one', async () => {
     const f = mockFetch({
+      'GET /api/users/me/emails': SETTINGS,
       'GET /api/users/me/saved': { total: 2, items: [
         { item_id: 'a', syndication_id: 'S1', title: 'Limpieza colegios', saved_at: '2026-11-01T00:00:00Z',
           snapshot: { contracting_authority: 'Ayto. Soria', budget_amount: 12000, status_label: 'En plazo' } },
@@ -119,11 +129,55 @@ describe('SavedPage', () => {
     render(<SavedPage />)
     expect(await screen.findByText('Limpieza colegios')).toBeInTheDocument()
     expect(screen.getByText('Ayto. Soria')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /Análisis IA/ })[0]).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Filtrar guardadas'), { target: { value: 'puente' } })
     expect(screen.queryByText('Limpieza colegios')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Quitar/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar de guardadas' }))
     await waitFor(() => expect(f.mock.calls.some(([u, i]) => i?.method === 'DELETE' && String(u).endsWith('/saved/b'))).toBe(true))
     expect(screen.queryByText('Obras puente')).not.toBeInTheDocument()
+  })
+})
+
+describe('Saved alert', () => {
+  it('turns the alert on with the default schedule', async () => {
+    const f = mockFetch((key, init) => {
+      if (key === 'GET /api/users/me/saved') return { total: 1, items: [{ item_id: 'a', title: 'Limpieza', snapshot: {} }] }
+      if (key === 'GET /api/users/me/emails') return SETTINGS
+      if (key === 'PATCH /api/users/me/emails') return { ...SETTINGS, saved_alert: { ...ALERT, ...JSON.parse(init.body).saved_alert } }
+      return {}
+    })
+    render(<SavedPage />)
+    const sw = await screen.findByRole('switch', { name: 'Avisos por email' })
+    expect(sw).not.toBeChecked()
+    fireEvent.click(sw)
+    await screen.findByText('Cada lunes a las 08:00')
+    expect(JSON.parse(f.mock.calls.find(([, i]) => i?.method === 'PATCH')[1].body)).toEqual({ saved_alert: { frequency: 'weekly' } })
+    expect(screen.getByText('Cualquier cambio')).toBeInTheDocument()
+  })
+})
+
+describe('EmailsPage', () => {
+  it('saves the whole format and previews it', async () => {
+    const f = mockFetch((key, init) => {
+      if (key === 'GET /api/users/me/emails') return SETTINGS
+      if (key === 'PATCH /api/users/me/emails') return { ...SETTINGS, prefs: JSON.parse(init.body).prefs }
+      if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
+      return {}
+    })
+    render(<EmailsPage />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'PLACSP' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Lugar' }))
+    await screen.findByText('Guardado', {}, { timeout: 2000 })
+    const patches = f.mock.calls.filter(([, i]) => i?.method === 'PATCH').map(([, i]) => JSON.parse(i.body).prefs)
+    expect(patches.at(-1)).toEqual({ ...PREFS, links: 'placsp', fields: ['status', 'amount', 'place'] })
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('/emails/preview') && String(u).includes('placsp'))).toBe(true))
+    expect(screen.getByText('Con datos de ejemplo')).toBeInTheDocument()
+  })
+})
+
+describe('licitación route', () => {
+  it('reads the id', () => {
+    expect(isLicitacion('#/licitacion/abc-1')).toBe(true)
+    expect(isLicitacion('#/cuenta')).toBe(false)
+    expect(licitacionId('#/licitacion/abc-1?x=1')).toBe('abc-1')
   })
 })

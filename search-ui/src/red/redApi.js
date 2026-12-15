@@ -33,3 +33,6 @@ export const find = (filter, limit = 50, signal) => req('/find', { body: { filte
 // Whether a Cypher condition can go in a filter: {ok: true, where} | {ok: false, message}
 export const check = (where, signal) => req('/check', { body: { where }, signal })
 export const nl = (text, signal) => req('/nl', { body: { text, run: true, limit: 50 }, signal })
+// What the side panel says about one node (contract | authority | company), whatever is drawn of it:
+// search-api/graph_api.py `details`.
+export const details = (kind, id, signal) => req('/details', { params: { kind, id }, signal })

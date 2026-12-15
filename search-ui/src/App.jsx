@@ -14,6 +14,8 @@ import Pager from './components/Pager.jsx'
 import AuthPage from './components/AuthPage.jsx'
 import UserMenu from './components/UserMenu.jsx'
 import AccountApp from './components/account/AccountApp.jsx'
+import LicitacionPage from './components/licitacion/LicitacionPage.jsx'
+import { isLicitacion, licitacionId } from './components/licitacion/route.js'
 import SaveSearchModal from './components/account/SaveSearchModal.jsx'
 import { isAccount, accountTab, goSearch } from './components/account/route.js'
 import { useAuth } from './AuthContext.jsx'
@@ -144,7 +146,7 @@ export default function App() {
   }, [user])
 
   // The network changed the filter: the search follows when it is shown again.
-  const onSearchPage = !red && !isPilot(hash) && !isAccount(hash)
+  const onSearchPage = !red && !isPilot(hash) && !isAccount(hash) && !isLicitacion(hash)
   const appliedKey = JSON.stringify(applied)
   useEffect(() => {
     if (!user || !onSearchPage || !didRun.current || appliedKey === ranKey.current) return
@@ -193,7 +195,7 @@ export default function App() {
 
   // What the guide (guide/tutorials.js) reads to follow the reader through a tutorial, and does for them.
   useGuideBridge({
-    page: isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : red ? 'red' : 'search',
+    page: isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : isLicitacion(hash) ? 'licitacion' : red ? 'red' : 'search',
     term: term.text, status: state.status,
     total: state.data?.total ?? null, totalExact: state.data?.total_exact !== false,
     nResults: state.data?.results?.length || 0, savedCount: savedIds.size,
@@ -219,6 +221,7 @@ export default function App() {
   if (user === null) {
     return <AuthPage />
   }
+  if (isLicitacion(hash)) return <LicitacionPage id={licitacionId(hash)} />
   const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
   const network = seenRed && (
     <div hidden={!red || page !== 'search'}>
@@ -308,7 +311,7 @@ export default function App() {
                   )}
                   </span>
                   <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
-                    title="Guarda esta búsqueda y sus filtros y recibe por email las licitaciones nuevas">
+                    title="Recibe por email las licitaciones nuevas de esta búsqueda">
                     <BellPlus size={15} /> Guardar búsqueda
                   </button>
                 </div>
@@ -320,6 +323,7 @@ export default function App() {
                         key={resultId(r)}
                         r={r}
                         showGroup={multiGroup}
+                        groups={filters.groups}
                         saved={savedIds.has(resultId(r))}
                         onToggleSave={() => toggleSave(r)}
                       />

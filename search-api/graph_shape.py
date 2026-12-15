@@ -235,3 +235,43 @@ def add_dealt(g: Graph, center: str, center_kind: str, rows: list[dict]) -> None
         g.edge(src, dst, "DEALT")
         g.edges[(src, dst, "DEALT")].update(contracts=r.get("contracts") or 0, won=r.get("won") or 0,
                                             amount=r.get("amount"), last=iso(r.get("last")))
+
+
+# ── A node's details (the explorer's side panel) ─────────────────────────────
+
+def top(rows: list[dict], key: str = "amount", n: int = 5, id_field: str = "id") -> list[dict]:
+    """The `n` rows with the most `key` (None counts as 0), rows without an id dropped, then by name."""
+    rows = [r for r in rows or [] if r.get(id_field)]
+    return sorted(rows, key=lambda r: (-(r.get(key) or 0), str(r.get("name") or "")))[:n]
+
+
+def cpv_divisions(rows: list[dict], n: int = 5) -> list[dict]:
+    """[{code: 8-digit CPV, n}] by CPV division (first two digits), most first: {code: "90000000", n}."""
+    out: dict[str, int] = {}
+    for r in rows or []:
+        code = str(r.get("code") or "")
+        if len(code) >= 2 and code[:2].isdigit():
+            div = code[:2] + "000000"
+            out[div] = out.get(div, 0) + int(r.get("n") or 0)
+    return [{"code": c, "n": k} for c, k in sorted(out.items(), key=lambda x: (-x[1], x[0]))[:n]]
+
+
+def contract_details(ct: dict, au: dict | None, nuts: list, lots: list[dict], bidders: list) -> dict:
+    """A contract as the panel shows it: its facts, authority, place, CPVs and each lot with its winners."""
+    lots = sorted([lo for lo in lots or [] if lo and lo.get("lot_key")], key=lambda lo: lo["lot_key"])
+    cpv = sorted({c for lo in lots for c in (lo.get("cpv") or []) if c})
+    return {
+        "kind": "contract", "id": ct.get("syndication_id"), "name": ct.get("title") or ct.get("expediente"),
+        "expediente": ct.get("expediente"), "status_code": ct.get("status_code"), "result_code": ct.get("result_code"),
+        "contract_type_code": ct.get("contract_type_code"), "procedure_code": ct.get("procedure_code"),
+        "budget_amount": ct.get("budget_amount"), "estimated_value": ct.get("estimated_value"),
+        "publication_date": ct.get("publication_date"), "award_date": ct.get("award_date"),
+        "authority": {"id": au.get("id"), "name": au.get("name"), "org_top_level": au.get("org_top_level")} if au else None,
+        "nuts": sorted(c for c in nuts or [] if c), "cpv": cpv,
+        "awarded": sum((w.get("amount") or 0) for lo in lots for w in lo.get("winners") or []) or None,
+        "n_bidders": len({b for b in bidders or [] if b}),
+        "lots": [{"key": lo["lot_key"], "name": lo.get("name"), "amount": lo.get("amount"), "award_date": lo.get("award_date"),
+                  "n_bids": lo.get("n_bids"), "sme_awarded": lo.get("sme_awarded"),
+                  "lower_tender_amount": lo.get("lower_tender_amount"), "higher_tender_amount": lo.get("higher_tender_amount"),
+                  "winners": top(lo.get("winners") or [], n=50, id_field="nif")} for lo in lots],
+    }

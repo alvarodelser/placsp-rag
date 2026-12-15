@@ -216,7 +216,7 @@ export const emailPreviewUrl = (id) => `${BASE}/api/users/me/searches/${id}/emai
 /** Searches to suggest to the signed-in user, from their company (search-api/suggestions.py):
  *  {status: 'ready'|'pending', generic, company, searches: [{text, why}], filter_examples, province}. */
 export const mySuggestions = () => call('GET', '/api/users/me/suggestions')
-// What the user has seen of the guide (tutorials, hints) and its settings: search-ui/src/guide.
+// What the user has seen of the guide (tutorials) and its settings: search-ui/src/guide.
 export const getGuide = () => call('GET', '/api/users/me/guide')
 export const putGuide = (state) => call('PUT', '/api/users/me/guide', { state })
 
@@ -226,3 +226,25 @@ export async function checkInvite(code) {
   if (!r.ok) throw new Error(r.statusText || 'request failed')
   return r.json()
 }
+
+
+// ── Emails: how they look, and the saved-licitaciones alert ────────────────
+
+export const getEmailSettings = () => call('GET', '/api/users/me/emails')
+export const updateEmailSettings = (patch) => call('PATCH', '/api/users/me/emails', patch)
+export const sendSavedAlertNow = () => call('POST', '/api/users/me/saved-alert/send')
+
+/** An email as it looks with these preferences: {html, sample} (sample: its content is an example). */
+export async function fetchEmailPreview(kind, prefs) {
+  const q = buildQuery({ kind, prefs: prefs ? JSON.stringify(prefs) : undefined })
+  const r = await fetch(`${BASE}/api/users/me/emails/preview?${q}`, { credentials: 'include' })
+  if (!r.ok) throw new Error(r.statusText || 'preview failed')
+  return { html: await r.text(), sample: r.headers.get('X-Email-Sample') === '1' }
+}
+
+// ── One licitación (#/licitacion/<id>, where email links land) ─────────────
+
+/** {doc, pliego, award, pilot}: id is the index id or the syndication_id. */
+export const getLicitacion = (id) => call('GET', `/api/licitacion/${encodeURIComponent(id)}`)
+export const getSimilar = (id, { open = false, limit = 6 } = {}) =>
+  call('GET', `/api/licitacion/${encodeURIComponent(id)}/similar?${buildQuery({ open: open || undefined, limit })}`)

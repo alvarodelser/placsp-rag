@@ -241,23 +241,39 @@ def test_render_escapes_html():
     assert "<script>" not in html_doc and "&lt;b&gt;" in html_doc and "2 más" in html_doc
 
 
-def test_render_splits_new_and_updated_and_flags_deadlines():
+def test_render_lists_new_then_updated_and_flags_deadlines():
     s = sub(name="Obras", user_id="u1", state={"summary": ["Términos: «obras»"]})
     items = [
         {"_id": "a", "title": "Nueva", "publication_date": "2026-12-02T00:00:00Z",
-         "submission_deadline": "2026-12-05T00:00:00Z", "budget_amount": 245000},
+         "submission_deadline": "2026-12-05T00:00:00Z", "budget_amount": 245000, "source_url": "https://placsp/a"},
         {"_id": "b", "title": "Vieja", "publication_date": "2026-10-01T00:00:00Z",
          "adjudicatario": "ACME SL", "awarded_amount": 1000},
     ]
-    subject, text, html_doc = digest.render(
-        s, {"items": items, "total": 2, "new_total": 1, "since": "2026-12-01"},
-        "https://x.es/placsprag", now=utc("2026-12-02T10:00:00"))
+    found = {"items": items, "total": 2, "new_total": 1, "since": "2026-12-01"}
+    subject, text, html_doc = digest.render(s, found, "https://x.es/placsprag", now=utc("2026-12-02T10:00:00"))
     assert subject == "2 novedades · Obras"
-    assert "Nuevas publicaciones (1)" in html_doc and "Actualizadas (1)" in html_doc
-    assert "Cierra en 3 días" in html_doc and "245.000\u00a0€" in html_doc and "Adjudicada a <b>ACME SL</b>" in html_doc
-    assert "Términos: «obras»" in html_doc and "Términos: «obras»" in text
+    assert "1 nueva · 1 actualizada desde el 1 dic 2026" in html_doc
+    assert html_doc.index("Nueva") < html_doc.index("Vieja") and ">Actualizada<" in html_doc
+    assert "Cierra en 3 días" in html_doc and "245.000\u00a0€" in html_doc and "Adjudicada a ACME SL por 1.000\u00a0€" in html_doc
+    assert "Términos" not in html_doc                     # criteria are off by default
+    assert "https://x.es/placsprag/#/licitacion/a" in html_doc   # links go to our page by default
     assert "https://x.es/placsprag/#/cuenta/suscripciones?abrir=1" in html_doc
     assert "https://x.es/placsprag/api/unsubscribe?t=" in text
+
+
+def test_render_follows_email_prefs():
+    s = sub(name="Obras", state={"summary": ["Términos: «obras»"]})
+    items = [{"_id": "a", "title": "Nueva", "source_url": "https://placsp/a", "contracting_authority": "Ayto X",
+              "budget_amount": 1000, "nuts_label": "Soria", "status_label": "En plazo"}]
+    found = {"items": items, "total": 1, "since": "2026-12-01"}
+    prefs = {"layout": "detailed", "links": "placsp", "fields": ["place"], "criteria": True}
+    _, text, html_doc = digest.render(s, found, "https://x.es", now=utc("2026-12-02T10:00:00"), prefs=prefs)
+    assert 'href="https://placsp/a"' in html_doc and "#/licitacion/a" not in html_doc
+    body = html_doc.split("</div>", 1)[1]                # past the inbox preview line
+    assert "Soria" in body and "Ayto X" not in body and "1.000" not in body and "En plazo" not in body
+    assert "Términos: «obras»" in html_doc and "Términos: «obras»" in text
+    # links to our page fall back to PLACSP when the app URL is not configured
+    assert digest.item_url({"_id": "a", "source_url": "https://placsp/a"}, {"links": "app"}, "") == "https://placsp/a"
 
 
 def test_subjects():
@@ -296,3 +312,127 @@ def test_email_preview_endpoint(env, monkeypatch):
     r = client.get(f"/api/users/me/searches/{sid}/email")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "Contrato a" in r.text and "Limpieza Madrid" in r.text
+
+
+# ── Email preferences ──────────────────────────────────────────────────────
+
+def test_email_settings_endpoints(env):
+    client, _, _ = env
+    got = client.get("/api/users/me/emails").json()
+    assert got["prefs"] == users.DEFAULT_EMAIL_PREFS and got["saved_alert"]["frequency"] == "off"
+    r = client.patch("/api/users/me/emails", json={"prefs": {"layout": "detailed", "fields": ["deadline", "status"]},
+                                                  "saved_alert": {"frequency": "daily", "hour": 9, "changes": ["status"], "remind_days": 7}})
+    assert r.status_code == 200
+    assert r.json()["prefs"]["layout"] == "detailed" and r.json()["prefs"]["fields"] == ["status", "deadline"]
+    a = r.json()["saved_alert"]
+    assert a["frequency"] == "daily" and a["changes"] == ["status"] and a["remind_days"] == 7 and a["next_send_at"]
+    assert client.patch("/api/users/me/emails", json={"prefs": {"links": "nope"}}).status_code == 422
+    assert client.patch("/api/users/me/emails", json={"saved_alert": {"changes": ["x"]}}).status_code == 422
+
+
+def test_email_format_preview(env):
+    client, _, _ = env
+    r = client.get("/api/users/me/emails/preview", params={"kind": "search", "prefs": json.dumps({"links": "placsp"})})
+    assert r.status_code == 200 and r.headers["x-email-sample"] == "1" and "Servicio de limpieza" in r.text
+    r = client.get("/api/users/me/emails/preview", params={"kind": "saved"})
+    assert "Tus licitaciones guardadas" in r.text and "Adjudicada" in r.text
+    assert client.get("/api/users/me/emails/preview", params={"prefs": "{bad"}).status_code == 422
+
+
+def test_licitacion_by_index_id_or_syndication_id(env, monkeypatch):
+    client, _, api = env
+    import uuid
+    sid = "https://contrataciondelestado.es/sindicacion/licitacionesPerfilContratante/123"
+    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://placsp.id/{sid}"))   # as placsp.storage.upserter.object_uuid
+    assert api._doc_uuid(sid) == uid and api._doc_uuid(uid.upper()) == uid
+    asked = []
+    monkeypatch.setattr(api, "_doc_full", lambda u: asked.append(u) or ({"_id": u, "syndication_id": sid, "title": "X"} if u == uid else None))
+    monkeypatch.setattr(api, "_pliego_or_none", lambda s: {"criterios_adjudicacion": []})
+    monkeypatch.setattr(api, "_graph_or_none", lambda s: None)
+    monkeypatch.setattr(api, "_pilot_or_none", lambda s: {"id": s, "documents": 4})
+    from urllib.parse import quote
+    r = client.get(f"/api/licitacion/{quote(sid, safe='')}")
+    assert r.status_code == 200 and r.json()["doc"]["title"] == "X"
+    assert r.json()["pilot"] == {"id": sid, "documents": 4} and r.json()["award"] is None
+    assert client.get(f"/api/licitacion/{uid}").status_code == 200
+    assert client.get("/api/licitacion/otra").status_code == 404
+
+
+def test_similar_leaves_itself_out_and_can_keep_open_ones(env, monkeypatch):
+    client, _, api = env
+    seen = []
+    monkeypatch.setattr(api, "_run_get", lambda gql: seen.append(gql) or ([{"_id": "b", "title": "B", "content": "long"}], None))
+    uid = "0b6e7f5e-1d2c-5a3b-9c4d-1e2f3a4b5c6d"
+    r = client.get(f"/api/licitacion/{uid}/similar", params={"open": "true", "limit": 3})
+    assert r.json() == {"results": [{"_id": "b", "title": "B"}]}
+    assert f'nearObject: {{ id: "{uid}" }}' in seen[0] and "NotEqual" in seen[0] and '"PUB"' in seen[0] and "limit: 3" in seen[0]
+
+
+# ── Saved alerts ───────────────────────────────────────────────────────────
+
+def test_changes_compares_only_watched_fields():
+    before = {"status_label": "En plazo", "budget_amount": 1000, "submission_deadline": "2026-12-10T00:00:00Z"}
+    after = {"status_label": "Resuelta", "budget_amount": 1000.0, "submission_deadline": "2026-12-20",
+             "adjudicatario": "ACME SL"}
+    got = {c["field"]: (c["before"], c["after"]) for c in digest.changes(before, after, ["status", "deadline", "award", "amount"])}
+    assert got == {"status_label": ("En plazo", "Resuelta"), "submission_deadline": ("10 dic 2026", "20 dic 2026"),
+                   "adjudicatario": ("—", "ACME SL")}
+    assert [c["field"] for c in digest.changes(before, after, ["status"])] == ["status_label"]
+    assert digest.changes(before, {}, ["status", "amount"]) == []     # a field gone is not a change
+
+
+@pytest.fixture
+def saved(conn):
+    uid = conn.execute("SELECT user_id FROM users").fetchone()[0]
+    users.save_item(conn, user_id=uid, item_id="a", title="Limpieza",
+                    snapshot={"status_label": "En plazo", "submission_deadline": "2026-12-30"})
+    users.save_item(conn, user_id=uid, item_id="b", title="Obras",
+                    snapshot={"status_label": "En plazo", "submission_deadline": "2026-12-04"})
+    users.set_saved_alert(conn, uid, {"frequency": "daily", "remind_days": 3})
+    conn.execute("UPDATE saved_alerts SET created_at = '2026-01-01T00:00:00+00:00'")
+    conn.commit()
+    return conn, uid
+
+
+def test_saved_alert_reports_each_change_and_reminder_once(saved):
+    conn, uid = saved
+    docs = {"a": {"title": "Limpieza", "status_label": "Resuelta", "submission_deadline": "2026-12-30", "source_url": "https://p/a"},
+            "b": {"title": "Obras", "status_label": "En plazo", "submission_deadline": "2026-12-04"}}
+    fetch = lambda ids: {i: {**docs[i], "_id": i} for i in ids if i in docs}
+    sent = []
+    send = lambda to, subject, text, html, headers=None: sent.append((subject, text, headers))
+    out = digest.run_due(conn, lambda **kw: {"results": []}, send, utc("2026-12-02T07:30:00"), fetch_fn=fetch)
+    assert {"saved_alert": uid, "sent": True, "changes": 2} in out
+    subject, text, headers = sent[0]
+    assert subject == "1 cambio y 1 cierre próximo · Licitaciones guardadas"
+    assert "Estado: En plazo → Resuelta" in text and "Cierra en 2 días" in text
+    # the next day: nothing new to tell
+    sent.clear()
+    out = digest.run_due(conn, lambda **kw: {"results": []}, send, utc("2026-12-03T07:30:00"), fetch_fn=fetch)
+    assert {"saved_alert": uid, "sent": False, "changes": 0} in out and sent == []
+    # the saved list shows the fresh state
+    assert users.list_saved(conn, uid)[-1]["snapshot"]["status_label"] in ("Resuelta", "En plazo")
+    assert {i["item_id"]: i["snapshot"]["status_label"] for i in users.list_saved(conn, uid)}["a"] == "Resuelta"
+
+
+def test_saved_alert_off_or_notifications_off_sends_nothing(saved):
+    conn, uid = saved
+    fetch = lambda ids: {i: {"_id": i, "status_label": "Anulada"} for i in ids}
+    users.update_profile(conn, uid, email_notifications=False)
+    assert digest.run_due(conn, lambda **kw: {"results": []}, lambda *a, **k: None,
+                          utc("2026-12-02T07:30:00"), fetch_fn=fetch) == []
+    users.update_profile(conn, uid, email_notifications=True)
+    users.set_saved_alert(conn, uid, {"frequency": "off"})
+    assert not any("saved_alert" in x for x in digest.run_due(
+        conn, lambda **kw: {"results": []}, lambda *a, **k: None, utc("2026-12-03T07:30:00"), fetch_fn=fetch))
+
+
+def test_saved_alert_unsubscribe_link(env):
+    client, db, _ = env
+    client.patch("/api/users/me/emails", json={"saved_alert": {"frequency": "weekly"}})
+    uid = client.get("/api/auth/me").json()["user_id"]
+    token = digest.unsubscribe_token({"user_id": uid, "id": 0})
+    anon = TestClient(client.app)
+    assert "licitaciones guardadas" in anon.get(f"/api/unsubscribe?t={token}").text
+    assert "Hecho" in anon.post(f"/api/unsubscribe?t={token}").text
+    assert client.get("/api/users/me/emails").json()["saved_alert"]["frequency"] == "off"

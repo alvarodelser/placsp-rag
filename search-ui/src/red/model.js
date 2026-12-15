@@ -19,17 +19,17 @@ export const KIND = {
 const DARK = '#475569', GREY = '#94a3b8', LIGHT = '#cbd5e1'
 const DASH = [5, 4]
 export const OUTCOME = {
-  won: { es: 'Adjudicataria', color: DARK, width: 2.2 },
-  lost: { es: 'No adjudicataria', color: GREY, width: 1.2, dash: DASH },
-  excluded: { es: 'Excluida', color: GREY, width: 1.2, dash: DASH },
-  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.2, dash: DASH },
+  won: { es: 'Adjudicataria', color: DARK, width: 2.6 },
+  lost: { es: 'No adjudicataria', color: GREY, width: 1.6, dash: DASH },
+  excluded: { es: 'Excluida', color: GREY, width: 1.6, dash: DASH },
+  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.6, dash: DASH },
 }
-export const LINK = { color: LIGHT, width: 0.8 }   // tendered, has-lot
-export const dealtWidth = (contracts) => Math.min(6, 0.8 + 0.7 * Math.log2(1 + (contracts || 1)))
+export const LINK = { color: LIGHT, width: 1.4 }   // tendered, has-lot
+export const dealtWidth = (contracts) => Math.min(7, 1.4 + 0.8 * Math.log2(1 + (contracts || 1)))
 export function linkStyle(e) {
   if (e.rel === 'PARTICIPATED') return OUTCOME[e.outcome] || OUTCOME.unknown
   if (e.rel === 'DEALT') return e.won > 0 ? { color: DARK, width: dealtWidth(e.contracts) } : { color: GREY, width: dealtWidth(e.contracts), dash: DASH }
-  if (e.rel === 'MORE') return { color: GREY, width: 1, dash: [1.5, 3] }
+  if (e.rel === 'MORE') return { color: GREY, width: 1.4, dash: [1.5, 3] }
   return LINK
 }
 
@@ -125,7 +125,8 @@ export function nodeSummary(n, graph) {
   }
   if (n.kind === 'authority') return `${k} · ${ns.filter((x) => x.node.kind === 'contract').length} contratos en la red`
   if (n.kind === 'contract') {
-    const bidders = ns.filter((x) => x.node.kind === 'company').length
+    const lots = ns.filter((x) => x.node.kind === 'lot').map((x) => x.node.id)
+    const bidders = new Set([...ns, ...lots.flatMap((id) => neighbours(graph, id))].filter((x) => x.node.kind === 'company').map((x) => x.node.id)).size
     return `${k} · ${bidders} empresa${bidders === 1 ? '' : 's'}`
   }
   return k
@@ -194,7 +195,17 @@ export function display(graph, loads, opts = {}) {
   const ids = new Set(nodes.map((n) => n.id))
   const c = clusters(graph, loads, opts)
   const on = c.nodes.filter((n) => ids.has(n.parent))                         // a hidden node's cluster hides with it
-  return { ...graph, nodes: [...nodes, ...on], edges: [...graph.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)), ...c.edges.filter((e) => ids.has(e.src))] }
+  const edges = onLots(graph.edges.filter((e) => ids.has(e.src) && ids.has(e.dst)))
+  return { ...graph, nodes: [...nodes, ...on], edges: [...edges, ...c.edges.filter((e) => ids.has(e.src))] }
+}
+
+// Once a contract's lots are drawn, a company that took part in one of them hangs from that lot, not from
+// the contract too (an earlier page, which had no lots, joined it to the contract).
+export function onLots(edges) {
+  const lotOf = new Map(edges.filter((e) => e.rel === 'HAS_LOT').map((e) => [e.dst, e.src]))
+  if (!lotOf.size) return edges
+  const viaLot = new Set(edges.filter((e) => e.rel === 'PARTICIPATED' && lotOf.has(e.dst)).map((e) => `${e.src}|${lotOf.get(e.dst)}`))
+  return edges.filter((e) => !(e.rel === 'PARTICIPATED' && viaLot.has(`${e.src}|${e.dst}`)))
 }
 
 // The items a cluster let out that are new to the graph remember it: the canvas lays them out as its petals.

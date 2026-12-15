@@ -37,7 +37,7 @@ export function formatDate(iso) {
 /** A readable name for the search: its terms, else its first criteria. */
 export function defaultName(filters, terms = []) {
   const t = terms.map((x) => x.text.trim()).filter(Boolean)
-  if (t.length) return t.map((x) => `«${x}»`).join(' + ')
+  if (t.length) return t.join(' + ')
   const parts = []
   for (const g of filters.groups || []) {
     for (const e of activeFilterList(g)) {

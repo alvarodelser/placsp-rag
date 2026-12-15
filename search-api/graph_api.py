@@ -315,6 +315,120 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     return g.out(center, **meta)
 
 
+_DETAILS_CONTRACT = """
+MATCH (ct:Contract {syndication_id: $id})
+OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
+OPTIONAL MATCH (ct)-[:LOCATED_IN]->(nu:Nuts)
+WITH ct, head(collect(au)) AS au, collect(DISTINCT nu.code) AS nuts
+CALL {
+  WITH ct
+  OPTIONAL MATCH (ct)-[:HAS_LOT]->(lo:Lot)
+  OPTIONAL MATCH (lo)-[:CLASSIFIED_AS]->(cp:Cpv)
+  WITH lo, collect(DISTINCT cp.code) AS cpv
+  OPTIONAL MATCH (co:Company)-[w:WON]->(lo)
+  WITH lo, cpv, collect(CASE WHEN co IS NULL THEN null
+                        ELSE {nif: co.nif, name: coalesce(co.canonical_name, w.name_display, co.nif), amount: w.amount} END) AS winners
+  RETURN collect(CASE WHEN lo IS NULL THEN null ELSE lo {.*, cpv: cpv, winners: winners} END) AS lots
+}
+CALL {
+  WITH ct
+  OPTIONAL MATCH (a:Company)-[:BID_ON|WON]->(:Lot)<-[:HAS_LOT]-(ct)
+  WITH ct, collect(DISTINCT a.nif) AS on_lots
+  OPTIONAL MATCH (b:Company)-[:BID_ON]->(ct)
+  RETURN on_lots + collect(DISTINCT b.nif) AS bidders
+}
+RETURN ct {.*} AS ct, au {.*} AS au, nuts, lots, bidders
+"""
+_DETAILS_AUTHORITY = """
+MATCH (au:Authority {id: $id})
+CALL {
+  WITH au
+  OPTIONAL MATCH (au)-[:TENDERED]->(ct:Contract)
+  RETURN count(ct) AS contracts, sum(ct.budget_amount) AS budget,
+         min(coalesce(ct.award_date, ct.publication_date)) AS first, max(coalesce(ct.award_date, ct.publication_date)) AS last
+}
+CALL {
+  WITH au
+  OPTIONAL MATCH (au)-[:TENDERED]->(ct:Contract)-[:HAS_LOT]->(lo:Lot)<-[w:WON]-(co:Company)
+  WITH co, count(DISTINCT ct) AS contracts, sum(w.amount) AS amount
+  RETURN collect(CASE WHEN co IS NULL THEN null
+                 ELSE {id: co.nif, name: coalesce(co.canonical_name, co.nif), contracts: contracts, amount: amount} END) AS companies,
+         sum(amount) AS awarded
+}
+CALL {
+  WITH au
+  OPTIONAL MATCH (au)-[:TENDERED]->(ct:Contract)-[:HAS_LOT]->(:Lot)-[:CLASSIFIED_AS]->(cp:Cpv)
+  WITH substring(cp.code, 0, 2) AS div, count(DISTINCT ct) AS n
+  RETURN collect(CASE WHEN div IS NULL THEN null ELSE {code: div, n: n} END) AS cpv
+}
+RETURN au {.*} AS au, contracts, budget, first, last, companies, awarded, cpv
+"""
+_DETAILS_COMPANY = """
+MATCH (co:Company {nif: $id})
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[w:WON]->(lo:Lot)<-[:HAS_LOT]-(ct:Contract)
+  RETURN count(DISTINCT ct) AS won, count(DISTINCT lo) AS lots_won, sum(w.amount) AS awarded,
+         min(coalesce(w.award_date, ct.award_date)) AS first, max(coalesce(w.award_date, ct.award_date)) AS last
+}
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[:BID_ON|WON]->(x)
+  OPTIONAL MATCH (p:Contract)-[:HAS_LOT]->(x)
+  RETURN count(DISTINCT coalesce(p, x)) AS took_part
+}
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[w:WON]->(:Lot)<-[:HAS_LOT]-(ct:Contract)<-[:TENDERED]-(au:Authority)
+  WITH au, count(DISTINCT ct) AS contracts, sum(w.amount) AS amount
+  RETURN collect(CASE WHEN au IS NULL THEN null ELSE {id: au.id, name: au.name, contracts: contracts, amount: amount} END) AS authorities
+}
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[:WON]->(lo:Lot)-[:CLASSIFIED_AS]->(cp:Cpv)
+  WITH substring(cp.code, 0, 2) AS div, count(DISTINCT lo) AS n
+  RETURN collect(CASE WHEN div IS NULL THEN null ELSE {code: div, n: n} END) AS cpv
+}
+RETURN co {.*} AS co, won, lots_won, awarded, first, last, took_part, authorities, cpv
+"""
+
+
+@router.get("/details")
+def details(kind: str = Query(..., pattern="^(contract|authority|company)$"),
+            id: str = Query(..., min_length=1, max_length=300)):
+    """What the explorer's side panel says about one node, whatever is drawn of it.
+    contract: its facts (expediente, type, procedure, status, budget, dates), authority, NUTS, CPVs, how many
+    companies took part, and each lot with its winners. authority: how many contracts, their budget, the
+    amount awarded, first and last date, its top companies (by amount won) and CPV divisions. company: how
+    many contracts it won (and lots) and took part in, the amount won, first and last award, its top
+    authorities and CPV divisions. Tops are the 5 largest, with how many there are in all."""
+    q = {"contract": _DETAILS_CONTRACT, "authority": _DETAILS_AUTHORITY, "company": _DETAILS_COMPANY}[kind]
+    try:
+        with read_session() as s:
+            r = s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), id=id).single()
+    except HTTPException:
+        raise
+    except ClientError as e:
+        raise _client_error(e) from e
+    except Exception as e:  # noqa: BLE001 — a timeout or a driver error
+        raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
+    if not r or r[0] is None:
+        raise HTTPException(404, f"{kind} not in the graph")
+    if kind == "contract":
+        return shape.contract_details(r["ct"], r["au"], r["nuts"], r["lots"], r["bidders"])
+    if kind == "authority":
+        au, companies = r["au"], [c for c in r["companies"] if c]
+        return {"kind": "authority", "id": au.get("id"), "name": au.get("name"), "org_top_level": au.get("org_top_level"),
+                "contracts": r["contracts"], "budget": r["budget"], "awarded": r["awarded"],
+                "first": r["first"], "last": r["last"], "n_companies": len(companies),
+                "top_companies": shape.top(companies), "cpv": shape.cpv_divisions(r["cpv"])}
+    co, authorities = r["co"], [a for a in r["authorities"] if a]
+    return {"kind": "company", "id": co.get("nif"), "name": co.get("canonical_name") or co.get("nif"), "is_ute": co.get("is_ute"),
+            "won": r["won"], "lots_won": r["lots_won"], "took_part": r["took_part"], "awarded": r["awarded"],
+            "first": r["first"], "last": r["last"], "n_authorities": len(authorities),
+            "top_authorities": shape.top(authorities), "cpv": shape.cpv_divisions(r["cpv"])}
+
+
 def _bidders(g, s, sids, mode, keep=None, lots_as_nodes=False):
     """Who took part in the drawn contracts: the companies kept by `mode`, and on each contract how many
     took part and how many of them are left out."""

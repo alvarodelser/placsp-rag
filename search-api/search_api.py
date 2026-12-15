@@ -13,6 +13,7 @@ Env:
 Run:  uvicorn search_api:app --host 0.0.0.0 --port 8092
 """
 import json
+import re
 import os
 from html import escape as html_escape
 import sqlite3
@@ -88,7 +89,7 @@ FIELDS = [
 @asynccontextmanager
 async def lifespan(_app):
     # Saved-search email digests (digest.py): a background thread, on when SMTP_HOST is set.
-    digest.start_scheduler(_users_conn, run_saved_search)
+    digest.start_scheduler(_users_conn, run_saved_search, _by_id)
     yield
 
 
@@ -413,8 +414,8 @@ def _rank_candidates(spec: dict, terms: list[dict], alpha: float, sort: str | No
         parts = rel.get(did, [0.0] * len(terms)) if terms else []
         relevance = sum(parts) / len(parts) if parts else 1.0
         h["_score"] = round(relevance * mult, 4)
-        h["_match"] = {"group": gi, "penalized": failed, "multiplier": round(mult, 4),
-                       "terms": [round(p, 4) for p in parts]}
+        h["_match"] = {"group": gi, "groups": filt.met_groups(h, spec), "penalized": failed,
+                       "multiplier": round(mult, 4), "terms": [round(p, 4) for p in parts]}
         ranked.append(h)
     ranked = _in_order(ranked, sort)                  # tie-break: the chosen order
     ranked.sort(key=lambda h: -(h["_score"] or 0.0))  # stable: score first
@@ -509,7 +510,8 @@ def search(
         for h in hits:
             m = filt.score_doc(h, spec)
             if m:
-                h["_match"] = {"group": m[1], "penalized": [], "multiplier": 1.0, "terms": []}
+                h["_match"] = {"group": m[1], "groups": filt.met_groups(h, spec),
+                               "penalized": [], "multiplier": 1.0, "terms": []}
     # page_limit: Weaviate pages no further than this, whatever the total.
     return {"total": total, "total_kind": kind, "page_limit": MAX_RESULTS,
             "offset": offset, "results": hits, "errors": errors,
@@ -1268,7 +1270,12 @@ def email_preview(search_id: int, current: dict = Depends(auth.get_current_user)
     finally:
         conn.close()
     app_url = os.getenv("APP_URL", "")
-    _, _, html_doc = digest.render(sub, found, app_url, os.getenv("PUBLIC_API_URL", "") or app_url, now)
+    conn = _users_conn()
+    try:
+        prefs = users.get_email_prefs(conn, current["user_id"])
+    finally:
+        conn.close()
+    _, _, html_doc = digest.render(sub, found, app_url, os.getenv("PUBLIC_API_URL", "") or app_url, now, prefs)
     return HTMLResponse(html_doc)
 
 
@@ -1282,52 +1289,265 @@ def _unsub_page(title: str, body: str, form: str = "") -> HTMLResponse:
 
 
 def _unsub_target(t: str):
-    """(open connection, (user_id, search_id)) for a valid token of an existing search, else (None, None)."""
+    """(open connection, (user_id, search_id), (name, active)) for a valid token of an existing
+    subscription, else (None, None, None). Search id 0 is the user's saved alert."""
     claim = digest.read_unsubscribe_token(t or "")
     if not claim:
-        return None, None
+        return None, None, None
     conn = _users_conn()
-    if not users.get_search(conn, *claim):
-        conn.close()
-        return None, None
-    return conn, claim
+    if claim[1] == 0:
+        alert = users.get_saved_alert(conn, claim[0])
+        if alert["created_at"]:
+            return conn, claim, ("los avisos de tus licitaciones guardadas", alert["frequency"] != "off")
+    else:
+        sub = users.get_search(conn, *claim)
+        if sub:
+            return conn, claim, (f"«{sub['name']}»", sub["frequency"] != "off")
+    conn.close()
+    return None, None, None
 
 
 @app.get("/api/unsubscribe", response_class=HTMLResponse)
 def unsubscribe_page(t: str = Query("")):
     """Asks before turning a subscription off: mail scanners open links in emails, so a GET
     must never change anything."""
-    conn, claim = _unsub_target(t)
+    conn, claim, what = _unsub_target(t)
     if not claim:
         return _unsub_page("Enlace no válido", "Este enlace no es válido o la suscripción ya no existe.")
-    try:
-        sub = users.get_search(conn, *claim)
-    finally:
-        conn.close()
-    if sub["frequency"] == "off":
-        return _unsub_page("Ya no recibes este aviso", f"La suscripción «{html_escape(sub['name'])}» ya no envía emails.")
+    conn.close()
+    name, active = what
+    if not active:
+        return _unsub_page("Ya no recibes este aviso", f"Ya no recibes los emails de {html_escape(name)}.")
     form = (f'<form method="post" action="?t={html_escape(t)}" style="margin-top:20px">'
             '<button type="submit" style="background:#4f46e5;color:#fff;border:0;border-radius:9px;padding:11px 18px;'
             'font-size:14px;font-weight:600;cursor:pointer">Dejar de recibir este aviso</button></form>')
     return _unsub_page("¿Dejar de recibir este aviso?",
-                       f"Dejarás de recibir los emails de «{html_escape(sub['name'])}». La búsqueda queda guardada y puedes "
-                       "volver a activarla desde Suscripciones.", form)
+                       f"Dejarás de recibir los emails de {html_escape(name)}. Puedes volver a activarlos desde Tu espacio.", form)
 
 
 @app.post("/api/unsubscribe", response_class=HTMLResponse)
 def unsubscribe(t: str = Query("")):
     """Turns the subscription's emails off (the button above, or a mail client's one-click
     List-Unsubscribe POST)."""
-    conn, claim = _unsub_target(t)
+    conn, claim, what = _unsub_target(t)
     if not claim:
         return _unsub_page("Enlace no válido", "Este enlace no es válido o la suscripción ya no existe.")
     try:
-        sub = users.update_search(conn, *claim, frequency="off")
+        if claim[1] == 0:
+            users.set_saved_alert(conn, claim[0], {"frequency": "off"})
+        else:
+            users.update_search(conn, *claim, frequency="off")
         users.log_event(conn, user_id=claim[0], event_type="unsubscribe", context={"search_id": claim[1]})
     finally:
         conn.close()
-    return _unsub_page("Hecho", f"Ya no recibirás los emails de «{html_escape(sub['name'])}». "
-                       "La búsqueda sigue guardada en Suscripciones por si quieres reactivarla.")
+    return _unsub_page("Hecho", f"Ya no recibirás los emails de {html_escape(what[0])}. "
+                       "Puedes volver a activarlos desde Tu espacio.")
+
+
+# ── Email preferences and saved alerts ─────────────────────────────────────
+
+class EmailSettingsIn(BaseModel):
+    prefs: dict | None = None
+    saved_alert: dict | None = None
+
+
+def _alert_out(a: dict) -> dict:
+    nxt = digest.next_slot(a, datetime.now(timezone.utc))
+    return {**{k: v for k, v in a.items() if k not in ("email", "display_name", "prefs")},
+            "next_send_at": nxt.isoformat() if nxt else None, "schedule": digest.schedule_text(a)}
+
+
+def _email_settings(conn, user_id: str) -> dict:
+    return {"prefs": users.get_email_prefs(conn, user_id), "saved_alert": _alert_out(users.get_saved_alert(conn, user_id)),
+            "email_configured": digest.smtp_configured()}
+
+
+@app.get("/api/users/me/emails")
+def my_email_settings(current: dict = Depends(auth.get_current_user)):
+    conn = _users_conn()
+    try:
+        return _email_settings(conn, current["user_id"])
+    finally:
+        conn.close()
+
+
+@app.patch("/api/users/me/emails")
+def update_my_email_settings(body: EmailSettingsIn, current: dict = Depends(auth.get_current_user)):
+    conn = _users_conn()
+    try:
+        if body.prefs is not None:
+            users.set_email_prefs(conn, current["user_id"], body.prefs)
+        if body.saved_alert is not None:
+            users.set_saved_alert(conn, current["user_id"], body.saved_alert)
+        return _email_settings(conn, current["user_id"])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    finally:
+        conn.close()
+
+
+def _sample_items(conn, user_id: str, today: date) -> list[dict]:
+    """Licitaciones to show a format preview with: the user's saved ones, else two examples."""
+    saved = users.list_saved(conn, user_id, limit=4)
+    if saved:
+        return [{**i["snapshot"], "_id": i["item_id"], "title": i["title"]} for i in saved]
+    soon = date.fromordinal(today.toordinal() + 5).isoformat()
+    return [
+        {"_id": "ejemplo-1", "title": "Servicio de limpieza de edificios municipales", "contracting_authority": "Ayuntamiento de Ejemplo",
+         "status_label": "En plazo", "contract_type": "Servicios", "budget_amount": 120000, "submission_deadline": soon,
+         "nuts_label": "Madrid", "procedure": "Abierto", "source_url": "https://contrataciondelestado.es", "publication_date": today.isoformat()},
+        {"_id": "ejemplo-2", "title": "Obras de mejora de la red de saneamiento", "contracting_authority": "Diputación de Ejemplo",
+         "status_label": "Resuelta", "contract_type": "Obras", "budget_amount": 880000, "awarded_amount": 790000,
+         "adjudicatario": "Construcciones Ejemplo SL", "nuts_label": "Zamora", "procedure": "Abierto simplificado",
+         "source_url": "https://contrataciondelestado.es", "publication_date": "2026-01-01"},
+    ]
+
+
+@app.get("/api/users/me/emails/preview", response_class=HTMLResponse)
+def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), prefs: str | None = Query(None),
+                     current: dict = Depends(auth.get_current_user)):
+    """How the user's emails look with these preferences (the stored ones, changed by *prefs*):
+    a subscription email over sample licitaciones, or the saved alert (its real changes, else an
+    example). Nothing is sent or recorded. X-Email-Sample says when the content is an example."""
+    uid = current["user_id"]
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(digest.TZ).date()
+    app_url = os.getenv("APP_URL", "")
+    api_url = os.getenv("PUBLIC_API_URL", "") or app_url
+    conn = _users_conn()
+    try:
+        p = users.get_email_prefs(conn, uid)
+        if prefs:
+            try:
+                p = {**p, **users.check_email_prefs(json.loads(prefs))}
+            except (ValueError, TypeError) as e:
+                raise HTTPException(422, str(e))
+        sample = True
+        if kind == "search":
+            items = _sample_items(conn, uid, today)
+            sub = {"id": 0, "name": "Tu suscripción", "frequency": "weekly", "weekday": 0, "month_day": 1, "hour": 8,
+                   "state": {"summary": ["Términos: «limpieza»", "Condición 1 → Estado: EN PLAZO"]}}
+            since = date.fromordinal(today.toordinal() - 7).isoformat()
+            found = {"items": items, "total": len(items) + 3, "new_total": len(items), "since": since}
+            subject, _, html_doc = digest.render(sub, found, app_url, "", now, p)
+        else:
+            alert = users.get_saved_alert(conn, uid)
+            found = digest.collect_saved(conn, alert, _by_id, now) if users.count_saved(conn, uid) else {"changed": [], "closing": []}
+            if found["changed"] or found["closing"]:
+                sample = False
+            else:
+                items = _sample_items(conn, uid, today)[:3]
+                found = {"changed": [{**items[0], "changes": [{"field": "status_label", "label": "Estado", "before": items[0].get("status_label") or "En plazo",
+                                                               "after": "Adjudicada"}]}],
+                         "closing": [{**h, "submission_deadline": date.fromordinal(today.toordinal() + 2).isoformat()} for h in items[1:2]]}
+            subject, _, html_doc = digest.render_saved({**alert, "user_id": uid}, found, app_url, api_url if not sample else "", now, p)
+    finally:
+        conn.close()
+    return HTMLResponse(html_doc, headers={"X-Email-Sample": "1" if sample else "0", "Cache-Control": "no-store"})
+
+
+@app.post("/api/users/me/saved-alert/send")
+def send_my_saved_alert(current: dict = Depends(auth.get_current_user)):
+    """Email the saved alert now, whatever its schedule, and record what it reported."""
+    if not digest.smtp_configured():
+        raise HTTPException(503, "El envío de emails no está configurado en el servidor (SMTP_HOST)")
+    conn = _users_conn()
+    try:
+        user = users.get_user_by_id(conn, current["user_id"])
+        alert = {**users.set_saved_alert(conn, user["user_id"], {}), "email": user["email"]}
+        try:
+            return digest.deliver_saved(conn, alert, _by_id, digest.send_email, datetime.now(timezone.utc), force=True)
+        except Exception as e:
+            raise HTTPException(502, f"No se pudo enviar el email: {e}")
+    finally:
+        conn.close()
+
+
+# ── One licitación (the #/licitacion/<id> page) ────────────────────────────
+#
+# Everything stored about one licitación, in one answer: the document with every property the index
+# keeps (lots, status history, document URLs…), the pliego criteria the platform publishes, what the
+# graph knows of its award (winners and offers per lot, how many took part) and whether the document
+# pilot has analysed it. Each source is optional: a part that cannot be read is null, never an error.
+
+DETAIL_FIELDS = FIELDS + ["buyer_profile_url", "notice_type", "document_urls", "n_bids", "sme_awarded", "country",
+                          "removed_reason", "status_history { code date }", "lots { lot_id name amount cpv }"]
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _doc_uuid(id: str) -> str:
+    """The index id of a licitación given its index id or its syndication_id (the loader's uuid5)."""
+    import uuid
+    return id.lower() if _UUID.fullmatch(id) else str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://placsp.id/{id}"))
+
+
+def _doc_full(uid: str) -> dict | None:
+    where = {"path": ["id"], "operator": "Equal", "valueText": uid}
+    hits, _ = _run_get(f"{{ Get {{ {CLASS}({filt.where_to_gql(where)}, limit: 1) "
+                       f"{{ {' '.join(DETAIL_FIELDS)} _additional {{ id }} }} }} }}")
+    return hits[0] if hits else None
+
+
+def _pliego_or_none(sid: str | None) -> dict | None:
+    if not sid:
+        return None
+    try:
+        return get_pliegos(sid).get("criteria") or None
+    except HTTPException:
+        return None
+
+
+def _graph_or_none(sid: str | None) -> dict | None:
+    if not sid:
+        return None
+    try:
+        from graph_api import details as graph_details
+        return graph_details(kind="contract", id=sid)
+    except Exception:  # noqa: BLE001 — not in the graph, or no graph here
+        return None
+
+
+def _pilot_or_none(sid: str | None) -> dict | None:
+    """Whether the document pilot has this tender (#/pilot/t/<id>), and how many documents it read."""
+    if not sid:
+        return None
+    try:
+        import pilot_api
+        pts = pilot_api.qdrant().retrieve(pilot_api.coll("tenders"), ids=[pilot_api.point_id("tender", sid)],
+                                          with_payload=["counts"])
+    except Exception:  # noqa: BLE001 — no pilot store here
+        return None
+    if not pts:
+        return None
+    return {"id": sid, "documents": ((pts[0].payload or {}).get("counts") or {}).get("documents")}
+
+
+@app.get("/api/licitacion/{item_id:path}/similar")
+def licitacion_similar(item_id: str, limit: int = Query(6, ge=1, le=30), open: bool = False):
+    """The licitaciones closest in meaning to this one (its stored vector), itself left out;
+    with `open`, only those still open for bids (status PUB)."""
+    uid = _doc_uuid(item_id)
+    ops = [{"path": ["id"], "operator": "NotEqual", "valueText": uid}]
+    if open:
+        ops.append({"path": ["status_code"], "operator": "Equal", "valueText": "PUB"})
+    where = {"operator": "And", "operands": ops}
+    hits, errors = _run_get(f"{{ Get {{ {CLASS}(nearObject: {{ id: {json.dumps(uid)} }}, {filt.where_to_gql(where)}, "
+                            f"limit: {limit}) {{ {' '.join(FIELDS)} _additional {{ id distance }} }} }} }}")
+    if errors and not hits:
+        raise HTTPException(404, "Licitación no encontrada")
+    return {"results": [{k: v for k, v in h.items() if k != "content"} for h in hits]}
+
+
+@app.get("/api/licitacion/{item_id:path}")
+def licitacion(item_id: str):
+    """One licitación, by its index id or its syndication_id: {doc, pliego, award, pilot}."""
+    doc = _doc_full(_doc_uuid(item_id))
+    if not doc:
+        raise HTTPException(404, "Licitación no encontrada")
+    sid = doc.get("syndication_id")
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        pliego, award, pilot = (ex.submit(f, sid) for f in (_pliego_or_none, _graph_or_none, _pilot_or_none))
+        return {"doc": doc, "pliego": pliego.result(), "award": award.result(), "pilot": pilot.result()}
 
 
 class SaveItemIn(BaseModel):

@@ -50,14 +50,12 @@ export default function SaveSearchModal({ filters, terms, onClose }) {
         {saved ? (
           <div className="modal-body done">
             <div className="done-ico"><Check size={22} /></div>
-            <p><b>«{saved.name}»</b> guardada.</p>
+            <p><b>{saved.name}</b> guardada</p>
             <p className="muted">
-              {saved.frequency === 'off'
-                ? 'No enviará emails; puedes activarlos en Suscripciones.'
-                : <>{scheduleText(saved)} recibirás en <b>{user?.email}</b> las licitaciones nuevas que encajen.</>}
+              {saved.frequency === 'off' ? 'Sin emails' : `${scheduleText(saved)} · ${user?.email}`}
             </p>
             <div className="modal-actions">
-              <button type="button" className="btn-ghost" onClick={onClose}>Seguir buscando</button>
+              <button type="button" className="btn-ghost" onClick={onClose}>Cerrar</button>
               <button type="button" onClick={() => { onClose(); goAccount('suscripciones') }}>Ver suscripciones</button>
             </div>
           </div>
@@ -73,12 +71,10 @@ export default function SaveSearchModal({ filters, terms, onClose }) {
             </div>
             <div className="field">
               <span>Avisos por email</span>
-              <ScheduleFields value={schedule} onChange={setSchedule} />
-              <small className="muted">
-                {schedule.frequency === 'off'
-                  ? 'Se guardará para reabrirla cuando quieras.'
-                  : `${scheduleText(schedule)} (hora peninsular), a ${user?.email}: solo las licitaciones nuevas o actualizadas desde el último envío.`}
-              </small>
+              <ScheduleFields value={schedule} onChange={setSchedule} compact />
+              {schedule.frequency !== 'off' && (
+                <small className="muted">Solo novedades, a {user?.email} (hora peninsular)</small>
+              )}
             </div>
             {error && <div className="err">{error}</div>}
             <div className="modal-actions">

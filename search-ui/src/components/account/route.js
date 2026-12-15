@@ -3,6 +3,7 @@ export const ACCOUNT_TABS = [
   ['perfil', 'Mi perfil'],
   ['suscripciones', 'Suscripciones'],
   ['guardadas', 'Licitaciones guardadas'],
+  ['emails', 'Emails'],
   ['guia', 'Guía y tutoriales'],
 ]
 

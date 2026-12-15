@@ -4,17 +4,19 @@
 import { useEffect, useState } from 'react'
 import { listSearches, updateSearch, deleteSearch, previewSearch, sendSearchNow, emailPreviewUrl } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bell, BellOff, BellPlus, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, ExternalLink, Clock, Mail } from '../../icons.js'
+import { Bell, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
 import { money } from '../../format.js'
 import SearchSummary from './SearchSummary.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
-import { scheduleText, formatDateTime, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
+import { scheduleText, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
 import { goAccount, goSearch } from './route.js'
 
 const SCHEDULE_KEYS = ['frequency', 'weekday', 'month_day', 'hour', 'max_results', 'skip_empty']
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
+// The hour is already in the schedule text: the next send is just its day.
+const nextDay = (iso) => new Date(iso).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
 
-function Preview({ sub }) {
+function Preview({ sub, sendButton }) {
   const [state, setState] = useState({ loading: true })
   useEffect(() => {
     previewSearch(sub.id).then((d) => setState({ data: d })).catch((e) => setState({ error: e.message }))
@@ -25,10 +27,16 @@ function Preview({ sub }) {
   return (
     <div className="sub-preview">
       <div className="sub-preview-head">
-        {total
-          ? <><b>{total}</b> {total === 1 ? 'licitación nueva' : 'licitaciones nuevas'} desde el {formatDate(since)} que aún no te hemos enviado</>
-          : <>Nada nuevo desde el {formatDate(since)}</>}
-        {total > items.length && <span className="muted"> · el email llevará las {items.length} primeras</span>}
+        <span>
+          {total
+            ? <><b>{total}</b> {total === 1 ? 'nueva' : 'nuevas'} desde el {formatDate(since)}</>
+            : <>Nada nuevo desde el {formatDate(since)}</>}
+          {total > items.length && <span className="muted"> · el email lleva las {items.length} primeras</span>}
+        </span>
+        <span className="sub-preview-acts">
+          <a className="btn-link" href={emailPreviewUrl(sub.id)} target="_blank" rel="noopener noreferrer">Ver el email</a>
+          {sendButton}
+        </span>
       </div>
       {items.map((h) => (
         <div className="sub-hit" key={h._id || h.syndication_id}>
@@ -68,7 +76,7 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
     }
   }
   async function saveSchedule() {
-    const r = await act('schedule', () => updateSearch(sub.id, schedule), 'Avisos actualizados')
+    const r = await act('schedule', () => updateSearch(sub.id, schedule))
     if (r) { onChange(r); setEditing(false) }
   }
   async function saveName(e) {
@@ -78,7 +86,7 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
   }
   async function toggle() {
     const next = active ? { frequency: 'off' } : { frequency: sub._lastFrequency || DEFAULT_SCHEDULE.frequency }
-    const r = await act('toggle', () => updateSearch(sub.id, next), active ? 'Avisos pausados' : 'Avisos activados')
+    const r = await act('toggle', () => updateSearch(sub.id, next))
     if (r) { onChange({ ...r, _lastFrequency: active ? sub.frequency : undefined }); setSchedule(pick(r, SCHEDULE_KEYS)) }
   }
   async function sendNow() {
@@ -92,25 +100,32 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
     if (r) onDelete(sub.id)
   }
 
+  const sendButton = emailConfigured && (
+    <button type="button" className="btn-ghost sm" onClick={sendNow} disabled={busy === 'send'}>
+      {busy === 'send' ? <LoaderCircle size={14} className="spinner" /> : <Send size={14} />} Enviar ahora
+    </button>
+  )
+
   return (
     <article className={`sub-card${active ? '' : ' paused'}`}>
       <div className="sub-head">
         {renaming ? (
           <form className="sub-rename" onSubmit={saveName}>
-            <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus required />
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus required aria-label="Nombre" />
             <button type="submit" className="icon-btn solid" aria-label="Guardar nombre" disabled={busy === 'name'}><Check size={16} /></button>
             <button type="button" className="icon-btn" aria-label="Cancelar" onClick={() => { setRenaming(false); setName(sub.name) }}><X size={16} /></button>
           </form>
         ) : (
           <h3>
             {sub.name}
-            <button type="button" className="icon-btn" aria-label="Renombrar" title="Renombrar" onClick={() => setRenaming(true)}><Pencil size={14} /></button>
+            <button type="button" className="icon-btn sub-rename-btn" aria-label="Renombrar" title="Renombrar" onClick={() => setRenaming(true)}><Pencil size={14} /></button>
           </h3>
         )}
-        <button type="button" className={`sub-pill${active ? ' on' : ''}`} onClick={toggle} disabled={busy === 'toggle'}
-          title={active ? 'Pausar los emails' : 'Activar los emails'}>
-          {active ? <><Bell size={13} /> Activa</> : <><BellOff size={13} /> Pausada</>}
-        </button>
+        <label className="sub-switch" title={active ? 'Pausar los emails' : 'Activar los emails'}>
+          <span>Emails</span>
+          <input type="checkbox" role="switch" className="switch" checked={active} disabled={busy === 'toggle'}
+            onChange={toggle} aria-label="Emails" />
+        </label>
       </div>
 
       <SearchSummary state={sub.state} />
@@ -120,33 +135,31 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
           <ScheduleFields value={schedule} onChange={setSchedule} />
           <div className="acc-form-actions">
             <button type="button" className="btn-ghost" onClick={() => { setEditing(false); setSchedule(pick(sub, SCHEDULE_KEYS)) }}>Cancelar</button>
-            <button type="button" onClick={saveSchedule} disabled={busy === 'schedule'}>Guardar avisos</button>
+            <button type="button" onClick={saveSchedule} disabled={busy === 'schedule'}>Guardar</button>
           </div>
         </div>
       ) : (
-        <div className="sub-sched">
-          <span className="sub-sched-main"><Clock size={14} /> {scheduleText(sub)}</span>
-          {active && sub.next_send_at && <span>Próximo envío: {formatDateTime(sub.next_send_at)}</span>}
-          <span>{sub.last_sent_at ? `Último envío: ${formatDateTime(sub.last_sent_at)}` : 'Aún sin envíos'}</span>
-          {active && <span>Hasta {sub.max_results} resultados{sub.skip_empty ? ', solo si hay novedades' : ''}</span>}
-          <button type="button" className="btn-link" onClick={() => setEditing(true)}>Cambiar periodicidad</button>
+        <div className="sub-foot">
+          <span className="sub-sched">
+            {active ? (
+              <>
+                <Clock size={14} /> {scheduleText(sub)}
+                {sub.next_send_at && <span className="muted"> · próximo {nextDay(sub.next_send_at)}</span>}
+                <button type="button" className="btn-link" onClick={() => setEditing(true)}>Editar</button>
+              </>
+            ) : <span className="muted">Sin emails</span>}
+          </span>
+          <span className="sub-actions">
+            <button type="button" className="btn-ghost sm" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
+            <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} aria-pressed={preview}
+              onClick={() => setPreview(!preview)}><Eye size={14} /> Novedades</button>
+            <button type="button" className="icon-btn danger" onClick={remove} disabled={busy === 'delete'}
+              aria-label="Eliminar suscripción" title="Eliminar suscripción"><Trash2 size={16} /></button>
+          </span>
         </div>
       )}
-
-      <div className="sub-actions">
-        <button type="button" className="btn-ghost sm" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
-        <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} onClick={() => setPreview(!preview)}><Eye size={14} /> Novedades ahora</button>
-        <a className="btn-ghost sm as-btn" href={emailPreviewUrl(sub.id)} target="_blank" rel="noopener noreferrer"
-          title="Cómo se ve el email, con los resultados de ahora"><Mail size={14} /> Ver email</a>
-        <button type="button" className="btn-ghost sm" onClick={sendNow} disabled={!emailConfigured || busy === 'send'}
-          title={emailConfigured ? `Enviar el email ahora a ${user.email}` : 'El envío de emails no está configurado en el servidor'}>
-          {busy === 'send' ? <LoaderCircle size={14} className="spinner" /> : <Send size={14} />} Enviar ahora
-        </button>
-        <span className="spacer" />
-        <button type="button" className="btn-ghost sm danger" onClick={remove} disabled={busy === 'delete'}><Trash2 size={14} /> Eliminar</button>
-      </div>
       {msg && (msg.error ? <div className="err small">{msg.error}</div> : <div className="ok-msg"><Check size={14} /> {msg.ok}</div>)}
-      {preview && <Preview sub={sub} />}
+      {preview && <Preview sub={sub} sendButton={active && sendButton} />}
     </article>
   )
 }
@@ -179,30 +192,25 @@ export default function SubscriptionsPage({ onOpenSearch }) {
         <div>
           <h2>Suscripciones</h2>
           <p className="muted">
-            Búsquedas guardadas que te envían por email las licitaciones nuevas a <b>{user.email}</b>.
-            {items.length > 0 && ` ${nActive} de ${items.length} con avisos activos.`}
+            Novedades de tus búsquedas guardadas, a <b>{user.email}</b>
+            {items.length > 0 && ` · ${nActive} de ${items.length} activas`}
           </p>
         </div>
-        <button type="button" onClick={goSearch}><BellPlus size={16} /> Nueva suscripción</button>
       </div>
 
       {!state.emailConfigured && (
-        <div className="note warn">El envío de emails aún no está configurado en el servidor (SMTP). Puedes crear y ajustar suscripciones; empezarán a enviarse cuando se configure.</div>
+        <div className="note warn">El envío de emails aún no está disponible. Tus suscripciones empezarán a enviarse en cuanto lo esté.</div>
       )}
       {user.email_notifications === false && (
-        <div className="note warn">Tienes los emails desactivados en <button type="button" className="btn-link inline" onClick={() => goAccount('perfil')}>Mi perfil</button>: no recibirás ninguna suscripción hasta que los actives.</div>
+        <div className="note warn">Tienes los emails desactivados en <button type="button" className="btn-link inline" onClick={() => goAccount('perfil')}>Mi perfil</button>.</div>
       )}
 
       {items.length === 0 ? (
         <div className="acc-empty">
           <Bell size={40} strokeWidth={1.5} />
-          <p>Aún no tienes búsquedas guardadas</p>
-          <ol>
-            <li>Haz una búsqueda: escribe términos y aplica <b>Filtros</b>.</li>
-            <li>Pulsa <b>Guardar búsqueda</b> junto al botón Buscar.</li>
-            <li>Elige la periodicidad: diaria, semanal o mensual.</li>
-          </ol>
-          <button type="button" onClick={goSearch}><ExternalLink size={15} /> Ir a la búsqueda</button>
+          <p>Aún no tienes suscripciones</p>
+          <span className="muted">Pulsa «Guardar búsqueda» sobre los resultados para recibir sus novedades.</span>
+          <button type="button" onClick={goSearch}><Search size={15} /> Ir a la búsqueda</button>
         </div>
       ) : items.map((s) => (
         <SubscriptionCard key={s.id} sub={s} user={user} emailConfigured={state.emailConfigured}

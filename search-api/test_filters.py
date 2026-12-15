@@ -102,3 +102,15 @@ def test_freshness_is_a_criterion_of_each_group():
     stale = {"status_code": "PUB", "updated": "2026-01-01T00:00:00Z"}
     assert f.score_doc(fresh, spec)[1] == 0
     assert f.score_doc(stale, spec) is None
+
+
+def test_met_groups_lists_every_filtro_a_result_meets():
+    spec = {"groups": [
+        {"cpv": ["90910000"]},
+        {"cpv": ["45000000"]},
+        {"cpv": ["45000000"], "nuts": ["ES30"], "soft": {"nuts": 0.3}},
+        {"cpv": ["90910000"], "negate": True},
+    ]}
+    doc = {"cpv": ["45000000"], "nuts": "ES51"}
+    assert f.met_groups(doc, spec) == [1, 2]  # a failed soft criterion still meets the filtro
+    assert f.met_groups({"cpv": ["90910000"]}, spec) == [0]

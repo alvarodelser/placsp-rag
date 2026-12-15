@@ -1,14 +1,15 @@
-// The user space (#/cuenta/<tab>): Mi perfil, Suscripciones, Licitaciones guardadas, Guía y tutoriales.
+// The user space (#/cuenta/<tab>): Mi perfil, Suscripciones, Licitaciones guardadas, Emails, Guía y tutoriales.
 import { useAuth } from '../../AuthContext.jsx'
-import { UserRound, Bell, Bookmark, ArrowLeft, LogOut, CircleHelp } from '../../icons.js'
+import { UserRound, Bell, Bookmark, ArrowLeft, LogOut, CircleHelp, Mail } from '../../icons.js'
 import UserMenu from '../UserMenu.jsx'
 import ProfilePage from './ProfilePage.jsx'
 import SubscriptionsPage from './SubscriptionsPage.jsx'
 import SavedPage from './SavedPage.jsx'
+import EmailsPage from './EmailsPage.jsx'
 import GuidePage from '../../guide/GuidePage.jsx'
 import { ACCOUNT_TABS, goAccount, goSearch } from './route.js'
 
-const ICONS = { perfil: UserRound, suscripciones: Bell, guardadas: Bookmark, guia: CircleHelp }
+const ICONS = { perfil: UserRound, suscripciones: Bell, guardadas: Bookmark, emails: Mail, guia: CircleHelp }
 
 export default function AccountApp({ tab, onOpenSearch }) {
   const { logout } = useAuth()
@@ -45,6 +46,7 @@ export default function AccountApp({ tab, onOpenSearch }) {
             {tab === 'perfil' && <ProfilePage />}
             {tab === 'suscripciones' && <SubscriptionsPage onOpenSearch={onOpenSearch} />}
             {tab === 'guardadas' && <SavedPage />}
+            {tab === 'emails' && <EmailsPage />}
             {tab === 'guia' && <GuidePage />}
           </div>
         </div>

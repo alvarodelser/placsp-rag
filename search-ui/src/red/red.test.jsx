@@ -5,10 +5,11 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
 import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim,
-  afterPage, bloom, clusters, display, explored, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
+  afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
 import { arrange } from './GraphCanvas.jsx'
+import Details from './Details.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
 
@@ -21,6 +22,7 @@ vi.mock('./redApi.js', () => ({
   find: vi.fn(),
   nl: vi.fn(),
   check: vi.fn(),
+  details: vi.fn(async () => null),
 }))
 
 const SOLO = 'EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }'
@@ -39,6 +41,16 @@ describe('routes', () => {
 })
 
 describe('graph model', () => {
+  it('joins a company to the lot it took part in, not to the lot\'s contract too', () => {
+    const edges = [{ src: 'k', dst: 'l1', rel: 'HAS_LOT' }, { src: 'w', dst: 'k', rel: 'PARTICIPATED', outcome: 'won' },
+      { src: 'w', dst: 'l1', rel: 'PARTICIPATED', outcome: 'won' }, { src: 'o', dst: 'k', rel: 'PARTICIPATED', outcome: 'lost' }]
+    expect(onLots(edges).map((e) => `${e.src}>${e.dst}`)).toEqual(['k>l1', 'w>l1', 'o>k'])
+    // lots hidden: the company hangs from the contract again
+    const g = { nodes: [{ id: 'k', kind: 'contract' }, { id: 'l1', kind: 'lot' }, { id: 'w', kind: 'company' }], edges }
+    expect(display(g, [], { hidden: new Set(['lot']) }).edges.map((e) => `${e.src}>${e.dst}`)).toContain('w>k')
+    expect(display(g, []).edges.map((e) => `${e.src}>${e.dst}`)).not.toContain('w>k')
+  })
+
   const a = { center: 'company:A', nodes: [{ id: 'company:A', name: 'A' }, { id: 'contract:c', kind: 'contract', name: 'C' }],
     edges: [{ src: 'company:A', dst: 'contract:c', rel: 'PARTICIPATED', outcome: 'won' }] }
   const b = { center: 'contract:c', nodes: [{ id: 'contract:c', kind: 'contract', name: 'C', amount: 5 }, { id: 'company:B', name: 'B' }],
@@ -83,7 +95,7 @@ describe('graph model', () => {
     // DEALT: thicker with more contracts (log), solid when the company won one, dashed when never
     const few = linkStyle({ rel: 'DEALT', contracts: 1, won: 0 }), many = linkStyle({ rel: 'DEALT', contracts: 200, won: 3 })
     expect(few.dash).toBeTruthy(); expect(many.dash).toBeUndefined()
-    expect(many.width).toBeGreaterThan(few.width); expect(many.width).toBeLessThanOrEqual(6)
+    expect(many.width).toBeGreaterThan(few.width); expect(many.width).toBeLessThanOrEqual(7)
     // no colour on any link: greys only
     for (const e of [{ rel: 'MORE', of: 'company' }, few, many, won].map((x) => (x.rel ? linkStyle(x) : x))) expect(['#475569', '#94a3b8', '#cbd5e1']).toContain(e.color)
   })
@@ -443,6 +455,19 @@ describe('the dial around the expanded node', () => {
     for (const n of [byId.w, byId.b]) expect(n.tx).toBeGreaterThan(byId.k.tx - 1)
     expect(clock({ tx: byId.w.tx - byId.k.tx, ty: byId.w.ty - byId.k.ty })).not.toBeCloseTo(clock({ tx: byId.b.tx - byId.k.tx, ty: byId.b.ty - byId.k.ty }))
   })
+
+  it('keeps a contract\'s lots close round it, each facing its companies, which go on the dial lot by lot', () => {
+    const { c, nodes, links, byId } = build('k', [['k', 'contract'], ['a', 'authority'], ['l1', 'lot'], ['l2', 'lot'], ['w1', 'company'], ['w2', 'company']],
+      [['a', 'k'], ['k', 'l1'], ['k', 'l2'], ['w2', 'l2', 'won'], ['w1', 'l1', 'won']])
+    byId.l1.key = 'k:1'; byId.l2.key = 'k:2'
+    const job = arrange(c, nodes, links, byId)
+    for (const lo of [byId.l1, byId.l2]) expect(dist(lo)).toBeLessThan(45)
+    for (const w of [byId.w1, byId.w2]) { expect(dist(w)).toBeGreaterThanOrEqual(95); expect(job.ids.get(w.id).tier).toBe(0) }
+    expect(job.ids.get('a').frac).toBe(0)                                           // the authority first, then lot 1's, lot 2's
+    expect(job.ids.get('w1').frac).toBeLessThan(job.ids.get('w2').frac)
+    const ang = (n) => Math.atan2(n.ty, n.tx)
+    expect(Math.cos(ang(byId.l1) - ang(byId.w1))).toBeGreaterThan(0.9)
+  })
 })
 
 describe('pages and "+N" clusters', () => {
@@ -635,5 +660,36 @@ describe('RedApp pages, views and kinds', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /^Contrato 0\./ })[0])
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mostrar todos' })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'k0', bidders: 'all' }))
+  })
+})
+
+describe('the side panel\'s file', () => {
+  it('shows a contract in full, and a winner\'s name adds that company to the network', async () => {
+    const { details } = await import('./redApi.js')
+    details.mockResolvedValueOnce({ kind: 'contract', id: 'c9', expediente: 'EXP-9', contract_type_code: '2', procedure_code: '1', status_code: 'RES',
+      budget_amount: 1000, awarded: 30, award_date: '2025-06-01', nuts: ['ES300'], cpv: ['90910000'], n_bidders: 3,
+      authority: { id: 'L1', name: 'Ayuntamiento de Madrid' },
+      lots: [{ key: 'c9:1', name: 'Norte', amount: 10, winners: [{ nif: 'B1', name: 'LIMPIEZAS SL', amount: 10 }] },
+        { key: 'c9:2', name: 'Sur', amount: 20, winners: [] }] })
+    const onOrg = vi.fn()
+    render(<Details n={{ kind: 'contract', key: 'c9', name: 'Limpieza' }} onOrg={onOrg} />)
+    expect(await screen.findByText('Exp. EXP-9')).toBeInTheDocument()
+    expect(screen.getByText('Servicios')).toBeInTheDocument()
+    expect(screen.getByText('Abierto')).toBeInTheDocument()
+    expect(screen.getByText('01/06/2025')).toBeInTheDocument()
+    expect(screen.getByText('Norte')).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle('Añadir LIMPIEZAS SL a la red'))
+    expect(onOrg).toHaveBeenCalledWith({ kind: 'company', key: 'B1', name: 'LIMPIEZAS SL' })
+  })
+
+  it('shows a company\'s totals and the authorities it won with most', async () => {
+    const { details } = await import('./redApi.js')
+    details.mockResolvedValueOnce({ kind: 'company', id: 'B2', name: 'SER SA', won: 4, lots_won: 6, took_part: 9, awarded: 5000,
+      first: '2024-01-01', last: '2025-01-01', n_authorities: 2, cpv: [{ code: '90000000', n: 3 }],
+      top_authorities: [{ id: 'L1', name: 'Ayuntamiento de Madrid', contracts: 3, amount: 4000 }] })
+    render(<Details n={{ kind: 'company', key: 'B2', name: 'SER SA' }} onOrg={() => {}} />)
+    expect(await screen.findByText('4 (6 lotes)')).toBeInTheDocument()
+    expect(screen.getByTitle('Añadir Ayuntamiento de Madrid a la red')).toBeInTheDocument()
+    expect(screen.getByText('01/01/2024 – 01/01/2025')).toBeInTheDocument()
   })
 })

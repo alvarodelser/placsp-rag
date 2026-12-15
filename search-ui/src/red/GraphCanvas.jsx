@@ -11,11 +11,13 @@
 // order (`layout.items`: most recent, largest… first), clockwise from 12 o'clock — the whole circle for the
 // first node, half a circle facing away from the rest of the network after that, the node stepping out to
 // make room — on as many rings as they need at a readable spacing; what they lead to (a contract's
-// companies, its authority) on a ring beyond, facing them. Nodes already drawn elsewhere and the path
+// companies, its authority) on a ring beyond, facing them. A contract's lots sit close round it, each facing
+// the companies that took part in it, which go on the dial lot by lot. Nodes already drawn elsewhere and the path
 // explored stay put. An expansion comes out like a clock hand going round (anim.js), fast; what changes
 // place (another order, a page more) glides there; what goes shrinks toward where it hung. Nothing fades at
 // rest: pointing at a node dims what is not linked to it, except the path explored (`path`).
-// Mouse: click a node to select it (the page then loads its neighbours), drag it to move it, drag the
+// Mouse: click a node to select it (the page then loads its neighbours), drag it to move it (its dial comes
+// along, its other neighbours a little, on springs; an expanded node stays), drag the
 // background to pan, wheel to zoom; click a DEALT link to choose it. Keyboard (the canvas takes focus):
 // arrows go through the nodes, Enter loads the selected one's neighbours (or opens a "+N"), Esc lets go,
 // +/− zoom, 0 fits. The panel beside the canvas lists the same things as buttons and links, for screen
@@ -36,7 +38,9 @@ const SANS = 'Inter, system-ui, sans-serif'
 // The dial: free arc between two items, least and most radius of the first ring, the step to the next
 // ring when one is full, the distance to the ring beyond, and the arc used once there is a network around.
 const GAP = 16, MIN_R = 95, MAX_R = 250, RING = 46, BEYOND = 105, SECTOR = Math.PI
-const LINE = 0.6                    // lines are drawn thinner than the legend's
+const LOT_R = 22                    // a contract's lots: this far out from its edge
+const LINE = 0.85                   // lines are drawn a little thinner than the legend's
+const MIN_PX = 1                    // and never thinner than this on screen
 const BASE = { won: 0.75, PARTICIPATED: 0.6, DEALT: 0.6, MORE: 0.8 }   // a link's resting opacity
 const DIM = 0.2, DIM_PATH = 0.75    // pointing at a node: what is not linked to it, and the path explored
 const PILL_H = 16, PILL_FONT = 9.5
@@ -285,7 +289,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       ctx.globalAlpha = 0.5 * (1 - f)
       for (const l of g.links) {
         const o = l.source === n ? l.target : l.source
-        ctx.strokeStyle = l.ls.color; ctx.lineWidth = (l.ls.width * LINE) / sk; ctx.setLineDash(NO_DASH)
+        ctx.strokeStyle = l.ls.color; ctx.lineWidth = Math.max(MIN_PX / k, (l.ls.width * LINE) / sk); ctx.setLineDash(NO_DASH)
         ctx.beginPath(); ctx.moveTo(o.dx ?? o.x, o.dy ?? o.y); ctx.lineTo(x, y); ctx.stroke()
       }
       ctx.globalAlpha = 1 - f
@@ -306,7 +310,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const base = BASE[l.outcome === 'won' ? 'won' : l.rel] ?? 0.55
       ctx.globalAlpha = chosen || on ? 0.95 : focus ? (onPath ? DIM_PATH : 0.07) : onPath ? 0.9 : base
       ctx.strokeStyle = chosen || onPath ? INK : ls.color
-      ctx.lineWidth = (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk
+      ctx.lineWidth = Math.max(MIN_PX / k, (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk)
       if (ls.dash && !onPath) { if (ls._k !== k) { ls._d = ls.dash.map((d) => d / sk); ls._k = k } ctx.setLineDash(ls._d) } else ctx.setLineDash(NO_DASH)
       ctx.beginPath()
       ctx.moveTo(old.dx, old.dy); ctx.lineTo(old.dx + (young.dx - old.dx) * p, old.dy + (young.dy - old.dy) * p)
@@ -423,6 +427,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     s.moved = false
     if (hit.node) {
       s.drag = hit.node; hit.node.fx = hit.node.x; hit.node.fy = hit.node.y
+      s.from = { x: hit.node.x, y: hit.node.y }; s.follow = followers(hit.node)
       hit.node._pd = performance.now(); hit.node._pu = null; frame()
       if (!reduced()) s.sim.alphaTarget(0.2).restart()
     } else {
@@ -434,13 +439,29 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current
     if (s.drag) {
       const p = at(e); s.drag.fx = p.x; s.drag.fy = p.y; s.moved = true; s.touched = true
-      if (reduced()) { s.drag.x = p.x; s.drag.y = p.y; draw() }
+      // what hangs from it comes along, its other neighbours a little, on springs
+      const dx = p.x - s.from.x, dy = p.y - s.from.y
+      for (const f of s.follow) { f.n.tx = f.x + f.w * dx; f.n.ty = f.y + f.w * dy }
+      if (s.follow.length) { s.sim.force('x').x((n) => n.tx ?? n.x ?? 0); s.sim.force('y').y((n) => n.ty ?? n.y ?? 0) }
+      if (reduced()) { s.drag.x = p.x; s.drag.y = p.y; for (const f of s.follow) { f.n.x = f.n.tx; f.n.y = f.n.ty } draw() }
       return
     }
     if (s.pan) { s.x = e.clientX - s.pan.x; s.y = e.clientY - s.pan.y; s.moved = true; s.touched = true; draw(); return }
     const p = at(e)
     setHover(p.node)
     canvas.current.style.cursor = p.node || atEdge(p.x, p.y) ? 'pointer' : 'grab'
+  }
+  // Who moves with a dragged node, and how much: its dial (what it laid out, and a neighbour hanging from
+  // it alone) all the way, its other neighbours a third; an expanded node stays where it is.
+  function followers(n) {
+    const s = st.current, out = []
+    for (const m of s.nodes) {
+      if (m === n || m.x == null || s.path.expanded.has(m.id)) continue
+      const near = s.adj[n.id]?.has(m.id)
+      const w = s.owner.get(m.id) === n.id || (near && (s.adj[m.id]?.size ?? 0) <= 1) ? 0.92 : near ? 0.33 : 0
+      if (w) out.push({ n: m, w, x: m.tx ?? m.x, y: m.ty ?? m.y })
+    }
+    return out
   }
   function up() {
     const s = st.current
@@ -458,7 +479,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (!reduced()) { s.drag.fx = null; s.drag.fy = null }
       s.sim.alphaTarget(0)
     }
-    s.drag = null; s.pan = null; s.edgeHit = null
+    s.drag = null; s.pan = null; s.edgeHit = null; s.follow = []
   }
   function zoom(f, mx, my) {
     const s = st.current, c = canvas.current
@@ -580,12 +601,19 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
   const own = adj[c.id] || new Set()
   const free = (n) => n && n !== c && !fixed.has(n.id) && (n.x == null || !owner.has(n.id) || owner.get(n.id) === c.id)
   const rank = new Map(items.map((id, i) => [id, i]))
-  const kindRank = (n) => (n.kind === 'authority' ? 0 : n.kind === 'lot' ? 1 : won.has(n.id) ? 2 : 3)
+  const kindRank = (n) => (n.kind === 'authority' ? 0 : lotRank.has(n.id) ? 1 : won.has(n.id) ? 2 : 3)
   const ring0 = [...own].map((id) => byId[id]).filter(free)
-  const t0 = ring0.filter((n) => n.kind !== 'more')
-    .sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || kindRank(a) - kindRank(b) || (a.name || '').localeCompare(b.name || ''))
+  // A contract's lots sit close round it; the companies that took part in them go on the dial, lot by lot.
+  const lots = ring0.filter((n) => n.kind === 'lot').sort((a, b) => String(a.key ?? a.id).localeCompare(String(b.key ?? b.id), 'es', { numeric: true }))
+  const lotRank = new Map()
+  lots.forEach((lo, i) => { for (const id of adj[lo.id] || []) if (id !== c.id && !lotRank.has(id)) lotRank.set(id, i) })
+  const viaLots = [...lotRank.keys()].map((id) => byId[id]).filter((n) => n && !own.has(n.id) && n.kind !== 'more' && free(n))
+  const t0 = [...ring0.filter((n) => n.kind !== 'more' && n.kind !== 'lot'), ...viaLots]
+    .sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || kindRank(a) - kindRank(b)
+      || (lotRank.get(a.id) ?? -1) - (lotRank.get(b.id) ?? -1) || (a.name || '').localeCompare(b.name || ''))
   t0.push(...ring0.filter((n) => n.kind === 'more'))
   const in0 = new Set(t0.map((n) => n.id))
+  for (const lo of lots) in0.add(lo.id)
   const t1 = []
   for (const n of t0) {
     for (const id of adj[n.id] || []) {
@@ -638,6 +666,22 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
       n.tx = cx + r * Math.cos(a); n.ty = cy + r * Math.sin(a); n._px = cx; n._py = cy
       ids.set(n.id, { tier: 0, frac: (from + k) / t0.length, a })
     })
+  }
+  // The lots, close round the contract, each facing the companies that took part in it.
+  if (lots.length) {
+    const rl = Math.max(c.r + LOT_R, sum(lots) / TAU)
+    lots.forEach((lo, i) => {
+      const as = [...(adj[lo.id] || [])].filter((id) => id !== c.id).map((id) => ids.get(id)?.a
+        ?? (byId[id]?.x != null ? Math.atan2(byId[id].y - cy, byId[id].x - cx) : null)).filter((a) => a != null)
+      lo._a = as.length ? Math.atan2(as.reduce((a, x) => a + Math.sin(x), 0), as.reduce((a, x) => a + Math.cos(x), 0))
+        : start + ((i + 0.5) / lots.length) * span
+    })
+    spread(lots, rl, size)
+    for (const lo of lots) {
+      lo.tx = cx + rl * Math.cos(lo._a); lo.ty = cy + rl * Math.sin(lo._a); lo._px = cx; lo._py = cy
+      ids.set(lo.id, { tier: 0, frac: 0, a: lo._a })
+      delete lo._a
+    }
   }
   // The ring beyond, each facing what it hangs from.
   for (const n of t1) {
