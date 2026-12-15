@@ -1,29 +1,42 @@
 // search-ui/src/red/RedApp.jsx — the contracting network: authorities, contracts and companies, and who won
 // or bid. The network grows as it is explored: clicking a node (or Enter on it) selects it and loads its
-// neighbours, and a new search adds to what is there; what was loaded is remembered up to CACHE_MAX
-// entities, the least recently seen forgotten first. "Limpiar" starts again. The filter panel restricts
-// which contracts are drawn and lists entities to add, also from a sentence (search-api/nl_filter.py).
+// neighbours, a page at a time (PAGE items, the latest first, winners only); what is left is a "+N" node on
+// it that lets out the next items when opened, and a contract whose losing bidders were left out gets a
+// "+N licitadores" one. A new search adds to what is there; what was loaded is remembered up to CACHE_MAX
+// entities, the least recently seen forgotten first, never a node expanded. "Limpiar" starts again. The
+// view draws contracts, or only organizations (one link per authority and company that dealt). The filter
+// panel restricts which contracts are drawn and lists entities to add, also from a sentence
+// (search-api/nl_filter.py). Each load remembers the node the reader came from, so the path explored stays
+// drawn whole and the trail in the header retraces it.
 // Route: #/red/<contract|authority|company>/<id> adds that node. The panel beside the graph says the same
-// as the picture in words and links, so the page works with a keyboard and a screen reader alone.
+// as the picture in words and links, and does all it does (pages, order, choosing one by one), so the page
+// works with a keyboard and a screen reader alone.
 // Inside the buscador (App) the page has no header of its own: `host` gives the header's slots, where its
-// tools (Filtros, Limpiar) and the trail of what was loaded go while it is `active`, and `pickRef`, which the
-// buscador's search bar calls with the company or authority picked. Without `host` it draws its own header.
+// tools (Filtros, Limpiar) and the trail of what was loaded go while it is `active`, `pickRef`, which the
+// buscador's search bar calls with the company or authority picked, and `showTenders`, which shows an
+// organization's tenders in the search. Without `host` it draws its own header.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useHash } from '../pilot/route.js'
+import { shortOrg } from '../pilot/labels.js'
 import { money } from '../format.js'
-import { Network, LoaderCircle, Plus, Trash2, Funnel, X } from '../icons.js'
+import { Network, LoaderCircle, Plus, Trash2, Funnel, X, Check, Search } from '../icons.js'
 import SearchBar from '../components/SearchBar.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
+import Legend, { Glyph, Line } from './Legend.jsx'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import ActiveFilters from '../components/ActiveFilters.jsx'
 import { activeFilterList, removeFromGroup } from '../filters.js'
 import { find, neighbourhood } from './redApi.js'
-import { CACHE_MAX, KIND, OUTCOME, LINK, contractTerms, edgeText, explorable, graphFilterToGroup, groupToGraphFilter, hasTerms, isRed, neighbours, nodeId, nodeSummary, parseRed, redHref, remember, touch } from './model.js'
+import { CACHE_MAX, FLOWER, CHOOSE, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
+  graphFilterToGroup, groupToGraphFilter, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, nodeSummary, noun, pageItems, pairKey,
+  parseRed, redHref, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
 
-const LIMITS = [20, 40, 100, 200]
-const REPLAY = 12          // loads redone when the filter changes, latest first
+export { Glyph }
+
+const REPLAY = 12          // loads redone when the filter or the view changes, latest first
+const SORTS = [['recent', 'Más recientes'], ['amount', 'Mayor importe'], ['count', 'Más frecuentes']]
 
 export default function RedApp({ host }) {
   const hash = useHash()
@@ -31,10 +44,12 @@ export default function RedApp({ host }) {
   const route = parseRed(hash)
   const [graph, setGraph] = useState(null)
   const [selected, setSelected] = useState(null)
-  const [loads, setLoads] = useState([])          // what was loaded, in order: [{id, kind, key, name, total, shown, limit}]
+  const [loads, setLoads] = useState([])          // what was loaded, in order (model.js: a load)
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState(null)            // {type: 'error'|'note', text}
-  const [limit, setLimit] = useState(40)
+  const [view, setView] = useState('contracts')   // contracts | orgs
+  const [hidden, setHidden] = useState(() => new Set())   // kinds the reader hid
+  const [hint, setHint] = useState(null)          // a node the trail points at
   // The filter, as the search's (filters.js, one group): `draft` while the filter screen is open,
   // `applied` what the network is drawn with; `extra` holds terms from a sentence the screen has no tab for.
   const [draft, setDraft] = useState(EMPTY_GRAPH_FILTER)
@@ -48,10 +63,50 @@ export default function RedApp({ host }) {
   const tick = useRef(0)
   const graphRef = useRef(null)
   graphRef.current = graph
+  const loadsRef = useRef(loads)
+  loadsRef.current = loads
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const canvasApi = useRef(null)
   const loaded = useMemo(() => new Set(loads.map((l) => l.id)), [loads])
+  const shown = useMemo(() => display(graph, loads, { hidden }), [graph, loads, hidden])
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  const path = useMemo(() => explored(graph, loads), [graph, loads])
+
+  // One page of a load's neighbours, as the view draws them (a contract, or a pair, always as contracts).
+  const ask = useCallback((l, { offset = 0, limit = PAGE, sort = l.sort } = {}) => neighbourhood({
+    kind: l.kind, id: l.key, limit, offset, sort: sort || 'recent', bidders: l.bidders || 'winners',
+    view: l.kind === 'contract' || l.pair ? 'contracts' : view,
+    filter: l.pair ? { ...filter, company_nifs: [l.pair] } : filter,
+  }), [filter, view])
+  // A load as its first page leaves it.
+  const record = useCallback((l, d) => {
+    const c = d.nodes.find((n) => n.id === d.center)
+    const of = itemKind(l.kind, l.pair ? 'contracts' : view)
+    const base = { sort: 'recent', bidders: 'winners', ...l, id: l.id || nodeId(l.kind, l.key), center: d.center, of,
+      name: l.pair ? l.name : c?.name || l.name || l.key, next: 0, picked: [], items: [] }
+    return afterPage(base, d, { offset: 0, items: pageItems(d, of).map((n) => n.id) })
+  }, [view])
+  // Nodes memory must not forget: every node expanded.
+  const keepIds = () => loadsRef.current.map((l) => l.center)
+  // Where the reader came from: the node selected before (a "+N" stands for its node), else the last load.
+  function origin(id) {
+    const sel = selectedRef.current
+    const ls = loadsRef.current
+    const from = sel?.startsWith('more:') ? shownRef.current?.nodes.find((n) => n.id === sel)?.parent
+      : sel?.startsWith('edge:') ? null : sel
+    const f = from || ls[ls.length - 1]?.center || null
+    return f === id ? ls.find((l) => l.id === id)?.from ?? null : f
+  }
+  function fail(e, name) {
+    setMsg({ type: 'error', text: e.status === 404 ? `${name}: todavía no está en el grafo (puede que su adjudicación no se haya cargado aún).`
+      : e.status === 503 ? 'El grafo no está disponible en este servidor.' : `No se pudieron cargar los vecinos de ${name}: ${e.message}` })
+  }
 
   const load = useCallback(async ({ kind, key, name }, opts = {}) => {
     const id = nodeId(kind, key)
+    const from = origin(id)
     setSelected(id)
     if (!explorable({ kind })) return
     if (!opts.force && loaded.has(id) && graphRef.current?.nodes.some((n) => n.id === id)) {
@@ -60,16 +115,73 @@ export default function RedApp({ host }) {
     }
     setBusy(id); setMsg(null)
     try {
-      const lim = opts.limit || limit
-      const d = await neighbourhood({ kind, id: key, limit: lim, filter })
-      setGraph((g) => remember(g, d, { tick: ++tick.current, max: CACHE_MAX, keep: [id] }))
-      const c = d.nodes.find((n) => n.id === d.center)
-      setLoads((ls) => [...ls.filter((l) => l.id !== id), { id, kind, key, name: c?.name || name || key, total: d.total, shown: d.shown, limit: lim }])
-    } catch (e) {
-      setMsg({ type: 'error', text: e.status === 404 ? `${name || key}: todavía no está en el grafo (puede que su adjudicación no se haya cargado aún).`
-        : e.status === 503 ? 'El grafo no está disponible en este servidor.' : `No se pudieron cargar los vecinos de ${name || key}: ${e.message}` })
-    } finally { setBusy(null) }
-  }, [loaded, limit, filter])
+      const l = { id, kind, key, name, from, sort: opts.sort || 'recent', bidders: opts.bidders || 'winners' }
+      const d = await ask(l)
+      setGraph((g) => ({ ...remember(g, d, { tick: ++tick.current, max: CACHE_MAX, keep: [id, ...keepIds()] }), grow: null }))
+      setLoads((ls) => [...ls.filter((x) => x.id !== id), record(l, d)])
+    } catch (e) { fail(e, name || key) } finally { setBusy(null) }
+  }, [loaded, ask, record]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A page (or the one item `only`, of rank `pick`) comes into the graph: its new items as petals of the
+  // load's "+N", which the canvas lays out fanning out of it.
+  function grow(l, d, { offset, pick, only }) {
+    const part = only ? itemPart(d, only) : d
+    const items = only ? [only] : pageItems(d, l.of).map((n) => n.id)
+    const cluster = `more:${l.id}`
+    setGraph((g) => ({ ...bloom(g, remember(g, part, { tick: ++tick.current, max: CACHE_MAX, keep: keepIds() }), items, cluster),
+      grow: { cluster, parent: l.center, ids: items } }))
+    setLoads((ls) => ls.map((x) => (x.id === l.id ? afterPage(x, d, { offset, pick, items }) : x)))
+  }
+  async function more(l, limit = FLOWER) {
+    const cluster = `more:${l.id}`
+    setBusy(selectedRef.current === cluster ? cluster : l.center); setMsg(null)
+    try {
+      const offset = l.next || 0
+      grow(l, await ask(l, { offset, limit }), { offset })
+    } catch (e) { fail(e, l.name) } finally { setBusy(null) }
+  }
+  // The next CHOOSE items, to add one by one.
+  const choose = (l) => ask(l, { offset: l.next || 0, limit: CHOOSE })
+  const addOne = (l, d, id, pick) => grow(l, d, { offset: l.next || 0, pick, only: id })
+  // Another order: the load's first page again in it, what its old pages brought (and nothing else holds) forgotten.
+  async function resort(l, sort) {
+    setBusy(l.center); setMsg(null)
+    try {
+      const d = await ask(l, { sort })
+      const nl = record({ ...l, sort }, d)
+      const others = loadsRef.current.filter((x) => x.id !== l.id)
+      const keep = new Set([...nl.items, ...others.flatMap((x) => x.items || []), ...keepIds(), ...path.nodes])
+      setGraph((g) => ({ ...remember(forget(g, (l.items || []).filter((id) => !nl.items.includes(id)), keep), d,
+        { tick: ++tick.current, max: CACHE_MAX, keep: keepIds() }), grow: null }))
+      setLoads((ls) => ls.map((x) => (x.id === l.id ? nl : x)))
+    } catch (e) { fail(e, l.name) } finally { setBusy(null) }
+  }
+  // An authority's contracts with one company (a DEALT link), drawn as contracts.
+  async function pair(e) {
+    const g = graphRef.current
+    const a = g.nodes.find((n) => n.id === e.src), co = g.nodes.find((n) => n.id === e.dst)
+    if (!a || !co) return
+    const l = { id: `pair:${a.key}|${co.key}`, kind: 'authority', key: a.key, pair: co.key, from: co.id,
+      name: `${shortOrg(a.name, 22)} × ${shortOrg(co.name, 22)}`, sort: 'recent', bidders: 'winners' }
+    setBusy(a.id); setMsg(null)
+    try {
+      const d = await ask(l)
+      setGraph((g0) => ({ ...remember(g0, d, { tick: ++tick.current, max: CACHE_MAX, keep: [a.id, co.id, ...keepIds()] }), grow: null }))
+      setLoads((ls) => [...ls.filter((x) => x.id !== l.id), record(l, d)])
+    } catch (err) { fail(err, l.name) } finally { setBusy(null) }
+  }
+  // A node opened on the map or in the panel: its neighbours, or what a "+N" holds.
+  function open(n) {
+    if (n.kind !== 'more') return load({ kind: n.kind, key: n.key, name: n.name })
+    setSelected(n.id)
+    if (n.bidders) {
+      const c = graphRef.current?.nodes.find((x) => x.id === n.bidders)
+      return c && load({ kind: 'contract', key: c.key, name: c.name }, { force: true, bidders: 'all' })
+    }
+    const l = loadsRef.current.find((x) => x.id === n.load)
+    return l && more(l)
+  }
+  const toggleKind = (k) => setHidden((h) => { const s = new Set(h); if (s.has(k)) s.delete(k); else s.add(k); return s })
 
   // The route adds its node (a search, a link from a result card, the browser's back button). Arriving from
   // outside the network (a result card, the account pages), the filters are cleared first, as Limpiar does,
@@ -89,16 +201,8 @@ export default function RedApp({ host }) {
   }, [route.kind, route.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { prevHash.current = hash }, [hash])     // after the effect above, which reads the previous one
 
-  // A new filter redraws what was loaded, with it.
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) { first.current = false; return }
-    const come = arriving.current
-    arriving.current = null
-    const again = come
-      ? [...loads.filter((l) => l.id !== nodeId(come.kind, come.key)).slice(-(REPLAY - 1)), { id: nodeId(come.kind, come.key), ...come, limit }]
-      : loads.slice(-REPLAY)
-    if (!again.length) return
+  // Redraw the latest loads (`again`) from scratch, each with as many items as it had; then `after(done)`.
+  function redraw(again, after) {
     let live = true
     ;(async () => {
       setBusy('all'); setMsg(null)
@@ -106,20 +210,42 @@ export default function RedApp({ host }) {
       const done = []
       for (const l of again) {
         try {
-          const d = await neighbourhood({ kind: l.kind, id: l.key, limit: l.limit, filter })
+          const d = await ask(l, { limit: Math.min(200, Math.max(PAGE, l.next || PAGE)) })
           g = remember(g, d, { tick: ++tick.current })
-          const c = d.nodes.find((n) => n.id === d.center)
-          done.push({ ...l, name: c?.name || l.name || l.key, total: d.total, shown: d.shown })
+          done.push(record(l, d))
         } catch { /* one that fails is left out; the others are drawn */ }
       }
       if (!live) return
-      setGraph(g); setLoads(done); setBusy(null)
+      setGraph(g && { ...g, grow: null }); setLoads(done); setBusy(null)
+      after?.(done)
+    })()
+    return () => { live = false }
+  }
+
+  // A new filter redraws what was loaded, with it.
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    const come = arriving.current
+    arriving.current = null
+    const again = come
+      ? [...loads.filter((l) => l.id !== nodeId(come.kind, come.key)).slice(-(REPLAY - 1)), { id: nodeId(come.kind, come.key), ...come }]
+      : loads.slice(-REPLAY)
+    if (!again.length) return
+    return redraw(again, (done) => {
       if (come && !done.some((l) => l.kind === come.kind && l.key === come.key)) {
         setMsg({ type: 'error', text: `${come.key}: no se pudieron cargar sus vecinos (puede que todavía no esté en el grafo).` })
       } else setMsg(hasTerms(filter) ? { type: 'note', text: 'Red redibujada con los filtros.' } : null)
-    })()
-    return () => { live = false }
+    })
   }, [filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Another view redraws what was loaded, in it.
+  const firstView = useRef(true)
+  useEffect(() => {
+    if (firstView.current) { firstView.current = false; return }
+    if (!loads.length) return
+    return redraw(loads.slice(-REPLAY))
+  }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!isRed()) return                      // kept mounted behind the search page: its title is not ours
@@ -166,7 +292,7 @@ export default function RedApp({ host }) {
   }, [graph])
   const summary = graph ? Object.entries(KIND).filter(([k]) => counts[k])
     .map(([k, v]) => `${counts[k]} ${(counts[k] === 1 ? v.es : v.plural).toLowerCase()}`).join(', ') : ''
-  const last = loads[loads.length - 1]
+  const hiddenNote = [...hidden].filter((k) => counts[k]).map((k) => KIND[k].plural.toLowerCase()).join(', ')
   const nFilters = activeFilterList(applied.groups[0]).length + Object.keys(extra).length
   const extraChips = Object.entries(extra).map(([k, v]) => [k, `${k === 'authority_name' ? 'Órgano' : 'Empresa'} «${v}»`])
   const pick = (o) => load({ kind: o.kind, key: o.id, name: o.name })
@@ -182,15 +308,23 @@ export default function RedApp({ host }) {
       </button>
     </>
   )
+  // The trail: each step of the path, in order; pointing at one shows it on the map, choosing it goes there.
+  const current = loads.some((l) => l.center === selected) ? selected : loads[loads.length - 1]?.center
+  const trailRef = useRef(null)
+  useEffect(() => { trailRef.current?.querySelector('.on')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }, [current, loads.length])
   const trail = loads.length > 0 && (
-    <nav className={`red-trail ${host ? '' : 'red-wrap'}`} aria-label="Lo cargado en la red">
-      <ol>{loads.slice(-10).map((t) => (
+    <nav className={`red-trail ${host ? '' : 'red-wrap'}`} aria-label="Lo cargado en la red"
+      title={`${graph?.nodes.length || 0} de ${CACHE_MAX} entidades en memoria`}>
+      <ol ref={trailRef}>{loads.map((t) => (
         <li key={t.id}>
-          <button type="button" className={t.id === selected ? 'on' : ''} aria-current={t.id === selected ? 'true' : undefined}
-            onClick={() => setSelected(t.id)}><i className={`kind-mark k-${t.kind}`} aria-hidden="true" />{t.name}</button>
+          <button type="button" className={t.center === current ? 'on' : ''} aria-current={t.center === current ? 'step' : undefined}
+            aria-label={`${t.pair ? 'Contratos entre' : KIND[t.kind].es}: ${t.name}`} title={t.name}
+            onMouseEnter={() => setHint(t.center)} onMouseLeave={() => setHint(null)} onFocus={() => setHint(t.center)} onBlur={() => setHint(null)}
+            onClick={() => { setSelected(t.center); canvasApi.current?.focus(t.center) }}>
+            <i className={`kind-mark k-${t.kind}`} aria-hidden="true" />{stepName(t, graph)}
+          </button>
         </li>
       ))}</ol>
-      <span className="red-mem">{graph?.nodes.length || 0} de {CACHE_MAX} entidades en memoria</span>
     </nav>
   )
 
@@ -245,25 +379,22 @@ export default function RedApp({ host }) {
         {graph && (
           <div className="red-layout">
             <section className="red-graph" aria-label="Grafo">
-              <Legend counts={counts}>
-                <label className="red-limit">Contratos por nodo{' '}
-                  <select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                    {LIMITS.map((l) => <option key={l} value={l}>{l}</option>)}
-                  </select>
-                </label>
-              </Legend>
-              {last && last.total > last.shown && (
-                <p className="red-note">{last.name}: se muestran sus {last.shown} contratos más recientes de {last.total.toLocaleString('es-ES')}.
-                  {last.limit < 200 && <> <button type="button" className="linkish"
-                    onClick={() => load(last, { force: true, limit: LIMITS.find((l) => l > last.limit) })}>Mostrar más</button></>}
-                </p>
-              )}
-              <GraphCanvas graph={graph} selected={selected} busy={busy} onSelect={setSelected}
-                onOpen={(n) => load({ kind: n.kind, key: n.key, name: n.name })}
-                height="calc(100vh - 300px)" label={`Grafo de ${summary}. Pulsa un nodo para cargar sus vecinos.`} />
+              <GraphCanvas graph={shown} selected={selected} busy={busy} onSelect={setSelected} onOpen={open}
+                onEdge={(l) => setSelected(`edge:${l.key}`)} path={path} hint={hint} api={canvasApi}
+                tools={(
+                  <div className="rg-view" role="group" aria-label="Qué dibujar">
+                    <button type="button" aria-pressed={view === 'contracts'} onClick={() => setView('contracts')}>Contratos</button>
+                    <button type="button" aria-pressed={view === 'orgs'} onClick={() => setView('orgs')}>Solo organizaciones</button>
+                  </div>
+                )}
+                height="calc(100vh - 290px)" label={`Grafo de ${summary}. Pulsa un nodo para cargar sus vecinos.`}>
+                <Legend hidden={hidden} onToggle={toggleKind} view={view} />
+              </GraphCanvas>
+              <p className="red-status">{summary}{hiddenNote && ` · ocultos: ${hiddenNote}`}</p>
             </section>
-            <Panel graph={graph} selected={selected} loaded={loaded} busy={busy} onSelect={setSelected}
-              onLoad={(n) => load({ kind: n.kind, key: n.key, name: n.name })} />
+            <Panel graph={graph} shown={shown} selected={selected} loads={loads} loaded={loaded} busy={busy} hidden={hidden} host={host}
+              act={{ select: setSelected, load: (n) => load({ kind: n.kind, key: n.key, name: n.name }), open, more, choose, addOne, resort, pair,
+                bidders: (c) => load({ kind: 'contract', key: c.key, name: c.name }, { force: true, bidders: 'all' }), toggle: toggleKind }} />
           </div>
         )}
       </main>
@@ -271,39 +402,12 @@ export default function RedApp({ host }) {
   )
 }
 
-// What each mark is, in the pilot's words and colours.
-function Legend({ counts, children }) {
-  return (
-    <div className="red-legend">
-      <ul aria-label="Tipos de nodo">
-        {Object.entries(KIND).filter(([k]) => counts[k]).map(([k, v]) => (
-          <li key={k}><Glyph kind={k} />{v.plural} <span className="n">{counts[k]}</span></li>
-        ))}
-      </ul>
-      <ul aria-label="Tipos de enlace">
-        <li><Line style={OUTCOME.won} />Adjudicación</li>
-        <li><Line style={LINK} />Oferta no adjudicada, licitación o lote</li>
-      </ul>
-      <span className="red-legend-tools">{children}</span>
-    </div>
-  )
-}
-
-export function Glyph({ kind }) {
-  const { color, shape } = KIND[kind]
-  return (
-    <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-      {shape === 'diamond' ? <path d="M8 3 13 8 8 13 3 8Z" fill={color} /> : <circle cx="8" cy="8" r={kind === 'lot' ? 4 : 6} fill={color} />}
-    </svg>
-  )
-}
-
-function Line({ style }) {
-  return (
-    <svg className="line" viewBox="0 0 28 8" aria-hidden="true">
-      <line x1="1" y1="4" x2="27" y2="4" stroke={style.color} strokeWidth={style.width} />
-    </svg>
-  )
+// A step of the trail in few words: an organization's short name, a contract's expediente.
+function stepName(t, graph) {
+  if (t.pair) return t.name
+  if (t.kind !== 'contract') return shortOrg(t.name, 34)
+  const n = graph?.nodes.find((x) => x.id === t.center)
+  return n?.expediente || (t.name?.length > 32 ? `${t.name.slice(0, 31)}…` : t.name)
 }
 
 function facts(n) {
@@ -317,65 +421,195 @@ function facts(n) {
   ].filter(Boolean)
 }
 
-// The selected node in words: what it is, and each thing it is linked to.
-function Panel({ graph, selected, loaded, busy, onSelect, onLoad }) {
+const Aside = ({ label, children }) => <aside id="red-panel" className="red-panel" tabIndex={-1} aria-label={label}>{children}</aside>
+
+// The selected node in words: what it is, its pages, and each thing it is linked to. A "+N" selected shows
+// the pages it stands for; a DEALT link selected, what the two organizations did together.
+function Panel({ graph, shown, selected, loads, loaded, busy, hidden, host, act }) {
   const byId = Object.fromEntries(graph.nodes.map((n) => [n.id, n]))
+  if (selected?.startsWith('edge:')) {
+    const e = graph.edges.find((x) => `edge:${pairKey(x.src, x.dst)}` === selected)
+    if (e) return <Aside label="Detalle de la relación"><EdgeCard e={e} byId={byId} busy={busy} act={act} /></Aside>
+  }
+  const cl = selected?.startsWith('more:') ? shown.nodes.find((x) => x.id === selected) : null
+  if (cl) {
+    const l = loads.find((x) => x.id === cl.load), parent = byId[cl.parent]
+    return (
+      <Aside label="Detalle">
+        <div className="red-card">
+          <div className="red-kind"><Glyph kind="more" />Por mostrar</div>
+          <h2>{cl.name}</h2>
+          <p className="sub">{cl.bidders ? `Empresas que licitaron sin ganar en «${parent?.name}».` : `De ${parent?.name}.`}</p>
+          {l && <Pages l={l} graph={graph} busy={busy} act={act} />}
+          <div className="red-actions">
+            <button type="button" className="btn" onClick={() => act.open(cl)} disabled={!!busy}>
+              {busy === cl.id ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+              {cl.bidders ? ' Mostrar los licitadores' : ` Desplegar ${Math.min(FLOWER, cl.count)} más`}
+            </button>
+            {parent && <button type="button" className="btn ghost" onClick={() => act.select(parent.id)}>Volver a {shortOrg(parent.name, 30)}</button>}
+          </div>
+        </div>
+      </Aside>
+    )
+  }
   const n = byId[selected]
   if (!n) {
     return (
-      <aside id="red-panel" className="red-panel" tabIndex={-1} aria-label="Detalle">
+      <Aside label="Detalle">
         <div className="red-card"><p className="sub">Pulsa un nodo del grafo, o uno de lo cargado arriba, para ver aquí sus vínculos.</p></div>
-      </aside>
+      </Aside>
     )
   }
   const groups = {}
   for (const x of neighbours(graph, n.id)) (groups[x.node.kind] ||= []).push(x)
   for (const g of Object.values(groups)) {
-    g.sort((a, b) => (a.edge.outcome === 'won' ? 0 : 1) - (b.edge.outcome === 'won' ? 0 : 1) || (a.node.name || '').localeCompare(b.node.name || ''))
+    g.sort((a, b) => (a.edge.outcome === 'won' || a.edge.won ? 0 : 1) - (b.edge.outcome === 'won' || b.edge.won ? 0 : 1) || (a.node.name || '').localeCompare(b.node.name || ''))
   }
   const isLoaded = loaded.has(n.id)
+  const l = loads.find((x) => x.id === n.id)
+  const hiddenBidders = n.kind === 'contract' && n.n_hidden_bidders > 0 && !loads.some((x) => x.id === n.id && x.bidders === 'all')
   return (
-    <aside id="red-panel" className="red-panel" tabIndex={-1} aria-label="Detalle y vecinos">
+    <Aside label="Detalle y vecinos">
       <div className="red-card">
         <div className="red-kind"><Glyph kind={n.kind} />{KIND[n.kind].es}</div>
         <h2>{n.name}</h2>
         <div className="red-facts">{facts(n).map((f) => <span key={f}>{f}</span>)}</div>
         <p className="sub">{nodeSummary(n, graph)}</p>
+        {l && l.kind !== 'contract' && <Pages l={l} graph={graph} busy={busy} act={act} />}
+        {hiddenBidders && (
+          <p className="red-count">Se muestran las adjudicatarias; {nf(n.n_hidden_bidders)} {noun('bidder', n.n_hidden_bidders)} más.{' '}
+            <button type="button" className="linkish" onClick={() => act.bidders(n)} disabled={!!busy}>Mostrar todos</button></p>
+        )}
         <div className="red-actions">
           {explorable(n) && !isLoaded && (
-            <button type="button" className="btn" onClick={() => onLoad(n)} disabled={busy === n.id}>
+            <button type="button" className="btn" onClick={() => act.load(n)} disabled={busy === n.id}>
               {busy === n.id ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Cargar sus vecinos
             </button>
           )}
           {isLoaded && <span className="red-done">Vecinos cargados</span>}
+          {host?.showTenders && (n.kind === 'authority' || n.kind === 'company') && (
+            <button type="button" className="btn ghost" onClick={() => host.showTenders({ kind: n.kind, id: n.key, name: n.name })}>
+              <Search size={14} aria-hidden="true" /> Ver sus licitaciones
+            </button>
+          )}
           {explorable(n) && <a className="btn ghost" href={redHref(n.kind, n.key)}>Enlace a este nodo</a>}
         </div>
       </div>
       {['authority', 'contract', 'lot', 'company'].filter((k) => groups[k]).map((k) => (
         <section key={k} className="red-group" aria-labelledby={`g-${k}`}>
           <h3 id={`g-${k}`}><Glyph kind={k} />{KIND[k].plural} <span className="n">{groups[k].length}</span></h3>
-          <ul>
-            {groups[k].map(({ node, edge }) => (
-              <li key={node.id}>
-                <button type="button" className="red-item" onClick={() => onSelect(node.id)} aria-label={`${node.name}. ${edgeText(edge, n.id)}. Seleccionar`}>
-                  <span className="red-item-name">{node.name}</span>
-                  <span className={`red-item-edge o-${edge.outcome === 'won' ? 'won' : 'other'}`}>
-                    {edge.rel === 'PARTICIPATED' && <Line style={OUTCOME[edge.outcome] || OUTCOME.unknown} />}
-                    {edgeText(edge, n.id)}
-                    {edge.amount != null && ` · ${money(edge.amount)}`}
-                    {edge.price != null && edge.outcome !== 'won' && ` · oferta ${money(edge.price)}`}
-                  </span>
-                </button>
-                {explorable(node) && !loaded.has(node.id) && (
-                  <button type="button" className="red-go" onClick={() => onLoad(node)} aria-label={`Cargar los vecinos de ${node.name}`}>
-                    <Plus size={15} aria-hidden="true" />
+          {hidden.has(k) ? (
+            <p className="red-hidden">Ocultos en el grafo.{' '}
+              <button type="button" className="linkish" onClick={() => act.toggle(k)}>Mostrar {KIND[k].plural.toLowerCase()}</button></p>
+          ) : (
+            <ul>
+              {groups[k].map(({ node, edge }) => (
+                <li key={node.id}>
+                  <button type="button" className="red-item" onClick={() => act.select(node.id)} aria-label={`${node.name}. ${edgeText(edge, n.id)}. Seleccionar`}>
+                    <span className="red-item-name">{node.name}</span>
+                    <span className={`red-item-edge o-${edge.outcome === 'won' || edge.won ? 'won' : 'other'}`}>
+                      {(edge.rel === 'PARTICIPATED' || edge.rel === 'DEALT') && <Line style={edge.rel === 'DEALT' ? { color: edge.won ? '#16a34a' : '#9ca3af', width: 2 } : OUTCOME[edge.outcome] || OUTCOME.unknown} />}
+                      {edgeText(edge, n.id)}
+                      {edge.amount != null && ` · ${money(edge.amount)}`}
+                      {edge.price != null && edge.outcome !== 'won' && ` · oferta ${money(edge.price)}`}
+                    </span>
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {edge.rel === 'DEALT' && (
+                    <button type="button" className="red-go red-go-text" onClick={() => act.select(`edge:${pairKey(edge.src, edge.dst)}`)}
+                      aria-label={`La relación entre ${n.name} y ${node.name}`}>Relación</button>
+                  )}
+                  {explorable(node) && !loaded.has(node.id) && (
+                    <button type="button" className="red-go" onClick={() => act.load(node)} aria-label={`Cargar los vecinos de ${node.name}`}>
+                      <Plus size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       ))}
-    </aside>
+    </Aside>
+  )
+}
+
+// A load's pages: how many of how many, in which order, the next page, or the next ones to choose from.
+function Pages({ l, graph, busy, act }) {
+  const [choice, setChoice] = useState(null)     // {status, d, offset} | null
+  useEffect(() => { setChoice(null) }, [l.id, l.sort, l.next])
+  const left = remaining(l), total = l.total || 0
+  const has = new Set(graph.nodes.map((n) => n.id))
+  async function toggle() {
+    if (choice) return setChoice(null)
+    setChoice({ status: 'loading' })
+    try { setChoice({ status: 'done', d: await act.choose(l), offset: l.next || 0 }) } catch (e) { setChoice({ status: 'error', message: e.message }) }
+  }
+  const items = choice?.d ? pageItems(choice.d, l.of) : []
+  const meta = (it) => {
+    if (it.kind === 'contract') return [it.date && String(it.date).slice(0, 10), it.amount != null && money(it.amount)].filter(Boolean).join(' · ')
+    const e = choice.d.edges.find((x) => x.rel === 'DEALT' && (x.src === it.id || x.dst === it.id))
+    return e ? edgeText(e) : ''
+  }
+  return (
+    <div className="red-pages">
+      <div className="red-pages-row">
+        <span className="red-count"><strong>{nf(shownOf(l))}</strong> de {nf(total)} {noun(l.of, total)}</span>
+        <label className="red-sort">Orden{' '}
+          <select value={l.sort || 'recent'} onChange={(e) => act.resort(l, e.target.value)} disabled={!!busy}>
+            {SORTS.filter(([k]) => k !== 'count' || l.of !== 'contract').map(([k, es]) => <option key={k} value={k}>{es}</option>)}
+          </select>
+        </label>
+      </div>
+      {left > 0 && (
+        <div className="red-actions">
+          <button type="button" className="btn ghost sm" onClick={() => act.more(l, PAGE)} disabled={!!busy}>+{Math.min(PAGE, left)} más</button>
+          <button type="button" className="btn ghost sm" aria-expanded={!!choice} onClick={toggle}>Elegir…</button>
+        </div>
+      )}
+      {choice?.status === 'loading' && <p className="red-count"><LoaderCircle size={13} className="spinner" aria-hidden="true" /> Cargando…</p>}
+      {choice?.status === 'error' && <p className="red-count" role="alert">No se pudieron listar: {choice.message}</p>}
+      {choice?.status === 'done' && (
+        <ol className="red-choose" aria-label={`Siguientes ${noun(l.of, 2)}`}>
+          {items.map((it, i) => {
+            const added = has.has(it.id)
+            return (
+              <li key={it.id}>
+                <span className="red-choose-text"><span className="red-item-name">{it.kind === 'contract' ? it.name : shortOrg(it.name, 60)}</span>
+                  <span className="rf-meta">{meta(it)}</span></span>
+                <button type="button" className="red-go" disabled={added} onClick={() => act.addOne(l, choice.d, it.id, choice.offset + i)}
+                  aria-label={added ? `${it.name}: ya en la red` : `Añadir ${it.name} a la red`}>
+                  {added ? <Check size={15} aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}
+                </button>
+              </li>
+            )
+          })}
+          {!items.length && <li className="red-count">No hay más.</li>}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+// A DEALT link: an authority and a company, what they did together, and the contracts between them.
+function EdgeCard({ e, byId, busy, act }) {
+  const a = byId[e.src], co = byId[e.dst]
+  return (
+    <div className="red-card">
+      <div className="red-kind"><Line style={{ color: e.won ? '#16a34a' : '#9ca3af', width: 3 }} />Relación</div>
+      <h2>{a?.name} y {co?.name}</h2>
+      <div className="red-facts">
+        <span>{nf(e.contracts)} {noun('contract', e.contracts)}</span>
+        <span>{e.won ? `${nf(e.won)} adjudicado${e.won === 1 ? '' : 's'}` : 'ninguno adjudicado'}</span>
+        {e.amount != null && <span>{money(e.amount)} adjudicados</span>}
+        {e.last && <span>último {String(e.last).slice(0, 10)}</span>}
+      </div>
+      <div className="red-actions">
+        <button type="button" className="btn" onClick={() => act.pair(e)} disabled={!!busy}>
+          {busy === e.src ? <LoaderCircle size={14} className="spinner" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Ver los contratos entre ambos
+        </button>
+        {a && <button type="button" className="btn ghost" onClick={() => act.select(a.id)}>{shortOrg(a.name, 28)}</button>}
+        {co && <button type="button" className="btn ghost" onClick={() => act.select(co.id)}>{shortOrg(co.name, 28)}</button>}
+      </div>
+    </div>
   )
 }

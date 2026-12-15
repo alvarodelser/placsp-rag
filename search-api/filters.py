@@ -21,6 +21,13 @@ def _prefix(prop: str, values: list[str]) -> dict:
     return _or([{"path": [prop], "operator": "Like", "valueText": f"{v}*"} for v in values])
 
 
+def cpv_prefix(code: str) -> str:
+    """A CPV code's significant prefix: "45000000" (the division) → "45", "90910000" → "9091". The filter
+    screen holds whole codes; a node covers every code below it."""
+    d = str(code).replace('-', '')
+    return d[:max(len(d.rstrip('0')), 2)]
+
+
 def _equal(prop: str, values: list[str]) -> dict:
     return _or([{"path": [prop], "operator": "Equal", "valueText": v} for v in values])
 
@@ -35,16 +42,18 @@ def _number(prop: str, value: float, op: str) -> dict:
 
 
 def build_where(*, cpv=None, status=None, result=None, contract_type=None,
-                procedure=None, nuts=None, authority=None, pub_from=None, pub_to=None,
-                deadline_from=None, deadline_to=None,
+                procedure=None, nuts=None, authority=None, company=None, pub_from=None, pub_to=None,
+                award_from=None, award_to=None, deadline_from=None, deadline_to=None,
                 budget_min=None, budget_max=None, updated_from=None) -> dict | None:
     ops: list[dict] = []
     if cpv:
-        ops.append(_prefix("cpv", cpv))
+        ops.append(_prefix("cpv", [cpv_prefix(c) for c in cpv]))
     if nuts:
         ops.append(_prefix("nuts", nuts))
     if authority:
         ops.append(_equal("contracting_authority_id", authority))
+    if company:  # the index knows the (first) adjudicataria only: a company that bid and lost is not there
+        ops.append(_equal("adjudicatario_nif", company))
     if status:
         ops.append(_equal("status_code", status))
     if result:
@@ -57,6 +66,10 @@ def build_where(*, cpv=None, status=None, result=None, contract_type=None,
         ops.append(_date("publication_date", pub_from, "GreaterThanEqual", False))
     if pub_to:
         ops.append(_date("publication_date", pub_to, "LessThanEqual", True))
+    if award_from:
+        ops.append(_date("award_date", award_from, "GreaterThanEqual", False))
+    if award_to:
+        ops.append(_date("award_date", award_to, "LessThanEqual", True))
     if deadline_from:
         ops.append(_date("submission_deadline", deadline_from, "GreaterThanEqual", False))
     if deadline_to:
@@ -94,9 +107,7 @@ def where_to_gql(where: dict) -> str:
 def cpv_code_where(code: str) -> dict:
     """WHERE clause that matches documents whose cpv array contains any code
     under the given CPV node (uses its significant prefix, e.g. '45' for '45000000')."""
-    d = code.replace('-', '').ljust(8, '0')[:8]
-    prefix = d[:max(len(d.rstrip('0')), 2)]
-    return {"path": ["cpv"], "operator": "Like", "valueText": f"{prefix}*"}
+    return {"path": ["cpv"], "operator": "Like", "valueText": f"{cpv_prefix(code.replace('-', '').ljust(8, '0')[:8])}*"}
 
 
 def build_sort(sort: str | None) -> list[dict]:
@@ -127,15 +138,21 @@ def sort_to_gql(sort: list[dict]) -> str:
 # (it must hold) unless it is listed in `soft`: then a document that fails it is kept but
 # its score is multiplied by (1 - penalty). Weaviate cannot score that, so soft criteria
 # are left out of the `where` and applied when re-ranking (`score_doc`).
+#
+# A group with "negate": true is an exclusion: never a search of its own, it subtracts what it
+# matches (all its criteria, strictly) from what the other groups and the terms return:
+#   (A or B) and not N1 and not N2.  With no positive group the expression is "all but N".
 
 # criterion key -> the flat params that make it up
 CRITERIA = {
     "cpv": ("cpv",), "nuts": ("nuts",), "status": ("status",), "result": ("result",),
     "contract_type": ("contract_type",), "procedure": ("procedure",), "authority": ("authority",),
-    "pub": ("pub_from", "pub_to"), "deadline": ("deadline_from", "deadline_to"),
+    "company": ("company",),
+    "pub": ("pub_from", "pub_to"), "award": ("award_from", "award_to"), "deadline": ("deadline_from", "deadline_to"),
     "budget": ("budget_min", "budget_max"),
 }
-_LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure", "authority"}
+# company: NIFs of the adjudicataria (the UI's Empresa with role "ganó"; the other roles are the network's).
+_LIST_PARAMS = {"cpv", "nuts", "status", "result", "contract_type", "procedure", "authority", "company"}
 _NUM_PARAMS = {"budget_min", "budget_max"}
 FLAT_PARAMS = tuple(p for ps in CRITERIA.values() for p in ps)
 MAX_GROUPS = 8
@@ -149,6 +166,8 @@ def _clean_group(raw: dict) -> dict:
             continue
         if p in _LIST_PARAMS:
             vals = [str(x) for x in (v if isinstance(v, list) else [v]) if str(x)]
+            if p == "company":
+                vals = [x.replace(" ", "").replace("-", "").replace(".", "").upper() for x in vals]
             if vals:
                 g[p] = vals
         elif p in _NUM_PARAMS:
@@ -168,7 +187,8 @@ def _clean_group(raw: dict) -> dict:
             raise ValueError(f"penalty for {k} must be a number")
         if _has(g, k):  # a soft flag on an empty criterion means nothing
             soft[k] = min(1.0, max(0.0, pen))
-    g["soft"] = soft
+    g["negate"] = bool(raw.get("negate"))
+    g["soft"] = {} if g["negate"] else soft  # an exclusion is always strict
     return g
 
 
@@ -219,16 +239,27 @@ def group_where(group: dict, include_soft: bool = False, enforce=()) -> dict | N
     return build_where(**kw)
 
 
+def positive_groups(spec: dict) -> list[tuple[int, dict]]:
+    return [(i, g) for i, g in enumerate(spec["groups"]) if not g.get("negate")]
+
+
+def negated_groups(spec: dict) -> list[dict]:
+    """The exclusions that exclude something (an empty one would exclude everything: ignored)."""
+    return [g for g in spec["groups"] if g.get("negate") and group_where(g) is not None]
+
+
 def expression_where(spec: dict, strict: bool = False, enforce=()) -> dict | None:
     """Where for the whole expression. strict=True also enforces every soft criterion, and
-    `enforce` the soft criteria it names (both used to fetch re-ranking candidates)."""
-    parts = [group_where(g, include_soft=strict, enforce=enforce) for g in spec["groups"]]
-    if any(p is None for p in parts):
-        ors = None  # one group has no (hard) criteria: it matches everything
+    `enforce` the soft criteria it names (both used to fetch re-ranking candidates).
+    Needs Weaviate >= 1.33 for the Not of the exclusions."""
+    parts = [group_where(g, include_soft=strict, enforce=enforce) for _, g in positive_groups(spec)]
+    if not parts or any(p is None for p in parts):
+        ors = None  # no positive group, or one with no (hard) criteria: it matches everything
     else:
         ors = parts[0] if len(parts) == 1 else {"operator": "Or", "operands": parts}
     upd = build_where(updated_from=spec.get("updated_from"))
-    ops = [o for o in (upd, ors) if o is not None]
+    nots = [{"operator": "Not", "operands": [group_where(g)]} for g in negated_groups(spec)]
+    ops = [o for o in (upd, ors) if o is not None] + nots
     if not ops:
         return None
     return ops[0] if len(ops) == 1 else {"operator": "And", "operands": ops}
@@ -253,7 +284,7 @@ def matches(doc: dict, key: str, group: dict) -> bool:
     """Does `doc` (a search hit with the *_code fields) satisfy criterion `key` of `group`?
     An empty criterion always holds."""
     if key == "cpv":
-        want = group.get("cpv")
+        want = [cpv_prefix(w) for w in group.get("cpv") or []]
         return not want or any(str(c).startswith(w) for c in (doc.get("cpv") or []) for w in want)
     if key == "nuts":
         want = group.get("nuts")
@@ -263,9 +294,12 @@ def matches(doc: dict, key: str, group: dict) -> bool:
         prop = {"status": "status_code", "result": "result_code", "authority": "contracting_authority_id",
                 "contract_type": "contract_type_code", "procedure": "procedure_code"}[key]
         return not want or doc.get(prop) in want
-    if key in ("pub", "deadline"):
+    if key == "company":
+        want = group.get("company")
+        return not want or str(doc.get("adjudicatario_nif") or "").upper() in want
+    if key in ("pub", "award", "deadline"):
         lo, hi = CRITERIA[key]
-        d = _day(doc.get("publication_date" if key == "pub" else "submission_deadline"))
+        d = _day(doc.get({"pub": "publication_date", "award": "award_date", "deadline": "submission_deadline"}[key]))
         if group.get(lo) and not (d and d >= group[lo]):
             return False
         if group.get(hi) and not (d and d <= group[hi]):
@@ -285,8 +319,14 @@ def score_doc(doc: dict, spec: dict) -> tuple[float, int, list[str]] | None:
     """(multiplier, group index, failed soft criteria) for the best group `doc` satisfies,
     or None when it satisfies none. The multiplier is the product of (1 - penalty) over the
     soft criteria it fails, so 1.0 is an exact match."""
+    for g in negated_groups(spec):
+        if all(matches(doc, key, g) for key in CRITERIA if _has(g, key)):
+            return None  # excluded
+    pos = positive_groups(spec)
+    if not pos:
+        return (1.0, None, [])
     best = None
-    for gi, g in enumerate(spec["groups"]):
+    for gi, g in pos:
         soft = g.get("soft") or {}
         mult, failed, ok = 1.0, [], True
         for key in CRITERIA:

@@ -80,3 +80,27 @@ def test_authority_criterion_filters_by_id_and_matches_in_python():
     spec = f.parse_filter({"groups": [{"authority": ["A1"], "soft": {"authority": 0.4}}]})
     assert f.score_doc({"contracting_authority_id": "A1"}, spec)[0] == 1.0
     assert f.score_doc({"contracting_authority_id": "B"}, spec) == (0.6, 0, ["authority"])
+
+
+def test_a_negated_group_subtracts_from_the_others():
+    spec = f.parse_filter({"groups": [{"status": ["PUB"]}, {"cpv": ["45"], "negate": True, "soft": {"cpv": 0.3}}]})
+    assert spec["groups"][1]["soft"] == {}  # an exclusion is always strict
+    w = f.expression_where(spec)
+    assert w["operator"] == "And"
+    pos, neg = w["operands"]
+    assert pos == {"path": ["status_code"], "operator": "Equal", "valueText": "PUB"}
+    assert neg == {"operator": "Not", "operands": [{"path": ["cpv"], "operator": "Like", "valueText": "45*"}]}
+    assert "operator: Not, operands: [{ path: [\"cpv\"]" in f.where_to_gql(w)
+
+
+def test_only_negated_groups_mean_all_but_them():
+    spec = f.parse_filter({"groups": [{"cpv": ["72"], "negate": True}, {"negate": True}]})
+    assert f.expression_where(spec) == {"operator": "Not", "operands": [{"path": ["cpv"], "operator": "Like", "valueText": "72*"}]}
+    assert f.score_doc(DOC, spec) == (1.0, None, [])
+    assert f.score_doc({**DOC, "cpv": ["72000000"]}, spec) is None
+
+
+def test_score_doc_drops_what_an_exclusion_matches():
+    spec = f.parse_filter({"groups": [{"nuts": ["ES3"]}, {"cpv": ["452"], "status": ["PUB"], "negate": True}]})
+    assert f.score_doc(DOC, spec) is None
+    assert f.score_doc({**DOC, "status_code": "ADJ"}, spec) == (1.0, 0, [])

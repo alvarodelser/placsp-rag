@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { search, facets } from './api.js'
+import { search, facets, nlSearch } from './api.js'
 import {
-  EMPTY, EXPLORE, EMPTY_GROUP, stateToParams, termsToParams, countActive, removeFromGroup,
-  activeFilterList, groupColor, groupName,
+  EMPTY, EXPLORE, EMPTY_GROUP, stateToParams, termsToParams,
+  activeFilterList, criteriaOf, groupColor, groupName, narrowTo, inapplicable, CRITERION_LABELS,
 } from './filters.js'
 import SearchBar from './components/SearchBar.jsx'
 import FilterWorkspace from './components/FilterWorkspace.jsx'
-import ActiveFilters from './components/ActiveFilters.jsx'
+import FilterTally from './components/FilterTally.jsx'
+import NlWords from './components/NlWords.jsx'
 import ResultCard from './components/ResultCard.jsx'
 import Pager from './components/Pager.jsx'
 import AuthPage from './components/AuthPage.jsx'
@@ -15,7 +16,7 @@ import AccountApp from './components/account/AccountApp.jsx'
 import SaveSearchModal from './components/account/SaveSearchModal.jsx'
 import { isAccount, accountTab, goSearch } from './components/account/route.js'
 import { useAuth } from './AuthContext.jsx'
-import { SlidersHorizontal, LoaderCircle, BellPlus } from './icons.js'
+import { SlidersHorizontal, LoaderCircle, BellPlus, Network } from './icons.js'
 import PilotApp from './pilot/PilotApp.jsx'
 import { isPilot, useHash } from './pilot/route.js'
 import RedApp from './red/RedApp.jsx'
@@ -33,6 +34,12 @@ const n = (x) => x.toLocaleString('es-ES')
 export function pruneEmpty(f) {
   const groups = f.groups.filter((g) => activeFilterList(g).length > 0)
   return { ...f, groups: groups.length ? groups : [EMPTY_GROUP] }
+}
+
+/** The criteria of a filter the network leaves out (it only has awarded contracts), by name, for a tooltip. */
+export function notInRed(f) {
+  const keys = [...new Set(f.groups.flatMap((g) => inapplicable('graph', g)))].map((k) => CRITERION_LABELS[k])
+  return f.updated_months > 0 ? [...keys, CRITERION_LABELS.updated] : keys
 }
 
 /** The page bar's inputs from a /api/search answer. */
@@ -59,9 +66,15 @@ export function countText(data, shown, k) {
   return `${n(data.total)} contrato${data.total === 1 ? '' : 's'}${range}`
 }
 
+// One filter for both views («el filtro dice qué contratos; la vista dice lista o red»): `filters` is what the
+// filter screen edits, live; `applied` what the results were last searched with, and what the network (RedApp,
+// through `host.filter`) draws with. The network changes it with `host.setFilter`, which the search follows the
+// next time it is shown; `host.showTenders` comes back to the search narrowed to an authority or a company.
 export default function App() {
   const [term, setTerm] = useState(NEW_TERM)  // the API takes a list; the UI sends one for now
   const [filters, setFilters] = useState(EXPLORE)
+  const [applied, setApplied] = useState(EXPLORE)
+  const ranKey = useRef(null)  // the filter of the latest search, as JSON
   const [groupIndex, setGroupIndex] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(null)  // null | the tab to open on
   const [facetsData, setFacetsData] = useState({ total: null })
@@ -94,6 +107,7 @@ export default function App() {
   const runSeq = useRef(0)
   async function run(offset = 0, f = filters, t = term) {
     const seq = ++runSeq.current
+    setApplied(f); ranKey.current = JSON.stringify(f)
     setState({ status: 'loading' })
     try {
       const data = await search({ mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) })
@@ -114,6 +128,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user])
 
+  // The network changed the filter: the search follows when it is shown again.
+  const onSearchPage = !red && !isPilot(hash) && !isAccount(hash)
+  const appliedKey = JSON.stringify(applied)
+  useEffect(() => {
+    if (!user || !onSearchPage || !didRun.current || appliedKey === ranKey.current) return
+    run(0, applied)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedKey, onSearchPage, user])
+
+  // What RedApp gets to share the filter: the one in force, how to change it, and the way back to the list.
+  function setShared(next) {
+    const f = typeof next === 'function' ? next(applied) : next
+    setFilters(f); setApplied(f)
+  }
+  function showTenders(org) {
+    const f = narrowTo(applied, org)
+    setFilters(f); setTerm(NEW_TERM); setGroupIndex(0)
+    goSearch(); run(0, f, NEW_TERM)
+  }
+  // A sentence read as a filtro fills the filtro being edited (it is applied with «Ver resultados»); its
+  // free words, if any, go to the search bar.
+  function fillFromWords(r) {
+    setFilters((s) => {
+      const at = Math.min(groupIndex, s.groups.length - 1)
+      return { ...s, groups: s.groups.map((g, i) => (i === at ? { ...EMPTY_GROUP, ...r.group, labels: { ...(r.group.labels || {}) } } : g)) }
+    })
+    if (r.query) setTerm({ text: r.query, target: 'all' })
+  }
+
   // Debounced total for the whole expression — the live count in the filter workspace.
   const filterKey = JSON.stringify(stateToParams(filters))
   useEffect(() => {
@@ -129,26 +172,8 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey, user])
 
-  const setGroups = (fn) => setFilters((s) => ({ ...s, groups: fn(s.groups) }))
+  function editGroup(gi, tab = 'cpv') { setGroupIndex(gi); setFiltersOpen(tab) }
 
-  function removeGroup(gi) {
-    const next = { ...filters, groups: filters.groups.filter((_, i) => i !== gi) }
-    if (next.groups.length === 0) next.groups = [EMPTY_GROUP]
-    setFilters(next); setGroupIndex(0); run(0, next)
-  }
-  function addGroup() {
-    // Never a second empty condición: with one already empty (no filters yet), open that one.
-    const emptyAt = filters.groups.findIndex((g) => activeFilterList(g).length === 0)
-    if (emptyAt >= 0) { setGroupIndex(emptyAt); setFiltersOpen('cpv'); return }
-    setGroups((gs) => [...gs, { ...EMPTY_GROUP }])
-    setGroupIndex(filters.groups.length)
-    setFiltersOpen('cpv')
-  }
-  function editGroup(gi) { setGroupIndex(gi); setFiltersOpen('cpv') }
-  function setFreshness(m) {
-    const next = { ...filters, updated_months: m }
-    setFilters(next); run(0, next)
-  }
   function searchFor(text) { const t = { text, target: 'all' }; setTerm(t); run(0, filters, t) }
 
   if (user === undefined) {
@@ -166,7 +191,7 @@ export default function App() {
   const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
   const network = seenRed && (
     <div hidden={!red || page !== 'search'}>
-      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef }} />
+      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef, filter: applied, setFilter: setShared, showTenders }} />
     </div>
   )
   if (page === 'pilot') return <><PilotApp />{network}</>
@@ -186,7 +211,7 @@ export default function App() {
     </>
   }
 
-  const nActive = countActive(filters)
+  const nActive = filters.groups.reduce((n, g) => n + criteriaOf(g).length, 0)
   const data = state.data || {}
   const results = data.results || []
   const multiGroup = filters.groups.length > 1
@@ -207,15 +232,15 @@ export default function App() {
             value={term.text} onSearch={searchFor} busy={state.status === 'loading'}
             onPick={(o) => pickRef.current?.(o)}>
             <span ref={setToolsEl} className="ss-tools" />
-            {!red && <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')}
+            {!red && <button type="button" className="filtros-btn" onClick={() => setFiltersOpen('cpv')} aria-label="Filtros"
               title={multiGroup
-                ? filters.groups.map((g, i) => `${groupName(i)}: ${activeFilterList(g).length} criterio(s)`).join(' · ')
+                ? filters.groups.map((g, i) => `${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${criteriaOf(g).length} criterio(s)`).join(' · ')
                 : 'Filtros'}>
-              <SlidersHorizontal size={18} /> Filtros
+              <SlidersHorizontal size={18} /> <span className="filtros-txt">Filtros</span>
               {multiGroup
                 ? filters.groups.map((g, i) => (
                   <span key={i} className="filtros-badge" style={{ background: groupColor(i) }}
-                    aria-label={`${groupName(i)}: ${activeFilterList(g).length} criterios`}>{activeFilterList(g).length}</span>
+                    aria-label={`${groupName(i)}${g.negate ? ' (excluye)' : ''}: ${criteriaOf(g).length} criterios`}>{g.negate ? '−' : ''}{criteriaOf(g).length}</span>
                 ))
                 : nActive > 0 && <span className="filtros-badge">{nActive}</span>}
             </button>}
@@ -227,19 +252,6 @@ export default function App() {
       <main hidden={red}>
         <div className="wrap layout">
           <section className="results">
-            <ActiveFilters
-              state={filters}
-              onRemove={(gi, field, value) => {
-                const next = pruneEmpty({ ...filters, groups: filters.groups.map((g, i) => (i === gi ? removeFromGroup(g, field, value) : g)) })
-                if (next.groups.length !== filters.groups.length) setGroupIndex(0)
-                setFilters(next); run(0, next)
-              }}
-              onEditGroup={editGroup}
-              onRemoveGroup={removeGroup}
-              onAddGroup={addGroup}
-              onFreshness={() => setFiltersOpen('updated')}
-              onClearFreshness={() => setFreshness(0)}
-            />
 
             {state.status === 'error' && <div className="err">Error: {state.message}</div>}
 
@@ -254,7 +266,8 @@ export default function App() {
               <>
                 <div className="meta">
                   <span>
-                  {countText(data, results.length, K)}
+                  {countText(data, results.length, K)}{' '}
+                  <FilterTally state={filters} onEdit={editGroup} onFreshness={() => setFiltersOpen('updated')} />
                   {data.ranked && (
                     <span className="meta-ranked" title={`Se toman los ${data.pool} mejores candidatos de cada consulta y se reordenan`}>
                       {' '}· ordenados por puntuación combinada
@@ -262,6 +275,11 @@ export default function App() {
                     </span>
                   )}
                   </span>
+                  <button type="button" className="btn-link save-search-link" onClick={() => { window.location.hash = lastRed.current }}
+                    title={`Los mismos contratos en la red de contratación: quién adjudica, quién gana y quién licita${
+                      notInRed(applied).length ? `. Allí no aplica: ${notInRed(applied).join(', ')} (la red solo tiene contratos adjudicados)` : ''}`}>
+                    <Network size={15} /> Ver en la red
+                  </button>
                   <button type="button" className="btn-link save-search-link" onClick={() => setSaveSearchOpen(true)}
                     title="Guarda esta búsqueda y sus filtros y recibe por email las licitaciones nuevas">
                     <BellPlus size={15} /> Guardar búsqueda
@@ -298,6 +316,8 @@ export default function App() {
               state={filters} setState={setFilters}
               groupIndex={groupIndex} setGroupIndex={setGroupIndex}
               facetsData={facetsData}
+              intro={<NlWords review ask={(text) => nlSearch(text)} onResult={fillFromWords}
+                placeholder="O escríbelo con palabras: «obras en plazo en Madrid», «limpieza adjudicada a B12345678 en 2025»…" />}
               onClose={() => {
                 // A condición left blank is dropped, not kept as "Sin criterios".
                 const next = pruneEmpty(filters)

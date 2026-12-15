@@ -1,6 +1,6 @@
 import { useId, useRef, useState, useEffect, useCallback } from 'react'
 import { densityPath } from '../density.js'
-import useLoadingDensity from './useLoadingDensity.js'
+import useLoadingDensity, { SWEEP_TRAIL } from './useLoadingDensity.js'
 
 const W = 1000, H = 48
 
@@ -15,7 +15,7 @@ const W = 1000, H = 48
  *   toPos          — (rawValue, min, max) => 0..1  (defaults to linear)
  *   toValue        — (pos 0..1, min, max) => rawValue (defaults to linear)
  *   onChange       — ({ low, high }) called on each pointer move
- *   loading        — counts are being fetched: a random volume sweeps the sparkline until they arrive
+ *   loading        — counts are being fetched: a sweep draws random plots left to right until they arrive
  *   renderValue    — optional (side 'low'|'high', raw, text) => node, to replace the value pills
  */
 export default function DensitySlider({
@@ -33,7 +33,15 @@ export default function DensitySlider({
 
   const lowPos  = toPos(low,  min, max)
   const highPos = toPos(high, min, max)
-  const d = densityPath(useLoadingDensity(density, loading), W, H)
+  const { values, sweep } = useLoadingDensity(density, loading)
+  const d = densityPath(values, W, H)
+  // Each time the counts arrive, the real plot fades in (a new key restarts the CSS animation).
+  const [reveal, setReveal] = useState(0)
+  const wasLoading = useRef(loading)
+  useEffect(() => {
+    if (wasLoading.current && !loading) setReveal((r) => r + 1)
+    wasLoading.current = loading
+  }, [loading])
 
   // Compute position fraction from pointer event
   const fracFromEvent = useCallback((e) => {
@@ -77,13 +85,30 @@ export default function DensitySlider({
     <div className={`density-slider${loading ? ' ds-loading' : ''}`} aria-busy={loading || undefined}>
       {/* Sparkline */}
       <svg className="density-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-        {/* Unselected dimmed area */}
-        <path d={d} className="density-area density-area-dim" />
-        {/* Selected (highlighted) area clipped between low/high */}
         <clipPath id={`ds-sel-${uid}`}>
           <rect x={`${lowPos * 100}%`} width={`${(highPos - lowPos) * 100}%`} y="0" height={H} />
         </clipPath>
-        <path d={d} className="density-area density-area-sel" clipPath={`url(#ds-sel-${uid})`} />
+        {sweep != null && (
+          // Loading: only what the front has just drawn shows, fading out along its tail.
+          <defs>
+            <linearGradient id={`ds-sweep-g-${uid}`} gradientUnits="userSpaceOnUse"
+              x1={(sweep - SWEEP_TRAIL) * W} x2={sweep * W} y1="0" y2="0">
+              <stop offset="0" stopColor="#fff" stopOpacity="0" />
+              <stop offset="0.97" stopColor="#fff" stopOpacity="1" />
+              <stop offset="1" stopColor="#fff" stopOpacity="0" />
+            </linearGradient>
+            <mask id={`ds-sweep-${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
+              <rect width={W} height={H} fill={`url(#ds-sweep-g-${uid})`} />
+            </mask>
+          </defs>
+        )}
+        <g key={reveal} className={loading ? (sweep == null ? 'ds-still' : '') : reveal ? 'ds-reveal' : ''}
+          mask={sweep != null ? `url(#ds-sweep-${uid})` : undefined}>
+          {/* Unselected dimmed area */}
+          <path d={d} className="density-area density-area-dim" />
+          {/* Selected (highlighted) area clipped between low/high */}
+          <path d={d} className="density-area density-area-sel" clipPath={`url(#ds-sel-${uid})`} />
+        </g>
       </svg>
 
       {/* Track */}

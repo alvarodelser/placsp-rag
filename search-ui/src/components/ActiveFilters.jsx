@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { activeFilterList, groupColor, groupName, freshnessLabel, CRITERION_LABELS } from '../filters.js'
+import { activeFilterList, groupColor, groupName, groupJoin, freshnessLabel, CRITERION_LABELS, notApplicable, applyNote, naShort } from '../filters.js'
 import { GROUPS_BY_FIELD } from '../facetGroups.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
@@ -10,9 +10,7 @@ import { X, Plus, History } from '../icons.js'
 // group, not by per-code codelists — see facetGroups.js.
 const MAPS = { cpv: cpvMap, nuts: nutsMap, status: statusMap }
 
-export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'company', 'contract_type', 'procedure', 'result', 'pub', 'deadline', 'budget', 'cypher']
-// The network (mode="graph") calls two criteria by its own words.
-const GRAPH_LABELS = { pub: 'Adjudicación', budget: 'Importe' }
+export const CAT_ORDER = ['status', 'cpv', 'nuts', 'authority', 'company', 'contract_type', 'procedure', 'result', 'pub', 'award', 'deadline', 'budget', 'cypher']
 
 export function labelFor({ field, value, label }) {
   if (label != null) return label
@@ -23,18 +21,23 @@ export function labelFor({ field, value, label }) {
 
 const LIMIT = 3
 
-function CategoryGroup({ field, items, penalty, onRemove, label }) {
+// A criterion that does not apply in this view (filters.notApplicable) is shown greyed, «no aplica en …»,
+// with the reason as its tooltip: it is kept, and applies again in the other view. `note` is how one that
+// applies is applied differently here (a flexible criterion is strict in the network).
+function CategoryGroup({ field, items, penalty, onRemove, label, na, note, view }) {
   const [expanded, setExpanded] = useState(false)
   const visible = expanded ? items : items.slice(0, LIMIT)
   const extra = items.length - LIMIT
   const soft = penalty != null
 
   return (
-    <div className="af-group">
+    <div className={`af-group${na ? ' na' : ''}`} title={na || undefined}>
       <span className="af-cat">
         {label || CRITERION_LABELS[field]}
-        {soft && <span className="af-soft" title={`Flexible: si no se cumple, la puntuación baja un ${Math.round(penalty * 100)}%`}>
-          ≈ −{Math.round(penalty * 100)}%</span>}
+        {soft && !na && <span className="af-soft" title={note || `Flexible: si no se cumple, la puntuación baja un ${Math.round(penalty * 100)}%`}>
+          ≈ {note ? 'obligatorio aquí' : `−${Math.round(penalty * 100)}%`}{note && <span className="sr-only"> {note}</span>}</span>}
+        {!soft && note && <span className="af-note" title={note}>ⓘ<span className="sr-only"> {note}</span></span>}
+        {na && <span className="af-na">{naShort(view)}</span>}
       </span>
       <div className="af-items">
         {visible.map((e) => (
@@ -83,6 +86,8 @@ export default function ActiveFilters({
   onFreshness = () => {}, onClearFreshness = () => {}, mode = 'search',
 }) {
   const graph = mode === 'graph'
+  const view = graph ? 'graph' : 'search'
+  const freshNa = notApplicable(view, 'updated')
   const multi = state.groups.length > 1
   const m = state.updated_months
   // No criteria at all: no empty "Sin criterios" box on the search page, just the button.
@@ -96,12 +101,12 @@ export default function ActiveFilters({
           const cats = CAT_ORDER.filter((c) => items[c]?.length > 0)
           return (
             <div key={gi} className="af-condwrap">
-              {gi > 0 && <span className="af-or">o</span>}
-              <div className="af-cond" style={{ '--g': groupColor(gi) }}>
-                {multi && (
+              {groupJoin(g, gi) && <span className="af-or">{groupJoin(g, gi)}</span>}
+              <div className={`af-cond${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(gi) }}>
+                {(multi || g.negate) && (
                   <div className="af-cond-head">
                     <button type="button" className="af-cond-name" onClick={() => onEditGroup(gi)}
-                      title="Editar este filtro">{groupName(gi)}</button>
+                      title="Editar este filtro">{g.negate && '− '}{groupName(gi)}{g.negate && ' (excluye)'}</button>
                     <button type="button" className="af-cond-del" aria-label={`Quitar ${groupName(gi)}`}
                       onClick={() => onRemoveGroup(gi)}><X size={12} /></button>
                   </div>
@@ -112,13 +117,22 @@ export default function ActiveFilters({
                   </button>
                 )}
                 {cats.map((cat) => (
-                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.soft?.[cat]} label={graph ? GRAPH_LABELS[cat] : undefined}
+                  <CategoryGroup key={cat} field={cat} items={items[cat]} penalty={g.negate ? undefined : g.soft?.[cat]} view={view}
+                    na={notApplicable(view, cat, g)} note={applyNote(view, cat, g)}
                     onRemove={(field, value) => onRemove(gi, field, value)} />
                 ))}
               </div>
             </div>
           )
         })}
+        {graph && m > 0 && (
+          <div className="af-cond af-fresh-block">
+            <div className="af-group na" title={freshNa}>
+              <span className="af-cat"><History size={12} /> Última actualización <span className="af-na">{naShort(view)}</span></span>
+              <div className="af-items"><span className="af-chip">{m === 1 ? 'Último mes' : `Últimos ${freshnessLabel(m)}`}</span></div>
+            </div>
+          </div>
+        )}
         {!graph && <>
         <button type="button" className="af-add" onClick={onAddGroup}
           title={noFilters ? 'Filtra los contratos por categoría, lugar, estado, importe…'

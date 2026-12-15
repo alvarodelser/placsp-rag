@@ -64,3 +64,86 @@ def test_participation_skips_contracts_not_drawn():
     g = shape.Graph()
     shape.add_participation(g, [row("x", "A")])
     assert g.out(None)["edges"] == []
+
+
+# ── Budgeted neighbourhoods ──────────────────────────────────────────────────
+
+def test_bidders_mode_keeps_the_old_booleans():
+    assert [shape.bidders_mode(v) for v in ("all", "true", "1", "True", True)] == ["all"] * 5
+    assert [shape.bidders_mode(v) for v in ("winners", "false", "0", None, False)] == ["winners"] * 5
+    import pytest
+    with pytest.raises(ValueError):
+        shape.bidders_mode("some")
+
+
+def test_rank_contracts_latest_or_largest_empty_last_ties_by_id():
+    cts = [{"syndication_id": "b", "award_date": "2025-01-01", "budget_amount": 5.0},
+           {"syndication_id": "a", "award_date": "2025-01-01", "budget_amount": None},
+           {"syndication_id": "c", "publication_date": "2025-06-01", "budget_amount": 5.0},
+           {"syndication_id": "d", "budget_amount": 9.0}]
+    assert [c["syndication_id"] for c in shape.rank_contracts(cts, "recent")] == ["c", "a", "b", "d"]
+    assert [c["syndication_id"] for c in shape.rank_contracts(cts, "count")] == ["c", "a", "b", "d"]
+    assert [c["syndication_id"] for c in shape.rank_contracts(cts, "amount")] == ["d", "c", "b", "a"]
+
+
+def test_order_clauses_put_empty_values_last_and_break_ties():
+    assert shape.contract_order("recent").endswith("ct.syndication_id")
+    assert shape.contract_order("count") == shape.contract_order("recent")
+    assert shape.contract_order("amount", "c").startswith("c.budget_amount IS NULL, c.budget_amount DESC")
+    assert shape.counterpart_order("count").startswith("n_contracts DESC")
+    assert shape.counterpart_order("amount").startswith("amount IS NULL")
+    assert all(shape.counterpart_order(s).endswith("okey") for s in shape.SORTS)
+
+
+def test_rank_counterparts():
+    rows = [{"key": "B", "contracts": 3, "amount": None, "last": "2024-01-01"},
+            {"key": "A", "contracts": 1, "amount": 50.0, "last": "2025-01-01"},
+            {"key": "C", "contracts": 3, "amount": 50.0, "last": "2024-01-01"}]
+    assert [r["key"] for r in shape.rank_counterparts(rows, "recent")] == ["A", "B", "C"]
+    assert [r["key"] for r in shape.rank_counterparts(rows, "amount")] == ["A", "C", "B"]
+    assert [r["key"] for r in shape.rank_counterparts(rows, "count")] == ["B", "C", "A"]
+
+
+def test_winners_only_keeps_the_centre_and_counts_who_is_hidden():
+    rows = [row("c", "A", "c:1", "won"), row("c", "B", "c:1", "lost"), row("c", "C", None, "excluded"),
+            row("d", "B", "d:1", "lost"), row("d", "D", "d:1", "won"), row("d", "D", "d:2", "won")]
+    kept = shape.keep_participants(rows, "winners", keep="B")
+    assert {(r["sid"], r["nif"]) for r in kept} == {("c", "A"), ("c", "B"), ("d", "B"), ("d", "D")}
+    assert shape.keep_participants(rows, "all") == rows
+    g = shape.Graph()
+    for sid in ("c", "d", "e"):
+        g.node("contract", sid)
+    shape.add_participation(g, kept)
+    shape.mark_bidders(g, ["c", "d", "e"], rows, kept)
+    n = g.nodes
+    assert (n["contract:c"]["n_bidders"], n["contract:c"]["n_hidden_bidders"]) == (3, 1)
+    assert (n["contract:d"]["n_bidders"], n["contract:d"]["n_hidden_bidders"]) == (2, 0)
+    assert (n["contract:e"]["n_bidders"], n["contract:e"]["n_hidden_bidders"]) == (0, 0)
+    shape.mark_bidders(g, ["c"], rows, rows)
+    assert n["contract:c"]["n_hidden_bidders"] == 0
+
+
+class _Date:
+    def iso_format(self):
+        return "2025-03-01"
+
+
+def test_dealt_edges_go_from_authority_to_company():
+    g = shape.Graph()
+    au = g.node("authority", "L1", name="Ayto")
+    shape.add_dealt(g, au, "authority", [
+        {"key": "B1", "name": "EMPRESA", "is_ute": False, "contracts": 4, "won": 2, "amount": 30.0, "last": "2025-06-01"},
+        {"key": "B2", "name": None, "contracts": 1, "won": 0, "amount": None, "last": _Date()}])
+    out = g.out(au)
+    assert out["nodes"][1] == {"id": "company:B1", "kind": "company", "key": "B1", "name": "EMPRESA", "is_ute": False}
+    e = {x["dst"]: x for x in out["edges"]}
+    assert e["company:B1"] == {"src": "authority:L1", "dst": "company:B1", "rel": "DEALT",
+                               "contracts": 4, "won": 2, "amount": 30.0, "last": "2025-06-01"}
+    assert e["company:B2"]["amount"] is None and e["company:B2"]["last"] == "2025-03-01"
+    g = shape.Graph()
+    co = g.node("company", "B1", name="EMPRESA")
+    shape.add_dealt(g, co, "company", [{"key": "L1", "name": "Ayto", "org_top_level": "Local",
+                                        "contracts": 1, "won": 1, "amount": 3.0, "last": None}])
+    e = g.out(co)["edges"][0]
+    assert (e["src"], e["dst"], e["last"]) == ("authority:L1", "company:B1", None)
+    assert g.nodes["authority:L1"]["org_top_level"] == "Local"

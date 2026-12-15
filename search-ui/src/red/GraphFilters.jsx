@@ -1,34 +1,41 @@
 // search-ui/src/red/GraphFilters.jsx — the network's filters, on the tender search's own filter screen
-// (components/FilterWorkspace, mode "graph": the same tabs, map, CPV columns, date and amount sliders, plus
-// Empresa, and Avanzado for conditions in Cypher that no other tab can say) so both read the same. On top, a box where the filter is written in words and a
-// model turns it into these same criteria (search-api/nl_filter.py), or says why it cannot. At the bottom,
-// what the filter is for: the network (which contracts it draws) or a list of authorities, companies or
-// contracts to add to it.
+// (components/FilterWorkspace, mode "graph") and on the same filter: one state for both views (filters.js),
+// so the tabs, their order and their names are the search's. What only the search understands (Estado,
+// Resultado, Presentación, Última actualización) shows greyed with the reason; Avanzado (Cypher) and the
+// company's role are the network's own. On top, the filter written in words (components/NlWords, the model
+// of search-api/nl_filter.py, target "graph"). At the bottom, what the filter is for: the network (which
+// contracts it draws) or a list of authorities, companies or contracts to add to it.
 import { useState } from 'react'
 import FilterWorkspace from '../components/FilterWorkspace.jsx'
-import { EMPTY_GROUP } from '../filters.js'
+import NlWords from '../components/NlWords.jsx'
+import { EMPTY } from '../filters.js'
 import { money } from '../format.js'
-import { Sparkles, Plus, LoaderCircle, X, Network } from '../icons.js'
+import { Plus, LoaderCircle, X, Network } from '../icons.js'
 import { nl } from './redApi.js'
 import { KIND } from './model.js'
 
-export const EMPTY_GRAPH_FILTER = { groups: [{ ...EMPTY_GROUP, company: [], company_role: 'any', cypher: [] }], updated_months: 0, sort: '' }
+// The empty filter is the search's: switching view keeps one filter, and clearing it clears it for both.
+export const EMPTY_GRAPH_FILTER = EMPTY
 
 export const TARGETS = [['red', 'La red', null], ['authority', 'Órganos', 'authority'], ['company', 'Empresas', 'company'], ['contract', 'Contratos', 'contract']]
 
 /**
- * state/setState: the filter being edited (search-shaped, one group). listing: {entity, name, min_contracts}.
+ * state/setState: the filter being edited (filters.js: an OR of filtros). listing: {entity, name, min_contracts}.
  * onApply(target): 'red' redraws the network with the filter, an entity lists it. onWords(result): a sentence
- * the model read as a filter ({kind: 'filter', filter, description, results}).
+ * the model read as a filter ({kind: 'filter', filter, description, results}). groupIndex/setGroupIndex (the
+ * filtro being edited) and onClear are optional: without them the screen keeps the index and clears to EMPTY.
  */
-export default function GraphFilters({ state, setState, listing, setListing, onApply, onWords, onClose, initialTab }) {
+export default function GraphFilters({ state, setState, listing, setListing, onApply, onWords, onClose, initialTab, groupIndex, setGroupIndex, onClear }) {
+  const [gi, setGi] = useState(0)
   const target = listing.entity || 'red'
   const set = (k, v) => setListing((l) => ({ ...l, [k]: v }))
+  const clear = onClear || (() => setState(EMPTY_GRAPH_FILTER))
   return (
     <FilterWorkspace mode="graph" title="Filtros de la red" initialTab={initialTab || 'cpv'}
-      state={state} setState={setState} groupIndex={0} setGroupIndex={() => {}}
-      onClose={onClose} onClear={() => setState(EMPTY_GRAPH_FILTER)}
-      intro={<Words onWords={onWords} />}
+      state={state} setState={setState} groupIndex={groupIndex ?? gi} setGroupIndex={setGroupIndex || setGi}
+      onClose={onClose} onClear={clear}
+      intro={<NlWords ask={(text) => nl(text)} onResult={onWords}
+        placeholder="O escríbelo con palabras: «órganos con contratos el año pasado», «empresas que ganaron obras en Andalucía»…" />}
       footer={(
         <div className="ws-foot rws-foot">
           <div className="rws-target" role="radiogroup" aria-label="Para qué es el filtro">
@@ -50,7 +57,7 @@ export default function GraphFilters({ state, setState, listing, setListing, onA
             </div>
           )}
           <div className="rws-buttons">
-            <button type="button" className="ws-clear" onClick={() => setState(EMPTY_GRAPH_FILTER)}>Limpiar</button>
+            <button type="button" className="ws-clear" onClick={clear}>Limpiar</button>
             <button type="button" className="ws-apply" onClick={() => onApply(target)}>
               {target === 'red' ? 'Aplicar a la red' : `Listar ${TARGETS.find(([k]) => k === target)[1].toLowerCase()}`}
             </button>
@@ -58,41 +65,6 @@ export default function GraphFilters({ state, setState, listing, setListing, onA
         </div>
       )}
     />
-  )
-}
-
-// The filter written in words.
-function Words({ onWords }) {
-  const [text, setText] = useState('')
-  const [st, setSt] = useState({ status: 'idle' })
-  async function go(e) {
-    e.preventDefault()
-    if (text.trim().length < 3) return
-    setSt({ status: 'loading' })
-    try {
-      const r = await nl(text.trim())
-      if (r.kind === 'filter') { setSt({ status: 'idle' }); onWords(r) } else setSt({ status: 'reject', message: r.message })
-    } catch (err) {
-      setSt({ status: 'error', message: err.status === 503 ? 'El filtro en lenguaje natural no está disponible en este servidor.' : err.message })
-    }
-  }
-  return (
-    <div className="rws-words">
-      <form className="ss-bar" role="search" onSubmit={go}>
-        <Sparkles size={16} className="ss-icon" aria-hidden="true" />
-        <input type="search" value={text} onChange={(e) => setText(e.target.value)} maxLength={400}
-          aria-label="Describe con palabras lo que quieres ver"
-          placeholder="O escríbelo con palabras: «órganos con contratos el año pasado», «empresas que ganaron obras en Andalucía»…" />
-        <button type="submit" className="ss-go" disabled={st.status === 'loading'}>
-          {st.status === 'loading' ? <LoaderCircle size={15} className="spinner" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />} Interpretar
-        </button>
-      </form>
-      <div role="status" aria-live="polite">
-        {st.status === 'loading' && <p className="rws-msg">Interpretando…</p>}
-        {st.status === 'error' && <p className="rws-msg err">{st.message}</p>}
-        {st.status === 'reject' && <p className="rws-msg warn"><b>No es un filtro:</b> {st.message}</p>}
-      </div>
-    </div>
   )
 }
 

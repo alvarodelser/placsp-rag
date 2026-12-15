@@ -184,27 +184,67 @@ OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
 OPTIONAL MATCH (ct)-[:HAS_LOT]->(lo:Lot)
 RETURN ct {.*} AS ct, au {.*} AS au, collect(lo {.*}) AS lots
 """
+# A page of an authority's (filter-matching) contracts, ranked by %(order)s; the total counted apart.
 _AUTHORITY = """
 MATCH (au:Authority {id: $id})
 CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s RETURN count(ct) AS total }
 CALL { WITH au MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s
-       WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC LIMIT $limit
+       WITH ct ORDER BY %(order)s SKIP $offset LIMIT $limit
        RETURN collect(ct {.*}) AS cts }
 RETURN au {.*} AS au, total, cts
 """
+# A page of the contracts a company won or bid on, with their authorities. The union is walked once:
+# ranked and counted together, then sliced.
 _COMPANY = """
 MATCH (co:Company {nif: $id})
 CALL { WITH co
   CALL { WITH co MATCH (co)-[:WON|BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE %(where)s RETURN ct
          UNION
          WITH co MATCH (co)-[:BID_ON]->(ct:Contract) WHERE %(where)s RETURN ct }
-  WITH ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC
+  WITH ct ORDER BY %(order)s
   WITH collect(ct) AS cts
-  RETURN size(cts) AS total, cts[0..$limit] AS cts }
+  RETURN size(cts) AS total, cts[$offset..($offset + $limit)] AS cts }
 UNWIND (CASE WHEN size(cts) = 0 THEN [null] ELSE cts END) AS ct
 OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
 RETURN co {.*} AS co, total, [x IN collect({ct: ct {.*}, au: au {.*}}) WHERE x.ct IS NOT NULL] AS rows
 """
+# The "orgs" view: who an organization dealt with, one row per counterpart over the filter-matching
+# contracts. Per contract first (did the company win it, for how much over its lots), then per counterpart:
+# contracts shared, won, the amount won (null when nothing was won or no amount is known) and the latest date.
+# With $winners only counterparts with a win count. Ranked by %(order)s, counted and sliced in one pass.
+_DEALT_TAIL = """
+  WITH other, ct, max(w) AS w, sum(amount) AS ct_sum, count(amount) AS ct_n
+  WITH other, count(ct) AS n_contracts, sum(w) AS n_won, sum(ct_sum) AS amount_sum, sum(ct_n) AS amount_n,
+       max(coalesce(ct.award_date, ct.publication_date)) AS last_at
+  WHERE NOT $winners OR n_won > 0
+  WITH other, n_contracts, n_won, CASE WHEN amount_n > 0 THEN amount_sum END AS amount, last_at, %(key)s AS okey
+  ORDER BY %(order)s
+  WITH collect({other: other %(props)s, contracts: n_contracts, won: n_won, amount: amount, last: last_at}) AS rows
+  RETURN size(rows) AS total, rows[$offset..($offset + $limit)] AS rows }
+RETURN %(center)s {.*} AS center, total, rows
+"""
+_AUTHORITY_ORGS = """
+MATCH (au:Authority {id: $id})
+CALL { WITH au
+  MATCH (au)-[:TENDERED]->(ct:Contract) WHERE %(where)s
+  CALL { WITH ct MATCH (other:Company)-[r:WON]->(:Lot)<-[:HAS_LOT]-(ct) RETURN other, 1 AS w, r.amount AS amount
+         UNION ALL
+         WITH ct MATCH (other:Company)-[:BID_ON]->(:Lot)<-[:HAS_LOT]-(ct) RETURN other, 0 AS w, null AS amount
+         UNION ALL
+         WITH ct MATCH (other:Company)-[:BID_ON]->(ct) RETURN other, 0 AS w, null AS amount }
+""" + _DEALT_TAIL % {"key": "other.nif", "center": "au", "order": "%(order)s",
+                  "props": "{.nif, .canonical_name, .is_ute}"}
+_COMPANY_ORGS = """
+MATCH (co:Company {nif: $id})
+CALL { WITH co
+  CALL { WITH co MATCH (co)-[r:WON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE %(where)s RETURN ct, 1 AS w, r.amount AS amount
+         UNION ALL
+         WITH co MATCH (co)-[:BID_ON]->(:Lot)<-[:HAS_LOT]-(ct:Contract) WHERE %(where)s RETURN ct, 0 AS w, null AS amount
+         UNION ALL
+         WITH co MATCH (co)-[:BID_ON]->(ct:Contract) WHERE %(where)s RETURN ct, 0 AS w, null AS amount }
+  MATCH (other:Authority)-[:TENDERED]->(ct)
+""" + _DEALT_TAIL % {"key": "other.id", "center": "co", "order": "%(order)s",
+                  "props": "{.id, .name, .org_top_level}"}
 QUERY_TIMEOUT_S = float(os.getenv("GRAPH_QUERY_TIMEOUT", "30"))
 
 
@@ -227,34 +267,65 @@ def _participants(session, sids: list[str]) -> list[dict]:
 @router.get("/neighbourhood")
 def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$"),
                   id: str = Query(..., min_length=1, max_length=300),
-                  limit: int = Query(40, ge=1, le=200),
-                  bidders: bool = Query(True, description="also companies that bid and did not win"),
+                  limit: Annotated[int, Query(ge=1, le=200)] = 20,
+                  offset: Annotated[int, Query(ge=0, description="skip the first items of the ranked list")] = 0,
+                  sort: Annotated[str, Query(pattern="^(recent|amount|count)$")] = "recent",
+                  bidders: Annotated[str, Query(max_length=10, description="all: every company that took part; "
+                                                "winners: who won. true/false (1/0) still mean all/winners")] = "winners",
+                  view: Annotated[str, Query(pattern="^(contracts|orgs)$")] = "contracts",
                   filter: Annotated[str | None, Query(max_length=4000, description="graph_filter spec as JSON: which contracts")] = None):
-    """A node and what it touches, ready to draw.
+    """A node and what it touches, ready to draw, on a budget: a page of `limit` items after `offset`.
 
-    contract: its authority, its lots (when it has more than one) and every company that won or bid.
-    authority: its latest `limit` contracts and who won or bid on them.
-    company: the latest `limit` contracts it won or bid on, their authorities, and the other companies
-    that took part (its competitors and partners).
-    `filter` (graph_filter) restricts which contracts of an authority or a company are drawn."""
+    contract: its authority, its lots (when it has more than one) and the companies that won (or, with
+    bidders=all, also those that bid).
+    authority: a page of its contracts, ranked by `sort`, and who won (or bid on) them.
+    company: a page of the contracts it won or bid on, their authorities and the other companies that won
+    (or took part): its competitors and partners. The company itself always stays.
+    Every contract node carries n_bidders (companies that took part) and n_hidden_bidders (those not drawn).
+    view=orgs (authority, company): no contracts, the counterparts instead (companies of an authority,
+    authorities of a company), each joined by one DEALT edge authority -> company with {contracts, won,
+    amount, last}; with bidders=winners only counterparts with a win.
+    sort: recent (latest first), amount (largest first), count (most contracts shared; orgs view only, else
+    recent). `filter` (graph_filter) restricts which contracts count.
+    meta: total, shown, offset, sort, view, bidders and truncated (more after this page)."""
+    if view == "orgs" and kind == "contract":
+        raise HTTPException(422, "La vista de organizaciones solo existe para órganos y empresas")
+    try:
+        mode = shape.bidders_mode(bidders)
+    except ValueError:
+        raise HTTPException(422, "bidders debe ser all o winners") from None
     spec = _spec(filter)
     where, fp = gf.contract_where(spec)
     g = shape.Graph()
-    meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec)}
+    meta = {"kind": kind, "id": id, "filtered": gf.has_contract_terms(spec), "offset": 0 if kind == "contract" else offset,
+            "sort": sort, "view": view, "bidders": mode}
     try:
         with cypher_slot(spec):
-            center = _draw(g, meta, kind, id, limit, bidders, where, fp)
+            if view == "orgs":
+                center = _draw_orgs(g, meta, kind, id, limit, offset, sort, mode, where, fp)
+            else:
+                center = _draw(g, meta, kind, id, limit, offset, sort, mode, where, fp)
     except HTTPException:
         raise
     except ClientError as e:                          # a condition the server refuses: say why
         raise _client_error(e) from e
     except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
         raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
-    meta["truncated"] = meta["total"] > meta["shown"]
+    meta["truncated"] = meta["offset"] + meta["shown"] < meta["total"]
     return g.out(center, **meta)
 
 
-def _draw(g, meta, kind, id, limit, bidders, where, fp):
+def _bidders(g, s, sids, mode, keep=None, lots_as_nodes=False):
+    """Who took part in the drawn contracts: the companies kept by `mode`, and on each contract how many
+    took part and how many of them are left out."""
+    rows = _participants(s, sids)
+    kept = shape.keep_participants(rows, mode, keep)
+    shape.add_participation(g, kept, lots_as_nodes=lots_as_nodes)
+    shape.mark_bidders(g, sids, rows, kept)
+
+
+def _draw(g, meta, kind, id, limit, offset, sort, mode, where, fp):
+    page = {"limit": limit, "offset": offset, **fp}
     with read_session() as s:
         if kind == "contract":
             r = s.run(_CONTRACT, id=id).single()
@@ -269,36 +340,63 @@ def _draw(g, meta, kind, id, limit, bidders, where, fp):
                 for lo in sorted(lots, key=lambda x: x["lot_key"]):
                     g.edge(center, g.node("lot", lo["lot_key"], name=lo.get("name") or lo["lot_key"].split(":")[-1],
                                           amount=lo.get("amount"), n_bids=lo.get("n_bids")), "HAS_LOT")
-            rows = _participants(s, [id])
-            shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"],
-                                    lots_as_nodes=len(lots) > 1)
+            _bidders(g, s, [id], mode, lots_as_nodes=len(lots) > 1)
             meta.update(total=1, shown=1)
         elif kind == "authority":
-            r = s.run(CypherQuery(_AUTHORITY % {"where": where}, timeout=QUERY_TIMEOUT_S), id=id, limit=limit, **fp).single()
+            q = _AUTHORITY % {"where": where, "order": shape.contract_order(sort)}
+            r = s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), id=id, **page).single()
             if not r or r["au"] is None:
                 raise HTTPException(404, "Authority not in the graph")
             center = g.node("authority", id, name=r["au"].get("name"), org_top_level=r["au"].get("org_top_level"))
-            for ct in r["cts"]:
+            cts = shape.rank_contracts(r["cts"], sort)
+            for ct in cts:
                 g.edge(center, g.node("contract", ct["syndication_id"], **shape.contract_props(ct)), "TENDERED")
-            rows = _participants(s, [ct["syndication_id"] for ct in r["cts"]])
-            shape.add_participation(g, rows if bidders else [x for x in rows if x["outcome"] == "won"])
-            meta.update(total=r["total"], shown=len(r["cts"]))
+            _bidders(g, s, [ct["syndication_id"] for ct in cts], mode)
+            meta.update(total=r["total"], shown=len(cts))
         else:
-            r = s.run(CypherQuery(_COMPANY % {"where": where}, timeout=QUERY_TIMEOUT_S), id=id, limit=limit, **fp).single()
+            q = _COMPANY % {"where": where, "order": shape.contract_order(sort)}
+            r = s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), id=id, **page).single()
             if not r or r["co"] is None:
                 raise HTTPException(404, "Company not in the graph")
             center = g.node("company", id, name=r["co"].get("canonical_name") or id, is_ute=r["co"].get("is_ute"))
-            for row in r["rows"]:
+            rows = list(r["rows"])
+            order = {ct["syndication_id"]: i for i, ct in enumerate(shape.rank_contracts([x["ct"] for x in rows], sort))}
+            rows.sort(key=lambda x: order[x["ct"]["syndication_id"]])
+            for row in rows:
                 ct, au = row["ct"], row["au"]
                 cid = g.node("contract", ct["syndication_id"], **shape.contract_props(ct))
                 if au:
                     g.edge(g.node("authority", au["id"], name=au.get("name"), org_top_level=au.get("org_top_level")),
                            cid, "TENDERED")
-            rows = _participants(s, [row["ct"]["syndication_id"] for row in r["rows"]])
-            shape.add_participation(g, [x for x in rows if bidders or x["outcome"] == "won" or x["nif"] == id])
-            meta.update(total=r["total"], shown=len(r["rows"]))
+            _bidders(g, s, list(order), mode, keep=id)
+            meta.update(total=r["total"], shown=len(order))
     return center
 
+
+def _draw_orgs(g, meta, kind, id, limit, offset, sort, mode, where, fp):
+    """The orgs view: the centre and a page of its counterparts, each with its DEALT edge."""
+    q = (_AUTHORITY_ORGS if kind == "authority" else _COMPANY_ORGS) % {"where": where, "order": shape.counterpart_order(sort)}
+    with read_session() as s:
+        r = s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), id=id, limit=limit, offset=offset,
+                  winners=mode == "winners", **fp).single()
+    if not r or r["center"] is None:
+        raise HTTPException(404, ("Authority" if kind == "authority" else "Company") + " not in the graph")
+    c = r["center"]
+    if kind == "authority":
+        center = g.node("authority", id, name=c.get("name"), org_top_level=c.get("org_top_level"))
+    else:
+        center = g.node("company", id, name=c.get("canonical_name") or id, is_ute=c.get("is_ute"))
+    rows = []
+    for x in r["rows"]:
+        o = x["other"]
+        rows.append({"key": o.get("nif") if kind == "authority" else o.get("id"),
+                     "name": o.get("canonical_name") if kind == "authority" else o.get("name"),
+                     "is_ute": o.get("is_ute"), "org_top_level": o.get("org_top_level"),
+                     "contracts": x["contracts"], "won": x["won"], "amount": x["amount"], "last": x["last"]})
+    rows = shape.rank_counterparts(rows, sort)
+    shape.add_dealt(g, center, kind, rows)
+    meta.update(total=r["total"], shown=len(rows))
+    return center
 
 
 def run_find(spec: dict, limit: int = 50) -> list[dict]:

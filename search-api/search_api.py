@@ -19,7 +19,7 @@ import sqlite3
 import subprocess
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -29,7 +29,7 @@ import time
 log = logging.getLogger(__name__)
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
@@ -40,8 +40,9 @@ import digest
 import facets as fac
 import filters as filt
 import names
+import nl_filter
 import users
-from graph_api import router as graph_router
+from graph_api import lookup as graph_lookup, router as graph_router
 from pilot_api import router as pilot_router
 
 VECTORIZER_URL = os.getenv("VECTORIZER_URL", "http://wiig-embed:8089").rstrip("/")
@@ -149,8 +150,11 @@ def flat_filters(
     contract_type: list[str] | None = Query(None),
     procedure: list[str] | None = Query(None),
     authority: list[str] | None = Query(None),
+    company: list[str] | None = Query(None),
     pub_from: str | None = Query(None),
     pub_to: str | None = Query(None),
+    award_from: str | None = Query(None),
+    award_to: str | None = Query(None),
     deadline_from: str | None = Query(None),
     deadline_to: str | None = Query(None),
     budget_min: float | None = Query(None),
@@ -160,8 +164,8 @@ def flat_filters(
     """The flat filter query params shared by every search/facet endpoint, as build_where kwargs.
     The facet tabs send one condición's strict criteria this way."""
     return dict(cpv=cpv, nuts=nuts, status=status, result=result,
-                contract_type=contract_type, procedure=procedure, authority=authority,
-                pub_from=pub_from, pub_to=pub_to,
+                contract_type=contract_type, procedure=procedure, authority=authority, company=company,
+                pub_from=pub_from, pub_to=pub_to, award_from=award_from, award_to=award_to,
                 deadline_from=deadline_from, deadline_to=deadline_to,
                 budget_min=budget_min, budget_max=budget_max, updated_from=updated_from)
 
@@ -363,7 +367,7 @@ def search(
     else:
         clause = _term_clause(term, alpha) if term else None
     hits, errors = _get(clause, where, k, offset, sort)
-    if len(spec["groups"]) > 1:  # say which condición each result met
+    if len(filt.positive_groups(spec)) > 1:  # say which condición each result met
         for h in hits:
             m = filt.score_doc(h, spec)
             if m:
@@ -390,8 +394,59 @@ def run_saved_search(*, filter: str, terms: str | None = None, sort: str | None 
     """/api/search called from Python (saved-search digests and previews)."""
     return search(q=None, mode="hybrid", k=k, offset=0, alpha=0.5, sort=sort, filter=filter,
                   terms=terms, flat={key: None for key in (
-                      "cpv", "nuts", "status", "result", "contract_type", "procedure", "pub_from",
-                      "pub_to", "deadline_from", "deadline_to", "budget_min", "budget_max", "updated_from")})
+                      "cpv", "nuts", "status", "result", "contract_type", "procedure", "authority", "company",
+                      "pub_from", "pub_to", "award_from", "award_to", "deadline_from", "deadline_to",
+                      "budget_min", "budget_max", "updated_from")})
+
+
+# ── A filtro written in words (nl_filter, target "search") ──────────────────
+
+def _lookup_one(name: str, kind: str) -> dict | None:
+    """The best match for a name among the graph's authorities or companies (graph_api.lookup), or None
+    when there is none or the graph cannot be asked."""
+    try:
+        hits = graph_lookup(q=name[:120], kind=kind, limit=1)["results"]
+    except Exception:  # noqa: BLE001 — no graph here (503) or a driver error: the name stays unresolved
+        return None
+    return hits[0] if hits else None
+
+
+def resolve_names(out: dict, lookup=None) -> dict:
+    """A named authority or company in an interpreted filtro, as the ids the search filters on: the best
+    match from the graph's lookup goes into the group (with its name as the chip's label) and into the
+    description; one that cannot be found is said in `unresolved`, for the reader to pick it by hand."""
+    lookup = lookup or _lookup_one
+    g = out["group"]
+    unresolved = []
+    for key, kind, field, what in (("authority_name", "authority", "authority", "órgano"),
+                                   ("company_name", "company", "company", "adjudicataria")):
+        name = out["names"].get(key)
+        if not name:
+            continue
+        hit = lookup(name, kind)
+        if not hit:
+            unresolved.append(f"No encuentro {'el órgano' if kind == 'authority' else 'la empresa'} «{name}»: "
+                              f"elígelo en la pestaña {'Órgano de contratación' if kind == 'authority' else 'Empresa'}.")
+            continue
+        g[field] = list(dict.fromkeys([*(g.get(field) or []), hit["id"]]))
+        g.setdefault("labels", {})[hit["id"]] = hit.get("name") or hit["id"]
+        if kind == "company":
+            g["company_role"] = "won"
+        out["description"].append(f"{what}: {hit.get('name') or hit['id']}")
+    out["unresolved"] = unresolved
+    return out
+
+
+@app.post("/api/search/nl")
+def search_nl(body: dict = Body(...)):
+    """A sentence → a filtro for the search, to review before applying: {kind: "filter", target: "search",
+    group (filters.js group fields), query (words for the search bar, or ""), description, unresolved,
+    message} | {kind: "reject", message}. 503 when the model is not configured or does not answer."""
+    try:
+        out = nl_filter.interpret(str(body.get("text") or ""), today=date.today(), target="search")
+    except nl_filter.NLUnavailable as e:
+        raise HTTPException(503, str(e)) from e
+    return resolve_names(out) if out["kind"] == "filter" else out
 
 
 @app.get("/api/pliegos/{syndication_id:path}")

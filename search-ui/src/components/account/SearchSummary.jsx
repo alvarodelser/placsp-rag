@@ -1,6 +1,6 @@
 // The criteria of a saved search, read-only: terms, then one block per condición.
 import { groupItems, labelFor, CAT_ORDER } from '../ActiveFilters.jsx'
-import { groupColor, freshnessLabel, CRITERION_LABELS } from '../../filters.js'
+import { groupColor, groupJoin, freshnessLabel, CRITERION_LABELS } from '../../filters.js'
 
 const TARGET_LABEL = { all: '', company: 'empresa: ', authority: 'órgano: ' }
 const MAX_CHIPS = 4
@@ -21,8 +21,8 @@ export default function SearchSummary({ state }) {
         const cats = CAT_ORDER.filter((c) => items[c]?.length)
         if (!cats.length) return null
         return (
-          <div className="ss-cond" key={gi} style={{ '--g': groupColor(gi) }}>
-            {gi > 0 && <span className="ss-or">o</span>}
+          <div className={`ss-cond${g.negate ? ' neg' : ''}`} key={gi} style={{ '--g': groupColor(gi) }}>
+            {groupJoin(g, gi) && <span className="ss-or">{groupJoin(g, gi)}</span>}
             {cats.map((cat) => (
               <div className="ss-row" key={cat}>
                 <span className="ss-cat">{CRITERION_LABELS[cat]}</span>

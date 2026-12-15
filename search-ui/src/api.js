@@ -32,6 +32,25 @@ export async function facets(params) {
   return data
 }
 
+/**
+ * A sentence → a search filtro to review (search-api /api/search/nl): {kind: 'filter', group, query,
+ * description, unresolved, message} | {kind: 'reject', message}. Errors carry `status` (503: the feature
+ * is off on this server).
+ */
+export async function nlSearch(text, signal) {
+  const r = await fetch(`${BASE}/api/search/nl`, {
+    method: 'POST', credentials: 'include', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) {
+    const e = new Error(typeof data.detail === 'string' ? data.detail : r.statusText || 'request failed')
+    e.status = r.status
+    throw e
+  }
+  return data
+}
+
 function tabFetcher(path) {
   return async (params) => {
     const r = await fetch(`${BASE}${path}?${buildQuery(params)}`, { credentials: 'include' })

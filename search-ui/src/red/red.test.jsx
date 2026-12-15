@@ -4,9 +4,11 @@ import React from 'react'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
-import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim } from './model.js'
+import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim,
+  afterPage, bloom, clusters, display, explored, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
+import { diff, stagger, popScale, pressScale, fade, moving } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
-import { rings } from './GraphCanvas.jsx'
+import { rings, petals } from './GraphCanvas.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
 
@@ -69,10 +71,20 @@ describe('graph model', () => {
     expect(trim(g, 1, new Set(['company:A'])).nodes.map((n) => n.id)).toEqual(['company:A'])
   })
 
-  it('draws a link green only when it is an award', () => {
-    expect(linkStyle({ rel: 'PARTICIPATED', outcome: 'won' }).color).toBe('#16a34a')
-    for (const o of ['lost', 'excluded', 'unknown', undefined]) expect(linkStyle({ rel: 'PARTICIPATED', outcome: o }).color).toBe('#9ca3af')
-    expect(linkStyle({ rel: 'TENDERED' }).color).toBe('#9ca3af')
+  it('draws an award green and thick, a bid that lost grey and dashed, the structure thin and light', () => {
+    const won = linkStyle({ rel: 'PARTICIPATED', outcome: 'won' })
+    expect(won).toMatchObject({ color: '#16a34a' }); expect(won.dash).toBeUndefined()
+    for (const o of ['lost', 'excluded', 'unknown', undefined]) {
+      const s = linkStyle({ rel: 'PARTICIPATED', outcome: o })
+      expect(s.color).toBe('#9ca3af'); expect(s.dash?.length).toBe(2); expect(s.width).toBeLessThan(won.width)
+    }
+    for (const rel of ['TENDERED', 'HAS_LOT']) expect(linkStyle({ rel })).toMatchObject({ color: '#cbd5e1' })
+    expect(linkStyle({ rel: 'TENDERED' }).width).toBeLessThan(linkStyle({ rel: 'PARTICIPATED' }).width)
+    // DEALT: thicker with more contracts (log), green when the company won one
+    const few = linkStyle({ rel: 'DEALT', contracts: 1, won: 0 }), many = linkStyle({ rel: 'DEALT', contracts: 200, won: 3 })
+    expect(few.color).toBe('#9ca3af'); expect(many.color).toBe('#16a34a')
+    expect(many.width).toBeGreaterThan(few.width); expect(many.width).toBeLessThanOrEqual(6)
+    expect(linkStyle({ rel: 'MORE', of: 'company' }).color).toBe('#16a34a')
   })
 
   it('keeps only the contract terms of a filter', () => {
@@ -86,6 +98,8 @@ describe('graph model', () => {
     expect(edgeText({ rel: 'PARTICIPATED' })).toBe('Resultado desconocido')
     expect(edgeText({ rel: 'TENDERED', src: 'authority:a', dst: 'contract:c' }, 'authority:a')).toBe('Contrato que licitó')
     expect(edgeText({ rel: 'TENDERED', src: 'authority:a', dst: 'contract:c' }, 'contract:c')).toBe('Órgano que lo licitó')
+    expect(edgeText({ rel: 'DEALT', contracts: 1234, won: 1, last: '2025-03-01T00:00:00' })).toBe('1.234 contratos · 1 adjudicado · último 2025-03-01')
+    expect(edgeText({ rel: 'DEALT', contracts: 1, won: 0 })).toBe('1 contrato · ninguno adjudicado')
   })
 })
 
@@ -96,7 +110,7 @@ describe('the network filter is the search filter', () => {
   it('turns a group into graph_filter keys and back', () => {
     const f = groupToGraphFilter(g)
     expect(f).toEqual({ cpv: ['45000000'], nuts: ['ES30'], authority_ids: ['L1'], company_nifs: ['B1'], role: 'won',
-      date_from: '2025-01-01', amount_max: 500000, contract_type: ['3'], ...SOLO_F })       // 1000 is the slider's end: no limit
+      pub_from: '2025-01-01', amount_max: 500000, contract_type: ['3'], ...SOLO_F })       // 1000 is the slider's end: no limit
     const back = graphFilterToGroup({ ...f, entity: 'authority', name: 'ayto', authority_name: 'madrid' })
     expect(back.group).toMatchObject({ company: ['B1'], company_role: 'won', pub_from: '2025-01-01', budget_max: '500000', ...SOLO_F })
     expect(back.listing).toEqual({ entity: 'authority', name: 'ayto' })
@@ -111,7 +125,8 @@ describe('the network filter is the search filter', () => {
     expect(removeFromGroup(g, 'cypher', SOLO).cypher).toEqual([{ label: '', where: ' ' }])
     expect(removeFromGroup(g, 'company', 'B1').company).toEqual([])
     const sent = cleanGroup(g)
-    expect(sent).not.toHaveProperty('company')
+    expect(sent.company).toEqual(['B1'])                                           // the adjudicataria: the search knows it
+    expect(cleanGroup({ ...g, company_role: 'bid' })).not.toHaveProperty('company') // a bidder: the network only
     expect(sent).not.toHaveProperty('cypher')
   })
 })
@@ -218,7 +233,7 @@ describe('RedApp', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Limpieza de colegios' })).toBeInTheDocument())
-    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', limit: 40 }))
+    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', limit: 20, offset: 0, sort: 'recent', bidders: 'winners', view: 'contracts' }))
     expect(screen.queryByRole('checkbox', { name: /licitadores/i })).toBeNull()      // bidders are always drawn
     expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. Adjudicataria\. Seleccionar/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /SERVICIOS SA\. No adjudicataria · puesto 2/ })).toBeInTheDocument()
@@ -229,7 +244,8 @@ describe('RedApp', () => {
     const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
-    expect(within(trail).getByText('5 de 500 entidades en memoria')).toBeInTheDocument()
+    expect(trail).toHaveAttribute('title', '5 de 500 entidades en memoria')
+    expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toHaveAttribute('aria-current', 'step')
     expect(screen.getByRole('button', { name: /^Jardines. Adjudicataria/ })).toBeInTheDocument()
 
     // Selecting what is loaded does not ask again.
@@ -257,10 +273,11 @@ describe('RedApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Filtros/ }))
     const dialog = screen.getByRole('dialog', { name: 'Filtros de la red' })
-    for (const tab of ['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Adjudicación', 'Importe', 'Tipo', 'Procedimiento', 'Avanzado']) {
+    for (const tab of ['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presupuesto', 'Tipo', 'Procedimiento', 'Avanzado']) {
       expect(within(dialog).getByRole('button', { name: new RegExp(`^${tab}`) })).toBeInTheDocument()
     }
-    expect(within(dialog).queryByRole('button', { name: /^Estado/ })).toBeNull()       // the graph only holds awarded contracts
+    expect(within(dialog).getByRole('button', { name: /^Estado.*no aplica/ }))        // the graph only holds awarded contracts
+      .toHaveAttribute('title', expect.stringMatching(/solo tiene contratos adjudicados/))
     expect(within(dialog).queryByText('Obligatorio')).toBeNull()
 
     const box = within(dialog).getByRole('searchbox', { name: /con palabras/ })
@@ -277,7 +294,7 @@ describe('RedApp', () => {
     expect(screen.getByText('Adjudicación')).toBeInTheDocument()
     expect(screen.getByText('Órgano «madrid»')).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Añadir SERVICIOS SA a la red' })) })
-    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: { date_from: '2025-01-01', authority_name: 'madrid' } }))
+    expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: { award_from: '2025-01-01', authority_name: 'madrid' } }))   // the model's date_from: the award range
 
     expect(within(dialog).queryByRole('button', { name: /^Competencia/ })).toBeNull()
 
@@ -288,7 +305,7 @@ describe('RedApp', () => {
     fireEvent.click(within(d2).getByRole('button', { name: 'Un solo licitador' }))
     fireEvent.click(within(d2).getByRole('radio', { name: /Órganos/ }))
     await act(async () => { fireEvent.click(within(d2).getByRole('button', { name: 'Listar órganos' })) })
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ entity: 'authority', ...SOLO_F, date_from: '2025-01-01', authority_name: 'madrid' }), 50)
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ entity: 'authority', ...SOLO_F, award_from: '2025-01-01', authority_name: 'madrid' }), 50)
     expect(await screen.findByText('Ayuntamiento de Madrid')).toBeInTheDocument()
     expect(screen.getAllByText('Un solo licitador').length).toBeGreaterThan(0)
   })
@@ -388,5 +405,205 @@ describe('rings around the expanded node', () => {
       [['a', 'k'], ['w', 'k', 'won'], ['b', 'k', 'lost']])
     rings(c, nodes, links, byId)
     expect(dist(byId.w)).toBeCloseTo(dist(byId.a)); expect(dist(byId.b)).toBeCloseTo(dist(byId.a))
+  })
+})
+
+describe('pages and "+N" clusters', () => {
+  const c = (k) => ({ id: `contract:${k}`, kind: 'contract', key: k, name: k })
+  const page = (ids, meta) => ({ center: 'authority:L1', ...meta,
+    nodes: [{ id: 'authority:L1', kind: 'authority', key: 'L1', name: 'Ayto' }, ...ids.map(c), { id: 'company:B1', kind: 'company', key: 'B1' }],
+    edges: [...ids.map((k) => ({ src: 'authority:L1', dst: `contract:${k}`, rel: 'TENDERED' })), { src: 'company:B1', dst: `contract:${ids[0]}`, rel: 'PARTICIPATED', outcome: 'won' }] })
+
+  it('lists a page\'s items in order and cuts one out with what hangs from it', () => {
+    const d = page(['a', 'b'], { total: 10, shown: 2 })
+    expect(pageItems(d, 'contract').map((n) => n.id)).toEqual(['contract:a', 'contract:b'])
+    const part = itemPart(d, 'contract:a')
+    expect(part.nodes.map((n) => n.id).sort()).toEqual(['authority:L1', 'company:B1', 'contract:a'])
+    expect(part.edges).toHaveLength(2)
+    expect(itemKind('authority', 'orgs')).toBe('company'); expect(itemKind('company', 'orgs')).toBe('authority')
+    expect(itemKind('contract', 'orgs')).toBe('contract'); expect(itemKind('company', 'contracts')).toBe('contract')
+  })
+
+  it('counts what is left as pages come in, and one by one', () => {
+    let l = afterPage({ id: 'authority:L1', next: 0, picked: [], items: [] }, page(['a', 'b'], { meta: { total: 1194, shown: 2 } }), { offset: 0, items: ['contract:a', 'contract:b'] })
+    expect([l.total, l.next, remaining(l)]).toEqual([1194, 2, 1192])
+    l = afterPage(l, { meta: { total: 1194, shown: 12 } }, { offset: 2, items: ['contract:x'] })
+    expect([l.next, remaining(l)]).toEqual([14, 1180])
+    l = afterPage(l, {}, { pick: 40, items: ['contract:y'] })                 // chosen from further on
+    expect([l.next, remaining(l), l.items.length]).toEqual([14, 1179, 4])
+    l = afterPage(l, { shown: 50 }, { offset: 14 })                            // the page that holds it
+    expect([l.next, remaining(l)]).toEqual([64, 1194 - 64])
+  })
+
+  it('builds the clusters from what is loaded, not counted as entities, gone with their node or kind', () => {
+    const g = { center: 'authority:L1', nodes: [{ id: 'authority:L1', kind: 'authority' }, { id: 'contract:a', kind: 'contract', n_hidden_bidders: 3 }, { id: 'contract:b', kind: 'contract', n_hidden_bidders: 0 }],
+      edges: [{ src: 'authority:L1', dst: 'contract:a', rel: 'TENDERED' }] }
+    const loads = [{ id: 'authority:L1', center: 'authority:L1', of: 'contract', total: 1194, next: 20, picked: [] }]
+    const { nodes, edges } = clusters(g, loads)
+    expect(nodes.map((n) => [n.id, n.name, n.parent])).toEqual([
+      ['more:authority:L1', '+1.174 contratos', 'authority:L1'], ['more:contract:a:bidders', '+3 licitadores', 'contract:a']])
+    expect(edges).toEqual([{ src: 'authority:L1', dst: 'more:authority:L1', rel: 'MORE', of: 'contract' }, { src: 'contract:a', dst: 'more:contract:a:bidders', rel: 'MORE', of: 'company' }])
+    // all its bidders loaded: no "+N licitadores"; nothing left: no "+N"
+    expect(clusters(g, [...loads, { id: 'contract:a', center: 'contract:a', bidders: 'all', total: 1, next: 1 }]).nodes.map((n) => n.id)).toEqual(['more:authority:L1'])
+    expect(clusters(g, [{ ...loads[0], next: 1194 }]).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
+    // its node forgotten (memory trimmed it): its cluster goes too
+    expect(clusters({ ...g, nodes: g.nodes.slice(1) }, loads).nodes.map((n) => n.id)).toEqual(['more:contract:a:bidders'])
+    // hiding a kind hides its nodes, their links and the clusters of that kind
+    const d = display(g, loads, { hidden: new Set(['contract']) })
+    expect(d.nodes.map((n) => n.id)).toEqual(['authority:L1'])
+    expect(d.edges).toEqual([])
+    expect(display(g, loads).nodes).toHaveLength(5)
+    expect(g.nodes).toHaveLength(3)                                                          // the graph is left alone
+  })
+
+  it('marks the new items of a page as petals of the cluster, and forgets old pages', () => {
+    const before = { nodes: [{ id: 'authority:L1' }, { id: 'contract:a' }], edges: [] }
+    const after = { nodes: [...before.nodes, { id: 'contract:x' }], edges: [] }
+    const b = bloom(before, after, ['contract:a', 'contract:x'], 'more:authority:L1')
+    expect(b.nodes.map((n) => n.bloom)).toEqual([undefined, undefined, 'more:authority:L1'])
+    const g = { nodes: [{ id: 'authority:L1' }, { id: 'contract:a' }, { id: 'company:B1' }, { id: 'contract:k' }, { id: 'company:K' }],
+      edges: [{ src: 'authority:L1', dst: 'contract:a' }, { src: 'company:B1', dst: 'contract:a' }, { src: 'authority:L1', dst: 'contract:k' }, { src: 'company:K', dst: 'contract:k' }] }
+    const f = forget(g, ['contract:a', 'contract:k'], new Set(['authority:L1', 'contract:k']))
+    expect(f.nodes.map((n) => n.id)).toEqual(['authority:L1', 'contract:k', 'company:K'])  // B1 hung only from a
+  })
+})
+
+describe('the path explored', () => {
+  const g = { nodes: ['company:A', 'contract:c', 'authority:L', 'company:B', 'contract:d'].map((id) => ({ id })),
+    edges: [{ src: 'company:A', dst: 'contract:c' }, { src: 'authority:L', dst: 'contract:c' }, { src: 'company:B', dst: 'contract:c' }, { src: 'authority:L', dst: 'contract:d' }] }
+
+  it('joins each step to where the reader came from, directly or through the node between', () => {
+    const loads = [{ id: 'company:A', center: 'company:A' }, { id: 'authority:L', center: 'authority:L', from: 'company:A' },
+      { id: 'contract:d', center: 'contract:d', from: 'authority:L' }, { id: 'company:Z', center: 'company:Z', from: 'contract:d' }]
+    const p = explored(g, loads)
+    expect([...p.expanded]).toEqual(['company:A', 'authority:L', 'contract:d'])          // Z is not in the graph
+    expect(p.nodes.has('contract:c')).toBe(true)                                         // the contract between A and L
+    expect([...p.edges].sort()).toEqual([pairKey('company:A', 'contract:c'), pairKey('authority:L', 'contract:c'), pairKey('authority:L', 'contract:d')].sort())
+    expect(p.nodes.has('company:B')).toBe(false)                                         // a leaf: it may fade
+  })
+})
+
+describe('motion', () => {
+  it('tells what came and what went', () => {
+    expect(diff(['a', 'b', 'c'], ['b', 'c', 'd'])).toEqual({ born: ['d'], died: ['a'] })
+  })
+  it('staggers new nodes: centre, contracts, then companies, nearest first, within 150 ms', () => {
+    const ns = [{ id: 'co', kind: 'company', tx: 10, ty: 0 }, { id: 'k2', kind: 'contract', tx: 50, ty: 0 }, { id: 'k1', kind: 'contract', tx: 5, ty: 0 }, { id: 'c', kind: 'authority', x: 0, y: 0 }]
+    const at = stagger(ns, ns[3], 1000)
+    expect([...at.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id)).toEqual(['c', 'k1', 'k2', 'co'])
+    expect(at.get('k1') - at.get('c')).toBeLessThanOrEqual(10)
+    const many = Array.from({ length: 300 }, (_, i) => ({ id: `n${i}`, kind: 'company' }))
+    expect(Math.max(...stagger(many, null, 0).values())).toBeLessThanOrEqual(150)
+  })
+  it('pops in with an overshoot, squashes when pressed and springs back, fades out in ~110 ms', () => {
+    expect(popScale(100, 100)).toBe(0)
+    const peak = Math.max(...Array.from({ length: 16 }, (_, i) => popScale(0, i * 10)))
+    expect(peak).toBeGreaterThan(1.05); expect(peak).toBeLessThan(1.15)
+    expect(popScale(0, 200)).toBe(1)
+    const n = { _pd: 0 }
+    expect(pressScale(n, 100)).toBeCloseTo(0.92)
+    n._pu = 100
+    expect(Math.max(...Array.from({ length: 22 }, (_, i) => pressScale(n, 100 + i * 10)))).toBeGreaterThan(1)
+    expect(pressScale(n, 400)).toBe(1); expect(moving(n, 400)).toBe(false)
+    expect(fade(0, 0)).toBe(0); expect(fade(0, 110)).toBe(1)
+  })
+})
+
+describe('a cluster in bloom', () => {
+  it('fans the new items out on an arc beyond it, away from their node, and moves it to the tip', () => {
+    const p = { id: 'authority:L1', kind: 'authority', x: 0, y: 0 }
+    const k = { id: 'more:authority:L1', kind: 'more', parent: p.id, x: 100, y: 0 }
+    const fresh = Array.from({ length: 12 }, (_, i) => ({ id: `contract:${i}`, kind: 'contract', bloom: k.id }))
+    const nodes = [p, k, ...fresh]
+    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
+    const held = petals({ cluster: k.id, parent: p.id, ids: fresh.map((n) => n.id) }, nodes, [], byId)
+    for (const n of fresh) {
+      expect(n.tx).toBeGreaterThan(k.x)                                                   // beyond the cluster
+      expect(Math.hypot(n.tx - k.x, n.ty - k.y)).toBeCloseTo(120)                          // on one arc
+      expect([n.root, n.cvx, n.cvy, n._ox]).toEqual([p.id, 100, 0, 100])                    // curving through where it was
+    }
+    expect(fresh[0].ty).toBeLessThan(0); expect(fresh[11].ty).toBeGreaterThan(0)          // spread across the arc
+    expect(k.tx).toBeGreaterThan(Math.max(...fresh.map((n) => n.tx)))                     // the cluster at the tip
+    expect(held.has(p.id) && held.has(k.id) && held.has('contract:5')).toBe(true)
+  })
+})
+
+describe('RedApp pages, views and kinds', () => {
+  const ct = (i) => ({ id: `contract:k${i}`, kind: 'contract', key: `k${i}`, name: `Contrato ${i}`, n_bidders: 2, n_hidden_bidders: i === 0 ? 1 : 0 })
+  const au = { id: 'authority:L1', kind: 'authority', key: 'L1', name: 'Ayuntamiento de Madrid' }
+  const co = { id: 'company:B1', kind: 'company', key: 'B1', name: 'LIMPIEZAS SL' }
+  const resp = ({ offset = 0, limit = 20, view = 'contracts' }) => {
+    if (view === 'orgs') {
+      return { center: au.id, total: 7, shown: 1, offset, view, nodes: [au, co], edges: [{ src: au.id, dst: co.id, rel: 'DEALT', contracts: 4, won: 2, amount: 1000, last: '2025-01-02' }] }
+    }
+    const n = Math.min(limit, 30 - offset)
+    const cts = Array.from({ length: n }, (_, i) => ct(offset + i))
+    return { center: au.id, total: 30, shown: n, offset, view, nodes: [au, ...cts, co],
+      edges: [...cts.map((c) => ({ src: au.id, dst: c.id, rel: 'TENDERED' })), ...cts.map((c) => ({ src: co.id, dst: c.id, rel: 'PARTICIPATED', outcome: 'won' }))] }
+  }
+  beforeEach(async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    neighbourhood.mockReset()
+    neighbourhood.mockImplementation(async (q) => resp(q))
+    HTMLCanvasElement.prototype.getContext = () => null
+  })
+
+  it('pages, chooses one by one, reorders, switches view and hides a kind — all from the panel', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    const showTenders = vi.fn()
+    window.location.hash = redHref('authority', 'L1')
+    const { default: RedApp } = await import('./RedApp.jsx')
+    await act(async () => { render(<RedApp host={{ active: false, showTenders }} />) })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
+    expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '20 de 30 contratos')).toBeInTheDocument()
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+10 más' })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 20, sort: 'recent' }))
+    expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '30 de 30 contratos')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /más$/ })).toBeNull()
+
+    // Another order: the first page again, in it
+    await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: /Orden/ }), { target: { value: 'amount' } }) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 20, sort: 'amount' }))
+    expect(screen.queryByRole('option', { name: 'Más frecuentes' })).toBeNull()             // only for organizations
+
+    // Choose one: the next ones are listed, each added alone
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Elegir…' })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 50 }))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Añadir Contrato 25 a la red' })) })
+    expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '21 de 30 contratos')).toBeInTheDocument()
+
+    // Its tenders in the search
+    fireEvent.click(screen.getByRole('button', { name: /Ver sus licitaciones/ }))
+    expect(showTenders).toHaveBeenCalledWith({ kind: 'authority', id: 'L1', name: 'Ayuntamiento de Madrid' })
+
+    // Hide contracts: gone from the panel's lists too, with a way back
+    const legend = (k = 'contratos') => screen.getAllByRole('button', { name: `Mostrar ${k}` }).find((b) => b.hasAttribute('aria-pressed'))
+    fireEvent.click(legend())
+    expect(legend()).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText(/Ocultos en el grafo/)).toBeInTheDocument()
+    fireEvent.click(legend())
+    expect(screen.queryByText(/Ocultos en el grafo/)).toBeNull()
+
+    // Only organizations: redrawn in that view; the link between them reads in words and opens their contracts
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Solo organizaciones' })) })
+    await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'orgs' })))
+    await waitFor(() => expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. 4 contratos · 2 adjudicados/ })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'La relación entre Ayuntamiento de Madrid y LIMPIEZAS SL' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid y LIMPIEZAS SL' })).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Ver los contratos entre ambos/ })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'contracts', filter: { company_nifs: ['B1'] } }))
+  })
+
+  it('shows a cluster in the panel and opens it from there', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    window.location.hash = redHref('authority', 'L1')
+    const { default: RedApp } = await import('./RedApp.jsx')
+    await act(async () => { render(<RedApp />) })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
+    // the first contract left one bidder out: its card says so and loads them all
+    fireEvent.click(screen.getAllByRole('button', { name: /^Contrato 0\./ })[0])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Mostrar todos' })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'contract', id: 'k0', bidders: 'all' }))
   })
 })

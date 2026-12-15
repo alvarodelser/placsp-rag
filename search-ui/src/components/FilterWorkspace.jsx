@@ -13,43 +13,36 @@ import CypherConditions from '../red/CypherConditions.jsx'
 import StatusDiagram from './StatusLifecycle.jsx'
 import GroupedFacet from './GroupedFacet.jsx'
 import ProcedureAxis from './ProcedureAxis.jsx'
+import ConfirmDialog from './ConfirmDialog.jsx'
 import {
   budgetToPos, posToBudget, presetRange, presetDeadlineRange, groupParams, monthSpan,
   PUB_PRESETS, DEADLINE_PRESETS, OPEN_STATUSES, isOpenOnly, EMPTY_GROUP, CRITERION_LABELS,
   DEFAULT_PENALTY, hasCriterion, activeFilterList, groupColor, groupName, UPDATED_PRESETS,
-  freshnessLabel, COMPANY_ROLES,
+  freshnessLabel, COMPANY_ROLES, criteriaOf, notApplicable, applyNote, VIEW_NAMES,
 } from '../filters.js'
 import { money } from '../format.js'
 import {
   Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, FileSignature, Hammer, X, Trophy, Check, Plus, History,
-  Building2, Braces,
+  Building2, Braces, Gavel,
 } from '../icons.js'
 import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 
-// Criterion tabs (ids are filters.js CRITERIA keys) — they edit the active condición.
+// Criterion tabs (ids are filters.js CRITERIA keys) — they edit the active filtro. The same tabs, in the same
+// order and with the same names, in both views: the tender search (mode "search") and the contracting network
+// (mode "graph", red/GraphFilters), which share one filter. A tab whose criterion does not apply in this view
+// (filters.notApplicable: the network has awarded contracts only, Cypher runs on the graph only) stays, greyed
+// with «no aplica» and the reason; it can still be edited, and applies when the reader switches view.
 const CATS = [
   { id: 'cpv',           label: 'CPV',           Icon: Layers },
   { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
   { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
+  { id: 'company',       label: 'Empresa',       Icon: Building2 },
   { id: 'pub',           label: 'Publicación',   Icon: Calendar },
+  { id: 'award',         label: 'Adjudicación',  Icon: Gavel },
   { id: 'deadline',      label: 'Presentación',  Icon: Hourglass },
   { id: 'budget',        label: 'Presupuesto',   Icon: Euro },
   { id: 'status',        label: 'Estado',        Icon: ListChecks },
   { id: 'result',        label: 'Resultado',     Icon: Trophy },
-  { id: 'contract_type', label: 'Tipo',          Icon: FileSignature },
-  { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
-]
-
-// The same workspace filters the contracting network (mode="graph", red/RedApp): its criteria are what the
-// graph holds — awarded contracts, so no state, result or deadline — plus who took part, and Avanzado:
-// conditions in Cypher for whatever the other tabs cannot say.
-const GRAPH_CATS = [
-  { id: 'cpv',           label: 'CPV',           Icon: Layers },
-  { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
-  { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
-  { id: 'company',       label: 'Empresa',       Icon: Building2 },
-  { id: 'pub',           label: 'Adjudicación',  Icon: Calendar },
-  { id: 'budget',        label: 'Importe',       Icon: Euro },
   { id: 'contract_type', label: 'Tipo',          Icon: FileSignature },
   { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
   { id: 'cypher',        label: 'Avanzado',      Icon: Braces },
@@ -59,6 +52,12 @@ function catCount(id, g) {
   if (['cpv', 'nuts', 'status', 'result', 'contract_type', 'procedure', 'authority', 'company'].includes(id)) return (g[id] || []).length
   if (id === 'cypher') return (g.cypher || []).filter((c) => c.where?.trim()).length
   return hasCriterion(g, id) ? 1 : 0
+}
+
+/** «Estado», «Estado y CPV», «Estado, CPV y Órgano». */
+export function listCriteria(fields) {
+  const names = fields.map((f) => CRITERION_LABELS[f] || f)
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`
 }
 
 function fmtTotal(n) {
@@ -71,7 +70,7 @@ function fmtTotal(n) {
 // Fixed timelines, so the slider never rescales when the counts arrive or other filters change.
 const PUB_MONTHS = monthSpan(-5, 6)              // the last six months, to the day
 const DEADLINE_MONTHS = monthSpan(0, 6)         // the next six months, to the day
-const AWARD_MONTHS = monthSpan(-71, 72)          // the network: awards of the last six years
+const AWARD_MONTHS = monthSpan(-71, 72)          // awards of the last six years (and the network's publications)
 
 const monthCounts = (series) => Object.fromEntries((series || []).map((s) => [s.month, s.count]))
 
@@ -127,37 +126,60 @@ function useLazyTab(active, tabId, allParams, fetcher, enabled = true) {
   return { data, loading }
 }
 
-/** Obligatorio / Flexible switch for one criterion of the active condición. */
+/**
+ * Flexible for one criterion of the active condición: a small button in the bottom-right corner of the
+ * view, shown once the criterion has values. One click makes it flexible and opens the penalty slider.
+ */
 function Strictness({ id, group, onSoft }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+  useEffect(() => setOpen(false), [id])
+
   const label = CRITERION_LABELS[id]
-  const set = hasCriterion(group, id)
+  if (!hasCriterion(group, id)) return null
   const pen = group.soft?.[id]
   const flexible = pen != null
   const pct = Math.round((pen ?? DEFAULT_PENALTY) * 100)
+  const click = () => {
+    if (!flexible) { onSoft(id, DEFAULT_PENALTY); setOpen(true) } else setOpen(!open)
+  }
   return (
-    <div className={`strict${flexible ? ' flex' : ''}`}>
-      <span className="strict-q">Si un contrato no cumple este criterio:</span>
-      <div className="ws-axis" role="group" aria-label={`Rigor del criterio ${label}`}>
-        <button type="button" className={!flexible ? 'on' : ''} aria-pressed={!flexible}
-          onClick={() => onSoft(id, null)}>Obligatorio</button>
-        <button type="button" className={flexible ? 'on' : ''} aria-pressed={flexible} disabled={!set}
-          onClick={() => onSoft(id, DEFAULT_PENALTY)}>Flexible</button>
-      </div>
-      {flexible && (
-        <label className="strict-pen">
-          Penalización
-          <input type="range" min={10} max={90} step={10} value={pct}
-            onChange={(e) => onSoft(id, Number(e.target.value) / 100)} />
-          <b>−{pct}%</b>
-        </label>
+    <div className="strict-corner" ref={rootRef}>
+      {open && flexible && (
+        <div className="strict-pop" role="dialog" aria-label={`Penalización de ${label}`}>
+          <label className="strict-pen">
+            <span>Si no cumple {label}</span>
+            <input type="range" min={10} max={90} step={10} value={pct} aria-label={`Penalización de ${label}`}
+              onChange={(e) => onSoft(id, Number(e.target.value) / 100)} />
+            <b>−{pct}%</b>
+          </label>
+          <p className="ws-help">
+            No se excluye: baja en la lista (puntuación ×{(1 - pen).toFixed(2).replace('.', ',')}).
+            Varios criterios flexibles se multiplican.
+          </p>
+          <button type="button" className="strict-off" onClick={() => { onSoft(id, null); setOpen(false) }}>
+            Hacer obligatorio
+          </button>
+        </div>
       )}
-      <p className="ws-help">
-        {!set ? `Elige valores de ${label}; después podrás hacerlo flexible.`
-          : flexible ? <>Los contratos que no cumplan {label} no se excluyen: aparecen más abajo, con su puntuación
-            multiplicada por {(1 - pen).toFixed(2).replace('.', ',')}. Si fallan varios criterios flexibles, los factores se
-            multiplican (dos de −30% dejan ×0,49). Útil cuando el dato puede venir mal (p. ej. un CPV mal asignado).</>
-          : `Solo se muestran contratos que cumplan ${label}.`}
-      </p>
+      <button type="button" className={`strict-btn${flexible ? ' on' : ''}`} aria-expanded={flexible ? open : undefined}
+        title={flexible ? `${label} es flexible: los contratos que no lo cumplen bajan un ${pct}%`
+          : `Hacer ${label} flexible: no excluir los contratos que no lo cumplan, solo bajarlos`}
+        onClick={click}>
+        <span className="strict-sym" aria-hidden="true">≈</span>
+        {flexible ? `Flexible · −${pct}%` : 'Flexibilizar'}
+      </button>
     </div>
   )
 }
@@ -201,15 +223,18 @@ function Freshness({ months, onChange, counts, loading, multi }) {
 }
 
 /**
- * mode "search" (the tender search) or "graph" (the network: its own criteria, one filter, no counts).
- * `intro` sits under the header; `footer`, when given, replaces the count and the buttons at the bottom.
+ * mode "search" (the tender search, with live counts and flexible criteria) or "graph" (the network: no counts,
+ * every criterion strict). Both edit the same filter state; what does not apply in the mode is greyed with
+ * its reason (see CATS). `intro` sits under the header (the «Interpretar» box); `footer`, when given,
+ * replaces the count and the buttons at the bottom.
  */
 export default function FilterWorkspace({
   state, setState, groupIndex, setGroupIndex, facetsData, onClose, onClear, initialTab = 'cpv',
   mode = 'search', intro, footer, title = 'Filtros',
 }) {
   const graph = mode === 'graph'
-  const cats = graph ? GRAPH_CATS : CATS
+  const view = graph ? 'graph' : 'search'
+  const other = VIEW_NAMES[graph ? 'search' : 'graph']
   const [active, setActive] = useState(initialTab)
   const gi = Math.min(groupIndex, state.groups.length - 1)
   const group = state.groups[gi]
@@ -238,6 +263,12 @@ export default function FilterWorkspace({
     setState((s) => ({ ...s, groups: [...s.groups, { ...EMPTY_GROUP }] }))
     setGroupIndex(state.groups.length)
   }
+  // Closing a filtro that has criteria asks first: they would be lost.
+  const [pendingRemove, setPendingRemove] = useState(null)
+  function askRemoveGroup(i) {
+    if (criteriaOf(state.groups[i]).length) setPendingRemove(i)
+    else removeGroup(i)
+  }
   function removeGroup(i) {
     setState((s) => ({ ...s, groups: s.groups.filter((_, j) => j !== i) }))
     setGroupIndex(Math.max(0, gi > i ? gi - 1 : Math.min(gi, state.groups.length - 2)))
@@ -263,9 +294,10 @@ export default function FilterWorkspace({
 
       case 'authority':
         return (
-          <div className="authority-filter">
+          <div className="authority-filter org-split">
             <OrgListPicker kind="authority" label="Órganos de contratación" chosenLabel="Órganos añadidos"
-              placeholder="Escribe el nombre o el identificador del órgano…"
+              placeholder="Busca un órgano por nombre o identificador"
+              hint="Añade uno o varios órganos: se muestran los contratos de cualquiera de ellos."
               value={(group.authority || []).map((id) => ({ kind: 'authority', id, name: group.labels?.[id] || id }))}
               onChange={(list) => {
                 const labels = { ...(group.labels || {}) }
@@ -273,7 +305,6 @@ export default function FilterWorkspace({
                 setList('authority', list.map((o) => o.id))
                 patch({ labels })
               }} />
-            <p className="ws-help">Añade uno o varios órganos: se muestran los contratos de <b>cualquiera</b> de ellos.</p>
           </div>
         )
 
@@ -287,15 +318,25 @@ export default function FilterWorkspace({
               onChange={(list) => {
                 const labels = { ...(group.labels || {}) }
                 for (const o of list) labels[o.id] = o.name
-                patch({ company: list.map((o) => o.id), labels })
+                // Picked in licitaciones, a first company is the adjudicataria: the only role the search knows.
+                const first = !graph && !(group.company || []).length && list.length
+                patch({ company: list.map((o) => o.id), labels, ...(first ? { company_role: 'won' } : {}) })
               }} />
-            <div className="ws-axis" role="group" aria-label="Qué hizo la empresa">
-              {COMPANY_ROLES.map(([k, l]) => (
-                <button key={k} type="button" className={role === k ? 'on' : ''} aria-pressed={role === k}
-                  onClick={() => patch({ company_role: k })}>{l}</button>
-              ))}
-            </div>
-            <p className="ws-help">Contratos en que participó <b>cualquiera</b> de ellas: los que ganó, aquellos a los que presentó oferta, o ambos.</p>
+            {graph ? <>
+              <div className="ws-axis" role="group" aria-label="Qué hizo la empresa">
+                {COMPANY_ROLES.map(([k, l]) => (
+                  <button key={k} type="button" className={role === k ? 'on' : ''} aria-pressed={role === k}
+                    onClick={() => patch({ company_role: k })}>{l}</button>
+                ))}
+              </div>
+              <p className="ws-help">Contratos en que participó <b>cualquiera</b> de ellas: los que ganó, aquellos a los que presentó oferta, o ambos.</p>
+            </> : (
+              <p className="ws-help">
+                Licitaciones que ganó <b>cualquiera</b> de ellas (la adjudicataria). El buscador solo sabe quién ganó cada
+                contrato: elegir si ganó o solo licitó se hace en la red.
+                {role === 'any' && ' En la red este filtro cuenta también las ofertas que no ganó.'}
+              </p>
+            )}
           </div>
         )
       }
@@ -362,6 +403,18 @@ export default function FilterWorkspace({
             presetFn={(p) => { const r = presetRange(p); return { from: r.pub_from, to: r.pub_to } }} />
         )
 
+      case 'award':
+        return (
+          <div className="dates-filter">
+            <p className="ws-help">Fecha en que se adjudicó el contrato. Los que aún no se han adjudicado no la tienen: este criterio los deja fuera.</p>
+            <DateRange months={AWARD_MONTHS} counts={{}}
+              from={group.award_from} to={group.award_to}
+              onChange={({ from, to }) => patch({ award_from: from, award_to: to })}
+              presets={PUB_PRESETS}
+              presetFn={(p) => { const r = presetRange(p); return { from: r.pub_from, to: r.pub_to } }} />
+          </div>
+        )
+
       case 'deadline': {
         const openOnly = isOpenOnly(group)
         return (
@@ -389,23 +442,26 @@ export default function FilterWorkspace({
   }
 
   const multi = state.groups.length > 1
+  const anyNeg = state.groups.some((g) => g.negate)
+  const shownGroups = state.groups.map((g, i) => ({ g, i }))
   return (
     <div className="ws-overlay" role="dialog" aria-label={title}>
       <div className="ws-panel" style={{ '--g': color }}>
-        <div className={`ws-head${graph ? '' : ' has-tabs'}`}>
-          {graph ? <h2 className="ws-title">{title}</h2> : (
+        <div className="ws-head has-tabs">
+          {graph && <h2 className="sr-only">{title}</h2>}
           <div className="ws-tabs" role="tablist" aria-label="Filtros">
             {state.groups.map((g, i) => {
-              const n = activeFilterList(g).length
+              const n = criteriaOf(g).length
               return (
-                <span key={i} className={`ws-gtab${i === gi ? ' on' : ''}${multi ? ' multi' : ''}`} style={{ '--g': groupColor(i) }}>
-                  <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}>
-                    <span className="ws-dot" /> {groupName(i)}
+                <span key={i} className={`ws-gtab${i === gi ? ' on' : ''}${multi ? ' multi' : ''}${g.negate ? ' neg' : ''}`} style={{ '--g': groupColor(i) }}>
+                  <button type="button" role="tab" aria-selected={i === gi} onClick={() => setGroupIndex(i)}
+                    title={g.negate ? 'Excluye los contratos que cumplen este filtro' : undefined}>
+                    <span className="ws-dot" /> {g.negate && <span className="ws-neg" aria-label="Excluye">−</span>}{groupName(i)}
                     {n > 0 && <span className="ws-badge">{n}</span>}
                   </button>
                   {multi && (
                     <button type="button" className="ws-gdel" aria-label={`Quitar ${groupName(i)}`}
-                      onClick={() => removeGroup(i)}><X size={12} /></button>
+                      onClick={() => askRemoveGroup(i)}><X size={12} /></button>
                   )}
                 </span>
               )
@@ -414,48 +470,93 @@ export default function FilterWorkspace({
               title={emptyAt >= 0 ? `Pon algún criterio en ${groupName(emptyAt)} antes de añadir otro filtro`
                 : 'Añadir otro filtro: busca también los contratos que cumplan otro conjunto de criterios'}
               aria-label="Añadir otro filtro">
-              <Plus size={18} />
+              <Plus size={22} strokeWidth={2.2} />
             </button>
           </div>
-          )}
           <button type="button" className="ws-close" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         </div>
         {intro}
-        {multi && (
-          <p className="ws-explain">
-            Se muestran los contratos que cumplen {state.groups.map((_, i) => (
-              <span key={i}>{i > 0 && (i === state.groups.length - 1 ? ' o ' : ', ')}
-                <b style={{ color: groupColor(i) }}>{groupName(i)}</b></span>
-            ))}.
-          </p>
-        )}
+        <div className="ws-negbar" role="group" aria-label={`Qué hace ${groupName(gi)}`}>
+          <div className="ws-axis">
+            <button type="button" className={group.negate ? '' : 'on'} aria-pressed={!group.negate}
+              onClick={() => patch({ negate: false })}>Incluir</button>
+            <button type="button" className={group.negate ? 'on' : ''} aria-pressed={!!group.negate}
+              onClick={() => patch({ negate: true, soft: {} })}>Excluir</button>
+          </div>
+          <span className="ws-help">
+            {group.negate
+              ? <>Se quitan de los resultados los contratos que cumplen <b>todos</b> los criterios de {groupName(gi)} (por ejemplo, unos CPV que no te interesan).</>
+              : <>Entran en los resultados los contratos que cumplen todos los criterios de {groupName(gi)}.</>}
+          </span>
+        </div>
+        {(multi || anyNeg) && (() => {
+          const name = ({ i }) => <b key={i} style={{ color: groupColor(i) }}>{groupName(i)}</b>
+          const join = (list, sep) => list.flatMap((x, k) => (k ? [sep, name(x)] : [name(x)]))
+          const pos = shownGroups.filter(({ g }) => !g.negate)
+          const neg = shownGroups.filter(({ g }) => g.negate)
+          return (
+            <p className="ws-explain">
+              Se muestran los contratos {pos.length ? 'que cumplen todos los criterios de ' : 'de la búsqueda'}
+              {join(pos, ' o de ')}
+              {neg.length > 0 && ', excepto los que cumplen los de '}
+              {join(neg, ' o los de ')}.
+            </p>
+          )
+        })()}
         <div className="ws-body">
           <nav className="ws-cats">
-            {cats.map((c) => {
+            {CATS.map((c) => {
               const n = catCount(c.id, group)
-              const soft = group.soft?.[c.id] != null
+              const soft = group.soft?.[c.id] != null && !group.negate
+              const na = notApplicable(view, c.id, group)
               return (
-                <button key={c.id} type="button"
-                  className={`ws-cat${active === c.id ? ' on' : ''}`} onClick={() => setActive(c.id)}>
+                <button key={c.id} type="button" title={na || undefined}
+                  className={`ws-cat${active === c.id ? ' on' : ''}${na ? ' na' : ''}`}
+                  onClick={(e) => { setActive(c.id); e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }}>
                   <c.Icon size={18} /> <span>{c.label}</span>
-                  {soft && <span className="ws-soft" title="Flexible">≈</span>}
+                  {na && <small className="ws-na">no aplica</small>}
+                  {soft && <span className="ws-soft" title={graph ? applyNote('graph', c.id, group) : 'Flexible'}>≈</span>}
                   {n > 0 && <span className="ws-badge">{n}</span>}
                 </button>
               )
             })}
-            {!graph && <button type="button" className={`ws-cat${active === 'updated' ? ' on' : ''}`}
-              onClick={() => setActive('updated')}>
-              <History size={18} /> <span>Última actualización</span>
-              {state.updated_months > 0 && (
-                <span className="ws-badge" title={`Últimos ${freshnessLabel(state.updated_months)}`}>{state.updated_months}m</span>
-              )}
-            </button>}
+            {(() => {
+              const na = notApplicable(view, 'updated')
+              return (
+                <button type="button" title={na || undefined} className={`ws-cat${active === 'updated' ? ' on' : ''}${na ? ' na' : ''}`}
+                  onClick={() => setActive('updated')}>
+                  <History size={18} /> <span>Última actualización</span>
+                  {na && <small className="ws-na">no aplica</small>}
+                  {state.updated_months > 0 && (
+                    <span className="ws-badge" title={`Últimos ${freshnessLabel(state.updated_months)}`}>{state.updated_months}m</span>
+                  )}
+                </button>
+              )
+            })()}
           </nav>
           <section className="ws-view">
+            {(() => {
+              const na = notApplicable(view, active, group)
+              const note = !na && applyNote(view, active, group)
+              if (na) return <p className="ws-na-note" role="note"><b>No aplica en {VIEW_NAMES[view]}.</b> {na}. Puedes editarlo: se aplica en {other}.</p>
+              return note ? <p className="ws-na-note soft" role="note">{note}.</p> : null
+            })()}
             {center()}
-            {active !== 'updated' && !graph && <Strictness id={active} group={group} onSoft={setSoft} />}
+            {active !== 'updated' && active !== 'cypher' && !graph && !group.negate && !notApplicable(view, active, group) && <Strictness id={active} group={group} onSoft={setSoft} />}
           </section>
         </div>
+        {pendingRemove != null && state.groups[pendingRemove] && (() => {
+          const fields = criteriaOf(state.groups[pendingRemove])
+          return (
+            <ConfirmDialog title={`¿Quitar ${groupName(pendingRemove)}?`} confirmLabel="Quitar filtro"
+              color={groupColor(pendingRemove)}
+              onCancel={() => setPendingRemove(null)}
+              onConfirm={() => { removeGroup(pendingRemove); setPendingRemove(null) }}>
+              Tiene {fields.length === 1 ? 'un criterio' : `${fields.length} criterios`}: <b>{listCriteria(fields)}</b>.
+              Se perderán, y dejarán de mostrarse los contratos que solo cumplía este filtro.
+            </ConfirmDialog>
+          )
+        })()}
         {footer || <div className="ws-foot">
           <div className="ws-foot-count">
             {facetsData?.total != null

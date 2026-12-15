@@ -68,7 +68,9 @@ export function summaryLines(filters, terms = []) {
       return `${CRITERION_LABELS[c]}${g.soft?.[c] != null ? ' (flexible)' : ''}: ${shown}`
     })
     if (!parts.length) return
-    out.push((groups.length > 1 ? `${gi === 0 ? 'Condición' : 'o condición'} ${gi + 1} → ` : '') + parts.join(' · '))
+    const head = g.negate ? `${gi === 0 ? 'Excepto' : 'excepto'} condición ${gi + 1} → `
+      : groups.length > 1 ? `${gi === 0 ? 'Condición' : 'o condición'} ${gi + 1} → ` : ''
+    out.push(head + parts.join(' · '))
   })
   return out
 }

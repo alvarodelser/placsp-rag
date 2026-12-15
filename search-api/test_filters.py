@@ -70,3 +70,23 @@ def test_build_sort_default_and_allowlist():
 def test_sort_to_gql():
     s = f.sort_to_gql([{"path": ["publication_date"], "order": "desc"}])
     assert s == 'sort: [{ path: ["publication_date"], order: desc }]'
+
+
+def test_award_range_and_company_shared_with_the_network():
+    w = f.build_where(award_from="2025-01-01", award_to="2025-12-31", company=["B12345678"])
+    assert {"path": ["award_date"], "operator": "GreaterThanEqual", "valueDate": "2025-01-01T00:00:00Z"} in w["operands"]
+    assert {"path": ["award_date"], "operator": "LessThanEqual", "valueDate": "2025-12-31T23:59:59Z"} in w["operands"]
+    assert {"path": ["adjudicatario_nif"], "operator": "Equal", "valueText": "B12345678"} in w["operands"]
+    spec = f.parse_filter({"groups": [{"company": ["b-1234 5678"], "award_from": "2025-01-01", "soft": {"award": 0.3}}]})
+    g = spec["groups"][0]
+    assert g["company"] == ["B12345678"] and g["soft"] == {"award": 0.3}
+    doc = {"adjudicatario_nif": "b12345678", "award_date": "2025-03-01T00:00:00Z"}
+    assert f.matches(doc, "company", g) and f.matches(doc, "award", g)
+    assert not f.matches({**doc, "award_date": "2024-12-31T00:00:00Z"}, "award", g)
+    assert not f.matches({}, "company", g)
+
+
+def test_a_cpv_code_from_the_screen_matches_everything_below_it():
+    assert f.build_where(cpv=["45000000"]) == {"path": ["cpv"], "operator": "Like", "valueText": "45*"}
+    assert f.matches({"cpv": ["45233140"]}, "cpv", {"cpv": ["45000000"]})
+    assert not f.matches({"cpv": ["90910000"]}, "cpv", {"cpv": ["45000000"]})

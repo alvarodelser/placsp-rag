@@ -221,3 +221,76 @@ def test_cypher_conditions_run_read_only_and_are_checked(api):
     with graph_api.read_session() as s:              # the session itself refuses writes
         with pytest.raises(Exception):
             s.run("CREATE (:Probe)").consume()
+
+
+# ── Budgeted neighbourhoods: pages, winners only, the orgs view ───────────────
+
+def test_winners_by_default_with_hidden_bidder_counts(api):
+    out = api.neighbourhood(kind="authority", id="L01280796")
+    nodes, edges = by(out)
+    assert (out["bidders"], out["view"], out["sort"], out["offset"]) == ("winners", "contracts", "recent", 0)
+    assert "company:B11111111" not in nodes and "company:A87654321" in nodes      # SER won a lot of c2
+    assert (nodes["contract:c1"]["n_bidders"], nodes["contract:c1"]["n_hidden_bidders"]) == (3, 2)
+    assert (nodes["contract:c2"]["n_bidders"], nodes["contract:c2"]["n_hidden_bidders"]) == (2, 0)
+    nodes, _ = by(api.neighbourhood(kind="authority", id="L01280796", bidders="all"))
+    assert nodes["contract:c1"]["n_hidden_bidders"] == 0 and "company:B11111111" in nodes
+
+
+def test_pages_and_sorts(api):
+    out = api.neighbourhood(kind="authority", id="L01280796", limit=1, offset=1)
+    assert [n["id"] for n in out["nodes"] if n["kind"] == "contract"] == ["contract:c1"]
+    assert (out["total"], out["shown"], out["offset"], out["truncated"]) == (2, 1, 1, False)
+    out = api.neighbourhood(kind="authority", id="L01280796", limit=1, sort="amount")
+    assert [n["id"] for n in out["nodes"] if n["kind"] == "contract"] == ["contract:c1"]   # the only amount
+    out = api.neighbourhood(kind="company", id="A87654321", limit=2, offset=1, sort="amount")
+    assert [n["id"] for n in out["nodes"] if n["kind"] == "contract"] == ["contract:c1", "contract:c2"]
+    assert out["truncated"] is False and out["total"] == 3
+
+
+def test_company_winners_keeps_its_own_lost_bids(api):
+    nodes, edges = by(api.neighbourhood(kind="company", id="A87654321", bidders="false"))
+    assert edges[("company:A87654321", "contract:c1")]["outcome"] == "lost"
+    assert "company:B11111111" not in nodes
+    assert nodes["contract:c1"]["n_hidden_bidders"] == 1
+
+
+def test_orgs_view_of_an_authority(api):
+    out = api.neighbourhood(kind="authority", id="L01280796", view="orgs", bidders="all", sort="count")
+    nodes, edges = by(out)
+    assert out["total"] == 3 and out["shown"] == 3 and not out["truncated"]
+    assert not any(n["kind"] == "contract" for n in nodes.values())
+    lim = edges[("authority:L01280796", "company:B12345678")]
+    assert lim == {"src": "authority:L01280796", "dst": "company:B12345678", "rel": "DEALT",
+                   "contracts": 2, "won": 2, "amount": 960.0, "last": "2025-06-01"}
+    exc = edges[("authority:L01280796", "company:B11111111")]
+    assert (exc["contracts"], exc["won"], exc["amount"]) == (1, 0, None)
+    assert nodes["company:B12345678"]["name"] == "LIMPIEZAS MADRID SL" and nodes["company:B12345678"]["is_ute"] is False
+    out = api.neighbourhood(kind="authority", id="L01280796", view="orgs", sort="amount", limit=1)
+    assert out["total"] == 2 and out["truncated"] and [e["dst"] for e in out["edges"]] == ["company:B12345678"]
+    out = api.neighbourhood(kind="authority", id="L01280796", view="orgs", filter='{"date_from": "2025-06-01"}')
+    assert by(out)[1][("authority:L01280796", "company:A87654321")]["amount"] == 20.0 and out["total"] == 2
+
+
+def test_orgs_view_of_a_company(api):
+    out = api.neighbourhood(kind="company", id="A87654321", view="orgs", bidders="all")
+    nodes, edges = by(out)
+    assert out["total"] == 2
+    assert [e["src"] for e in out["edges"]] == ["authority:L01280796", "authority:P4100000A"]   # latest first
+    assert edges[("authority:L01280796", "company:A87654321")] == {
+        "src": "authority:L01280796", "dst": "company:A87654321", "rel": "DEALT",
+        "contracts": 2, "won": 1, "amount": 20.0, "last": "2025-06-01"}
+    assert nodes["authority:L01280796"]["org_top_level"] == "Entidades Locales"
+    out = api.neighbourhood(kind="company", id="B11111111", view="orgs")
+    assert out["total"] == 0 and out["edges"] == []                  # it won nothing
+    assert api.neighbourhood(kind="company", id="B11111111", view="orgs", bidders="all")["total"] == 1
+
+
+def test_orgs_view_refuses_a_contract_and_bad_bidders(api):
+    from fastapi import HTTPException
+    for kw in [{"kind": "contract", "id": "c1", "view": "orgs"}, {"kind": "authority", "id": "L01280796", "bidders": "x"}]:
+        with pytest.raises(HTTPException) as e:
+            api.neighbourhood(**kw)
+        assert e.value.status_code == 422
+    with pytest.raises(HTTPException) as e:
+        api.neighbourhood(kind="company", id="X0000000", view="orgs")
+    assert e.value.status_code == 404

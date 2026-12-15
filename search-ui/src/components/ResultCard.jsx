@@ -9,10 +9,10 @@ import { groupColor, groupName, CRITERION_LABELS } from '../filters.js'
 function MatchLine({ m, showGroup }) {
   if (!m) return null
   const pen = m.penalized || []
-  if (!showGroup && pen.length === 0 && (m.terms || []).length < 2) return null
+  if ((!showGroup || m.group == null) && pen.length === 0 && (m.terms || []).length < 2) return null
   return (
     <div className="match" style={{ '--g': groupColor(m.group) }}>
-      {showGroup && <span className="match-group"><span className="ws-dot" /> Cumple el {groupName(m.group)}</span>}
+      {showGroup && m.group != null && <span className="match-group"><span className="ws-dot" /> Cumple el {groupName(m.group)}</span>}
       {pen.length > 0 && (
         <span className="match-pen" title="Criterios flexibles que no cumple: no lo excluyen, pero bajan su puntuación">
           No cumple {pen.map((k) => CRITERION_LABELS[k]).join(', ')} (×{m.multiplier.toFixed(2)})

@@ -6,10 +6,19 @@ The explorer draws a neighbourhood as {nodes, edges}:
              PARTICIPATED (company -> contract or lot) with an `outcome`: won | lost | excluded | unknown
 A company's WON edge and its BID_ON edge (from an award resolution) on the same target become one
 PARTICIPATED edge: what it won says the outcome, what it bid gives the price and rank.
+
+A neighbourhood is drawn on a budget: a page of the organization's contracts (or counterparts), ranked by
+`sort` (recent | amount | count), and by default only the winners of each. A contract node then says how
+many companies took part (`n_bidders`) and how many of them are not drawn (`n_hidden_bidders`).
+The "orgs" view leaves the contracts out: one DEALT edge (authority -> company) per pair sums up the
+contracts between them: {contracts, won, amount, last}.
 """
 import re
 
 KINDS = ("contract", "authority", "company")
+SORTS = ("recent", "amount", "count")
+VIEWS = ("contracts", "orgs")
+BIDDERS = {"all": "all", "true": "all", "1": "all", "winners": "winners", "false": "winners", "0": "winners"}
 OUTCOMES = ("won", "lost", "excluded", "unknown")   # a stronger outcome first
 _RANK = {o: i for i, o in enumerate(OUTCOMES)}
 
@@ -114,3 +123,115 @@ def dedupe_rows(rows: list[dict]) -> list[dict]:
     # A bid that named no lot, from a company that also has a row on one of the contract's lots, says nothing more.
     on_lot = {(s, n) for (s, n, lk) in out if lk}
     return [r for (s, n, lk), r in out.items() if lk or (s, n) not in on_lot]
+
+
+# ── Budgeted neighbourhoods: ranking, winners only, counterparts ─────────────
+
+def bidders_mode(value: str | None) -> str:
+    """"all" or "winners" from the request; the old true/false (1/0) still mean all/winners."""
+    mode = BIDDERS.get(str(value if value is not None else "winners").strip().lower())
+    if mode is None:
+        raise ValueError(f"bidders must be all or winners, not {value!r}")
+    return mode
+
+
+_WHEN = "coalesce({v}.award_date, {v}.publication_date)"
+
+
+def contract_order(sort: str, v: str = "ct") -> str:
+    """The ORDER BY of a page of contracts: the latest first, or the largest (budget_amount, the amount
+    contract_props shows) with the latest among equals; empty values last, the id breaks ties. `count`
+    means nothing for single contracts, so it is `recent`."""
+    when = _WHEN.format(v=v)
+    by_date = f"{when} IS NULL, {when} DESC"
+    if sort == "amount":
+        return f"{v}.budget_amount IS NULL, {v}.budget_amount DESC, {by_date}, {v}.syndication_id"
+    return f"{by_date}, {v}.syndication_id"
+
+
+def counterpart_order(sort: str) -> str:
+    """The ORDER BY of a page of counterparts, over the query's columns last_at (latest date), amount (won),
+    n_contracts and okey (the counterpart's id, which breaks ties). Empty values last."""
+    return {"amount": "amount IS NULL, amount DESC, last_at IS NULL, last_at DESC, okey",
+            "count": "n_contracts DESC, last_at IS NULL, last_at DESC, okey",
+            }.get(sort, "last_at IS NULL, last_at DESC, n_contracts DESC, okey")
+
+
+def _ranked(items: list[dict], keys: list[tuple]) -> list[dict]:
+    """`items` ordered by (getter, descending) keys, most significant first, empty values last."""
+    out = list(items)
+    for get, desc in reversed(keys):          # stable sorts, least significant key first
+        out = sorted([x for x in out if get(x) is not None], key=get, reverse=desc) + \
+              [x for x in out if get(x) is None]
+    return out
+
+
+def rank_contracts(cts: list[dict], sort: str) -> list[dict]:
+    """Contracts (their stored properties) in the order contract_order() gives."""
+    when = lambda c: c.get("award_date") or c.get("publication_date")  # noqa: E731
+    keys = [(when, True), (lambda c: c.get("syndication_id"), False)]
+    if sort == "amount":
+        keys.insert(0, (lambda c: c.get("budget_amount"), True))
+    return _ranked(cts, keys)
+
+
+def rank_counterparts(rows: list[dict], sort: str) -> list[dict]:
+    """Counterpart rows {key, contracts, won, amount, last} in the order counterpart_order() gives."""
+    last, amount, n, key = (lambda r: r.get("last")), (lambda r: r.get("amount")), \
+        (lambda r: r.get("contracts")), (lambda r: r.get("key"))
+    keys = {"amount": [(amount, True), (last, True), (key, False)],
+            "count": [(n, True), (last, True), (key, False)]}.get(sort, [(last, True), (n, True), (key, False)])
+    return _ranked(rows, keys)
+
+
+def keep_participants(rows: list[dict], mode: str, keep: str | None = None) -> list[dict]:
+    """The participation rows to draw: all of them, or with "winners" the winning ones and every row
+    of the company `keep` (the centre of the drawing, whatever it got)."""
+    if mode == "all":
+        return list(rows)
+    return [r for r in rows if r.get("outcome") == "won" or (keep is not None and r["nif"] == keep)]
+
+
+def mark_bidders(g: Graph, sids: list[str], rows: list[dict], kept: list[dict]) -> None:
+    """On each drawn contract: n_bidders, the companies that won or bid on it (all `rows`), and
+    n_hidden_bidders, those of them not among the `kept` rows that are drawn."""
+    every: dict[str, set] = {s: set() for s in sids}
+    shown: dict[str, set] = {s: set() for s in sids}
+    for r in rows:
+        every.setdefault(r["sid"], set()).add(r["nif"])
+    for r in kept:
+        shown.setdefault(r["sid"], set()).add(r["nif"])
+    for sid in sids:
+        n = g.nodes.get(node_id("contract", sid))
+        if n is not None:
+            n["n_bidders"] = len(every[sid])
+            n["n_hidden_bidders"] = len(every[sid] - shown[sid])
+
+
+def iso(value) -> str | None:
+    """A date as ISO text, whether stored as text or as a Neo4j/Python date."""
+    if value is None:
+        return None
+    for name in ("iso_format", "isoformat"):
+        f = getattr(value, name, None)
+        if callable(f):
+            return f()
+    return str(value)
+
+
+def add_dealt(g: Graph, center: str, center_kind: str, rows: list[dict]) -> None:
+    """The counterparts of an authority (companies) or of a company (authorities), each joined to the
+    centre by one DEALT edge authority -> company. Rows: {key, name, is_ute | org_top_level, contracts,
+    won, amount, last}; amount stays null when the company won nothing there."""
+    for r in rows:
+        if center_kind == "authority":
+            other = g.node("company", r["key"], name=r.get("name") or r["key"], is_ute=r.get("is_ute"))
+            src, dst = center, other
+        else:
+            other = g.node("authority", r["key"], name=r.get("name") or r["key"], org_top_level=r.get("org_top_level"))
+            src, dst = other, center
+        if not src or not dst:
+            continue
+        g.edge(src, dst, "DEALT")
+        g.edges[(src, dst, "DEALT")].update(contracts=r.get("contracts") or 0, won=r.get("won") or 0,
+                                            amount=r.get("amount"), last=iso(r.get("last")))

@@ -44,3 +44,24 @@ describe('ActiveFilters grouped facets', () => {
     expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toBeInTheDocument()
   })
 })
+
+describe('ActiveFilters in each view', () => {
+  it('greys, never hides, what does not apply in the network, and says flexible is strict there', () => {
+    const state = { ...EMPTY, updated_months: 4, groups: [{ ...EMPTY_GROUP, status: ['PUB'], cpv: ['45000000'], soft: { cpv: 0.3 } }] }
+    render(<ActiveFilters mode="graph" state={state} onRemove={() => {}} />)
+    const estado = screen.getByText('Estado').closest('.af-group')
+    expect(estado).toHaveClass('na')
+    expect(estado).toHaveAttribute('title', expect.stringMatching(/solo tiene contratos adjudicados/))
+    expect(within(estado).getByText('no aplica en la red')).toBeInTheDocument()
+    expect(screen.getByText(/obligatorio aquí/)).toHaveAttribute('title', expect.stringMatching(/la red no puntúa/))
+    expect(screen.getByText('Última actualización').closest('.af-group')).toHaveClass('na')
+  })
+
+  it('greys Cypher conditions and a bidder in licitaciones', () => {
+    const g = { cypher: [{ label: 'Un solo licitador', where: 'x' }], company: ['B1'], company_role: 'bid', labels: { B1: 'SA' } }
+    render(<ActiveFilters state={f(g)} onRemove={() => {}} />)
+    expect(screen.getByText('Avanzado').closest('.af-group')).toHaveClass('na')
+    expect(screen.getByText('Empresa').closest('.af-group')).toHaveClass('na')
+    expect(screen.getAllByText('no aplica en licitaciones')).toHaveLength(2)
+  })
+})

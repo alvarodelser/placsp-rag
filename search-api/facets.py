@@ -196,7 +196,9 @@ def parse_distributions(res: dict, budg_buckets: list[dict]) -> dict:
     ]
 
     pub_months      = sorted(pub_counts)[-36:]
-    deadline_months = sorted(deadline_counts)[-36:]
+    # Every deadline month, not the latest 36: deadlines years ahead (framework agreements, typos)
+    # would otherwise push out the next months, the very ones the Presentación timeline shows.
+    deadline_months = sorted(deadline_counts)
 
     return {
         "budget": budget,

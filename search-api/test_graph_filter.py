@@ -129,3 +129,49 @@ def test_check_cypher_lets_read_only_expressions_through(ok):
 def test_check_cypher_refuses_writes_clauses_and_escapes(bad):
     with pytest.raises(gf.FilterError):
         gf.check_cypher(bad)
+
+
+def test_publication_and_award_ranges_are_their_own_dates():
+    spec = gf.normalize({"pub_from": "2025", "pub_to": "2025-06-30", "award_from": "2025-03-01"})
+    assert spec == {"pub_from": "2025-01-01", "pub_to": "2025-06-30", "award_from": "2025-03-01"}
+    q, p = gf.contract_where(spec)
+    assert "ct.publication_date >= $f_pub_from" in q and "substring(ct.publication_date, 0, 10) <= $f_pub_to" in q
+    assert "ct.award_date >= $f_award_from" in q and "coalesce" not in q
+    assert p == {"f_pub_from": "2025-01-01", "f_pub_to": "2025-06-30", "f_award_from": "2025-03-01"}
+    assert gf.describe(spec) == ["adjudicados desde 2025-03-01", "publicados entre 2025-01-01 y 2025-06-30"]
+    with pytest.raises(gf.FilterError):
+        gf.normalize({"award_from": "2025-02-01", "award_to": "2025-01-01"})
+
+
+def test_groups_are_an_or_with_exclusions_each_with_its_own_parameters():
+    spec = gf.normalize({"amount_min": 1000, "groups": [
+        {"cpv": ["45"], "nuts": ["ES30"]}, {"cpv": ["9091"], "company_nifs": ["b-1"], "role": "won"},
+        {"procedure": ["6"], "negate": True}, {"negate": True},           # an empty exclusion is dropped
+    ]})
+    assert spec["groups"] == [{"cpv": ["45"], "nuts": ["ES30"]}, {"cpv": ["9091"], "company_nifs": ["B1"], "role": "won"},
+                              {"procedure": ["6"], "negate": True}]
+    q, p = gf.contract_where(spec)
+    assert q.startswith("ct.budget_amount >= $f_amount_min AND NOT (toString(ct.procedure_code) IN $f_g2_procedure) AND ((")
+    assert ") OR (" in q and "$f_g0_cpv" in q and "$f_g1_cpv" in q and "$f_g1_nifs" in q
+    assert p["f_g0_cpv"] == ["45"] and p["f_g1_cpv"] == ["9091"] and p["f_g2_procedure"] == ["6"] and p["f_amount_min"] == 1000
+    assert gf.has_contract_terms({"groups": spec["groups"]})
+    assert gf.describe(spec)[-3:] == ["Filtro 1: CPV 45, NUTS ES30", "Filtro 2: CPV 9091, ganados por B1",
+                                      "excepto Filtro 3: procedimiento: Contrato menor"]
+
+
+def test_an_empty_group_lets_everything_through_and_empty_groups_vanish():
+    assert gf.normalize({"groups": [{}, {"negate": True}]}) == {}
+    spec = gf.normalize({"groups": [{}, {"cpv": ["45"]}]})
+    assert gf.contract_where(spec) == ("true", {"f_g1_cpv": ["45"]})
+
+
+def test_group_cypher_moves_to_the_top_tagged_and_stays_in_its_group():
+    solo = "EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }"
+    spec = gf.normalize({"groups": [{"cpv": ["45"]}, {"cypher": [{"label": "Solo", "where": solo}], "negate": True}]})
+    assert spec["cypher"] == [{"label": "Solo", "where": solo, "group": 1}]
+    assert "cypher" not in spec["groups"][1]
+    assert gf.normalize(spec) == spec                                    # idempotent
+    q, _ = gf.contract_where(spec)
+    assert f"NOT (({solo}))" in q
+    with pytest.raises(gf.FilterError):
+        gf.normalize({"cypher": [{"where": solo, "group": 3}]})          # no such group

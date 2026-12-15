@@ -21,10 +21,12 @@ async function req(path, { params = {}, body, signal } = {}) {
 
 // {results: [{kind: company|authority, id, name, contracts, lots_won, bids, ...}]}
 export const lookup = (q, kind = 'all', signal) => req('/lookup', { params: { q, kind, limit: 10 }, signal })
-// {center, nodes: [{id, kind, key, name, ...}], edges: [{src, dst, rel, outcome?, ...}], total, shown, truncated}
-// `filter`: the contract terms of a graph filter, or nothing.
-export const neighbourhood = ({ kind, id, limit = 40, filter }, signal) =>
-  req('/neighbourhood', { params: { kind, id, limit, bidders: true, ...(filter && Object.keys(filter).length ? { filter: JSON.stringify(filter) } : {}) }, signal })
+// {center, nodes: [{id, kind, key, name, ...}], edges: [{src, dst, rel, outcome?, ...}], total, shown, offset, sort,
+// view, bidders, truncated}. A page of a node's neighbours: `limit` items from `offset`, by `sort` (recent |
+// amount | count); `bidders` winners or all; `view` contracts, or orgs (an authority's companies or a
+// company's authorities, one DEALT link each). `filter`: the contract terms of a graph filter, or nothing.
+export const neighbourhood = ({ kind, id, limit = 20, offset = 0, sort = 'recent', bidders = 'winners', view = 'contracts', filter }, signal) =>
+  req('/neighbourhood', { params: { kind, id, limit, offset, sort, bidders, view, ...(filter && Object.keys(filter).length ? { filter: JSON.stringify(filter) } : {}) }, signal })
 // {filter, description, cypher, results: [{kind, id, name, contracts, amount, last}]}
 export const find = (filter, limit = 50, signal) => req('/find', { body: { filter, limit }, signal })
 // {kind: 'filter', filter, description, message, cypher, results} | {kind: 'reject', message}

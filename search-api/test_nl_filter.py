@@ -131,3 +131,76 @@ def test_cypher_that_does_not_compile_or_writes_is_refused():
 def test_prompt_has_cypher_examples_with_this_year():
     p = nl._prompt(TODAY)
     assert "'2025-01-01'" in p and "'2026-01-01'" in p and "{this_year}" not in p and "{last_year}" not in p
+
+
+# ── The search target: same core, the search's own keys, a filters.js group out ──
+
+def test_each_target_has_the_core_keys_and_only_its_own():
+    g, s = nl.schema("graph"), nl.schema("search")
+    gk, sk = set(g["properties"]["filter"]["properties"]), set(s["properties"]["filter"]["properties"])
+    assert set(nl.CORE_PROPS) <= gk & sk
+    assert {"entity", "cypher", "role", "sort"} <= gk - sk
+    assert {"status", "result", "deadline_from", "query"} <= sk - gk
+    assert nl.SCHEMA == g and g["required"] == s["required"] == ["kind"]
+
+
+def test_each_target_has_its_prompt():
+    g, s = nl._prompt(TODAY), nl._prompt(TODAY, "search")
+    assert "Neo4j" in g and "Neo4j" not in s and "cypher" not in s
+    for p in (g, s):
+        assert "Hoy es 2026-12-02" in p and "ES30 Madrid" in p and "9091 limpieza" in p and "{today}" not in p
+    assert "deadline_from" in s and "status" in s and '"pub_from":"2025-01-01"' in s
+
+
+def test_ask_model_sends_the_targets_schema_and_prompt(monkeypatch):
+    seen = {}
+
+    def post(url, json, timeout):
+        seen.update(body=json)
+        return httpx.Response(200, json={"message": {"content": '{"kind":"reject","message":"no"}'}},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(nl, "NL_OLLAMA_URL", "http://ollama")
+    monkeypatch.setattr(nl.httpx, "post", post)
+    out = nl.interpret("borra las licitaciones", today=TODAY, target="search")
+    assert out == {"kind": "reject", "message": "no"}
+    assert seen["body"]["format"] == nl.schema("search")
+    assert "buscador de licitaciones" in seen["body"]["messages"][0]["content"]
+
+
+def test_a_search_sentence_becomes_a_search_filtro():
+    ask = fake({"kind": "filter", "message": "Obras en plazo en Madrid", "filter": {
+        "status": ["PUB", "XX"], "result": ["desierto"], "contract_type": ["3"], "nuts": ["es30"], "cpv": ["4523"],
+        "amount_min": 1_000_000, "amount_max": 200_000_000, "pub_from": "2025", "date_to": "2025-06-30",
+        "deadline_from": "2026-12-02", "query": "  ascensores ", "authority_name": "Ayuntamiento  Bilbao",
+        "entity": "company", "cypher": [{"label": "x", "where": "true"}]}})       # graph keys: ignored
+    out = nl.interpret("obras en plazo…", today=TODAY, ask=ask, target="search")
+    assert out["kind"] == "filter" and out["target"] == "search" and out["message"] == "Obras en plazo en Madrid"
+    assert out["group"] == {"status": ["PUB"], "result": ["3", "6", "7"], "contract_type": ["3"], "nuts": ["ES30"],
+                            "cpv": ["45230000"], "budget_min": "1000000",      # past the slider's end: no maximum
+                            "pub_from": "2025-01-01", "award_to": "2025-06-30", "deadline_from": "2026-12-02"}
+    assert out["query"] == "ascensores" and out["names"] == {"authority_name": "Ayuntamiento Bilbao"}
+    assert out["description"][:3] == ["«ascensores»", "estado: En plazo", "resultado: desierto"]
+
+
+def test_a_search_company_is_the_adjudicataria_and_nifs_come_from_the_sentence():
+    ask = fake({"kind": "filter", "filter": {"query": "B12345678", "company_name": "Ferrovial"}})
+    out = nl.interpret("licitaciones ganadas por b12345678", today=TODAY, ask=ask, target="search")
+    assert out["group"] == {"company": ["B12345678"], "company_role": "won"}
+    assert out["query"] == "" and out["names"] == {"company_name": "Ferrovial"}
+    assert out["description"] == ["adjudicadas a B12345678"]
+
+
+@pytest.mark.parametrize("answer", [
+    {"kind": "filter", "filter": {}}, {"kind": "filter", "filter": {"status": ["NOPE"]}},
+    {"kind": "filter", "filter": {"nuts": ["FR10"]}}, {"kind": "filter", "filter": {"deadline_from": "mañana"}},
+    {"kind": "filter", "filter": {"deadline_from": "2026-02-01", "deadline_to": "2026-01-01"}},
+    {"kind": "reject", "message": "Solo puedo filtrar."},
+])
+def test_a_search_sentence_that_is_no_filtro_is_refused(answer):
+    out = nl.interpret("algo que no es", today=TODAY, ask=fake(answer), target="search")
+    assert out["kind"] == "reject" and out["message"]
+
+
+def test_an_unknown_target_is_an_error():
+    with pytest.raises(ValueError):
+        nl.interpret("obras", today=TODAY, ask=fake({"kind": "reject"}), target="pilot")

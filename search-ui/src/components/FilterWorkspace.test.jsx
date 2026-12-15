@@ -56,9 +56,23 @@ describe('FilterWorkspace', () => {
     expect(last.s.groups).toHaveLength(2)
     expect(last.gi).toBe(1)
     expect(screen.getByRole('tab', { name: /filtro 2/i })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1 o Filtro 2')
-    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1 o de Filtro 2')
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))   // empty: no question
     expect(last.s.groups).toHaveLength(1)
+  })
+
+  it('asks before closing a filtro that has criteria', () => {
+    let last
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP }, { ...EMPTY_GROUP, status: ['ADJ', 'RES'], cpv: ['90910000'] }] }
+    render(<Host initial={initial} spy={(s) => { last = s }} />)
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
+    const dialog = screen.getByRole('alertdialog', { name: /quitar filtro 2/i })
+    expect(dialog).toHaveTextContent('2 criterios')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(last.groups).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: /quitar filtro 2/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar filtro' }))
+    expect(last.groups).toHaveLength(1)
   })
 
   it('does not add another filtro while one is empty', () => {
@@ -74,12 +88,12 @@ describe('FilterWorkspace', () => {
     let last
     const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }] }
     render(<Host initial={initial} spy={(s) => { last = s }} />)
-    expect(screen.getByRole('button', { name: 'Flexible' })).toBeDisabled()  // CPV is empty
+    expect(screen.queryByRole('button', { name: /flexibilizar/i })).toBeNull()  // CPV is empty
     fireEvent.click(screen.getByRole('button', { name: /^Estado/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Flexible' }))
+    fireEvent.click(screen.getByRole('button', { name: /flexibilizar/i }))   // one click: flexible, slider open
     expect(last.groups[0].soft).toEqual({ status: 0.3 })
-    expect(screen.getByText(/multiplicada por 0,70/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Obligatorio' }))
+    expect(screen.getByText(/×0,70/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Hacer obligatorio' }))
     expect(last.groups[0].soft).toEqual({})
   })
 
@@ -126,5 +140,64 @@ describe('FilterWorkspace', () => {
     expect(screen.getByRole('button', { name: 'Últimos 4 meses' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Sin límite' }))
     expect(last.updated_months).toBe(0)
+  })
+
+  it('turns a filtro into an exclusion that subtracts from the others', () => {
+    let last
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['ADJ'] }, { ...EMPTY_GROUP, cpv: ['45000000'], soft: { cpv: 0.3 } }] }
+    render(<Host initial={initial} spy={(s) => { last = s }} />)
+    fireEvent.click(screen.getByRole('tab', { name: /filtro 2/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    expect(last.groups[1].negate).toBe(true)
+    expect(last.groups[1].soft).toEqual({})
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1, excepto los que cumplen los de Filtro 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Incluir' }))
+    expect(last.groups[1].negate).toBe(false)
+  })
+
+  it('has the same tabs in both views, greying what does not apply with the reason', () => {
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['PUB'] }] }
+    const { unmount } = render(<Host initial={initial} />)
+    const search = screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
+    const avz = screen.getByRole('button', { name: /^Avanzado/ })
+    expect(avz).toHaveClass('na')
+    expect(avz).toHaveAttribute('title', expect.stringMatching(/solo se aplican en la red/))
+    expect(screen.getByRole('button', { name: /^Estado/ })).not.toHaveClass('na')
+    unmount()
+    render(<Host initial={initial} mode="graph" footer={<div />} />)
+    const graph = screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
+    expect(graph).toEqual(search)
+    expect(graph.slice(0, 8)).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presentación', 'Presupuesto'])
+    for (const tab of [/^Estado/, /^Resultado/, /^Presentación/, /^Última actualización/]) {
+      expect(screen.getByRole('button', { name: tab })).toHaveClass('na')
+    }
+    fireEvent.click(screen.getByRole('button', { name: /^Estado/ }))      // still editable: applies in the other view
+    expect(screen.getByRole('note')).toHaveTextContent('No aplica en la red. La red solo tiene contratos adjudicados: el estado no aplica')
+    expect(screen.queryByRole('button', { name: /flexibilizar/i })).toBeNull()
+  })
+
+  it('in the network a flexible criterion is strict, and says so', () => {
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, cpv: ['45000000'], soft: { cpv: 0.3 } }] }
+    render(<Host initial={initial} mode="graph" footer={<div />} />)
+    expect(screen.getByRole('note')).toHaveTextContent(/se aplica como obligatorio/)
+  })
+
+  it('edits the award range; the company role is the network\'s only', () => {
+    let last
+    render(<Host spy={(s) => { last = s }} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Adjudicación/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Último mes' }))
+    expect(last.groups[0].award_from).not.toBe('')
+    expect(last.groups[0].pub_from).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: /^Empresa/ }))
+    expect(screen.queryByRole('group', { name: 'Qué hizo la empresa' })).toBeNull()
+    expect(screen.getByText(/solo sabe quién ganó/)).toBeInTheDocument()
+  })
+
+  it('shows filtros and exclusions in the network too, which draws their OR', () => {
+    const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, cpv: ['45000000'] }, { ...EMPTY_GROUP, nuts: ['ES30'], negate: true }] }
+    render(<Host initial={initial} mode="graph" footer={<div />} />)
+    expect(screen.getByRole('tab', { name: /filtro 2/i })).toBeInTheDocument()
+    expect(screen.getByText(/se muestran los contratos que cumplen/i)).toHaveTextContent('Filtro 1, excepto los que cumplen los de Filtro 2')
   })
 })

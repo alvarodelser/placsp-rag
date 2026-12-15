@@ -5,13 +5,27 @@
 //   { groups: [group, ...], updated_months: 4, sort: 'publication_date desc' }
 // A group holds the flat criterion fields (cpv, nuts, ..., budget_max) and `soft`:
 // { criterionKey: penalty } for criteria that only lower the score instead of excluding.
+// A group with `negate: true` is an exclusion: it searches nothing itself, it takes away what it
+// matches from what the other groups (and the terms) return — (A o B) excepto C. Always strict.
 // The API receives the whole thing as one JSON `filter` param (search-api/filters.py).
+//
+// One filter, two views: «el filtro dice qué contratos; la vista dice lista o red». The same state drives
+// the tender search (view "search") and the contracting network (view "graph", red/model.js turns it into a
+// graph_filter). Some criteria only mean something in one of them — the network holds awarded contracts
+// only, so no state, result, deadline or PLACSP freshness; Cypher conditions run on the graph — and
+// notApplicable() says which and why: the screens grey them out with that reason, never hide or drop them,
+// so switching view keeps everything. Soft criteria exist in the search only (it scores); the network
+// cannot score, so there a flexible criterion is applied as strict (softNote says so).
 
 export const EMPTY_GROUP = {
   cpv: [], nuts: [], status: [], result: [], contract_type: [], procedure: [], authority: [],
-  pub_from: '', pub_to: '', deadline_from: '', deadline_to: '', budget_min: '', budget_max: '',
+  company: [], company_role: 'any',  // NIFs; what they did: won | bid | any (the search only knows "won")
+  pub_from: '', pub_to: '', award_from: '', award_to: '', deadline_from: '', deadline_to: '',
+  budget_min: '', budget_max: '',
+  cypher: [],  // [{label, where}]: conditions in Cypher on the contract `ct`, the network only
   soft: {},
-  labels: {},  // authority id -> name, for the chips (not sent to the API)
+  negate: false,  // an exclusion: subtract what it matches
+  labels: {},  // authority id / NIF -> name, for the chips (not sent to the API)
 }
 
 // Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
@@ -29,20 +43,62 @@ export const EXPLORE = {
 // criterion key -> the group fields that make it up (mirrors CRITERIA in filters.py)
 export const CRITERIA = {
   cpv: ['cpv'], nuts: ['nuts'], status: ['status'], result: ['result'],
-  contract_type: ['contract_type'], procedure: ['procedure'], authority: ['authority'],
-  pub: ['pub_from', 'pub_to'], deadline: ['deadline_from', 'deadline_to'],
+  contract_type: ['contract_type'], procedure: ['procedure'], authority: ['authority'], company: ['company'],
+  pub: ['pub_from', 'pub_to'], award: ['award_from', 'award_to'], deadline: ['deadline_from', 'deadline_to'],
   budget: ['budget_min', 'budget_max'],
 }
 // Criteria only the contracting network (red/) understands: kept in the same group, never sent to the
 // search API (cleanGroup and groupParams read CRITERIA only).
 // cypher: [{label, where}], conditions in Cypher on the contract `ct` for what no other tab can say.
-export const GRAPH_CRITERIA = { company: ['company'], cypher: ['cypher'] }
+export const GRAPH_CRITERIA = { cypher: ['cypher'] }
 export const COMPANY_ROLES = [['any', 'Ganó o licitó'], ['won', 'Ganó'], ['bid', 'Licitó']]
 export const CRITERION_LABELS = {
   cpv: 'CPV', nuts: 'Ubicación', status: 'Estado', result: 'Resultado',
   contract_type: 'Tipo', procedure: 'Procedimiento', authority: 'Órgano',
-  pub: 'Publicación', deadline: 'Presentación', budget: 'Presupuesto',
-  company: 'Empresa', cypher: 'Avanzado',
+  pub: 'Publicación', award: 'Adjudicación', deadline: 'Presentación', budget: 'Presupuesto',
+  company: 'Empresa', cypher: 'Avanzado', updated: 'Última actualización',
+}
+
+// ── Where each criterion applies ────────────────────────────────────────────
+// view: "search" (licitaciones) | "graph" (la red). `updated` is the freshness limit (state.updated_months).
+export const VIEW_NAMES = { search: 'licitaciones', graph: 'la red' }
+const ONLY_AWARDED = 'La red solo tiene contratos adjudicados'
+const NOT_IN = {
+  graph: {
+    status: `${ONLY_AWARDED}: el estado no aplica`,
+    result: `${ONLY_AWARDED}: el resultado no aplica`,
+    deadline: `${ONLY_AWARDED}: el plazo de presentación no aplica`,
+    updated: 'La red no sabe cuándo cambió cada expediente en PLACSP: la última actualización no aplica',
+  },
+  search: {
+    cypher: 'Las condiciones Cypher se evalúan sobre el grafo: solo se aplican en la red',
+  },
+}
+
+/** Why criterion `key` of `group` does not apply in `view`, or null when it does. */
+export function notApplicable(view, key, group) {
+  if (view === 'search' && key === 'company' && group?.company_role === 'bid') {
+    return 'Licitaciones solo sabe qué empresa ganó cada contrato: «Licitó» solo se aplica en la red'
+  }
+  return NOT_IN[view]?.[key] || null
+}
+/** The short form, for chips: «no aplica en la red», «no aplica en licitaciones». */
+export const naShort = (view) => `no aplica en ${VIEW_NAMES[view] || view}`
+
+/** What a criterion that applies does differently in `view` (for a tooltip), or null. */
+export function applyNote(view, key, group) {
+  if (view === 'graph' && group?.soft?.[key] != null && !group.negate) {
+    return 'Flexible en licitaciones; la red no puntúa, así que aquí se aplica como obligatorio'
+  }
+  if (view === 'search' && key === 'company' && (group?.company_role || 'any') === 'any') {
+    return 'En licitaciones solo cuenta la empresa adjudicataria («Ganó»)'
+  }
+  return null
+}
+
+/** The criteria a group sets that do not apply in `view`. */
+export function inapplicable(view, group) {
+  return criteriaOf(group).filter((k) => notApplicable(view, k, group))
 }
 export const DEFAULT_PENALTY = 0.3
 
@@ -50,6 +106,12 @@ export const DEFAULT_PENALTY = 0.3
 export const GROUP_COLORS = ['#4f46e5', '#9333ea', '#d97706', '#0d9488', '#e11d48', '#475569', '#65a30d', '#0891b2']
 export const groupColor = (i) => GROUP_COLORS[i % GROUP_COLORS.length]
 export const groupName = (i) => `Filtro ${i + 1}`
+
+/** The word before the k-th shown filtro in a sentence: «o» between includes, «excepto» before an exclusion. */
+export function groupJoin(group, k) {
+  if (group?.negate) return k === 0 ? 'Excepto' : 'excepto'
+  return k === 0 ? '' : 'o'
+}
 
 const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0)
 
@@ -107,11 +169,17 @@ export function updatedFrom(months, today = new Date()) {
   return months > 0 ? todayISO(addMonths(today, -months)) : ''
 }
 
-/** A group with empty fields dropped; soft flags only on criteria that are set. */
+/** A group with empty fields dropped; soft flags only on criteria that are set. For the search API: a
+ *  criterion that does not apply there (a company that only bid) is left out. */
 export function cleanGroup(group) {
   const out = {}
-  for (const fields of Object.values(CRITERIA)) {
+  for (const [k, fields] of Object.entries(CRITERIA)) {
+    if (notApplicable('search', k, group)) continue
     for (const f of fields) if (!empty(group[f])) out[f] = group[f]
+  }
+  if (group.negate) {
+    out.negate = true
+    return out  // an exclusion is strict: no soft criteria
   }
   const soft = {}
   for (const [k, p] of Object.entries(group.soft || {})) if (hasCriterion(group, k)) soft[k] = p
@@ -125,7 +193,7 @@ export function groupParams(group, months = 0, today = new Date()) {
   const soft = group.soft || {}
   const out = {}
   for (const [k, fields] of Object.entries(CRITERIA)) {
-    if (k in soft) continue
+    if (k in soft || notApplicable('search', k, group)) continue
     for (const f of fields) if (!empty(group[f])) out[f] = group[f]
   }
   const upd = updatedFrom(months, today)
@@ -205,18 +273,26 @@ export function activeFilterList(group) {
   if (group.pub_from || group.pub_to) {
     out.push({ field: 'pub', value: rangeLabel(group.pub_from, group.pub_to) })
   }
+  if (group.award_from || group.award_to) {
+    out.push({ field: 'award', value: rangeLabel(group.award_from, group.award_to) })
+  }
   if (group.deadline_from || group.deadline_to) {
     out.push({ field: 'deadline', value: rangeLabel(group.deadline_from, group.deadline_to) })
   }
   if (!empty(group.budget_min) || !empty(group.budget_max)) {
     out.push({ field: 'budget', value: `${group.budget_min || '0'} – ${group.budget_max || '∞'}` })
   }
-  const role = COMPANY_ROLES.find(([k]) => k === (group.company_role || 'any'))[1].toLowerCase()
+  const role = (COMPANY_ROLES.find(([k]) => k === (group.company_role || 'any')) || COMPANY_ROLES[0])[1].toLowerCase()
   for (const v of group.company || []) out.push({ field: 'company', value: v, label: `${group.labels?.[v] || v} (${role})` })
   for (const c of group.cypher || []) {
     if (c.where?.trim()) out.push({ field: 'cypher', value: c.where, label: c.label || c.where })
   }
   return out
+}
+
+/** The criteria a filtro sets (Estado, CPV, Órgano…: one each, however many values), in chip order. */
+export function criteriaOf(group) {
+  return [...new Set(activeFilterList(group).map((e) => e.field))]
 }
 
 export function countActive(state) {
@@ -231,7 +307,7 @@ export function removeFromGroup(group, field, value) {
     if (next[field].length === 0) next.soft = withoutKey(group.soft, field)
     return next
   }
-  const blank = Object.fromEntries((CRITERIA[field] || GRAPH_CRITERIA[field]).map((f) => [f, '']))
+  const blank = Object.fromEntries(CRITERIA[field].map((f) => [f, '']))
   return { ...group, ...blank, soft: withoutKey(group.soft, field) }
 }
 
@@ -259,6 +335,26 @@ export function budgetToPos(v) {
 export function posToBudget(p) {
   const t = Math.max(0, Math.min(1, Number(p)))
   return Math.round(Math.exp(B_LMIN + t * B_LSPAN))
+}
+
+/**
+ * The filter narrowed to one authority (its id) or one company (its NIF, as adjudicataria): every filtro that
+ * includes gets it, replacing what it had for that criterion; exclusions stay as they are. For a company, the
+ * search's criteria that cannot hold for an awarded contract's winner (estado, resultado, plazo) and the
+ * freshness limit go: its awards can be years old. `org`: {kind: 'authority'|'company', id, name}.
+ */
+export function narrowTo(state, org) {
+  const company = org.kind === 'company'
+  const field = company ? 'company' : 'authority'
+  const groups = state.groups.map((g) => {
+    if (g.negate) return g
+    const next = { ...g, [field]: [org.id], labels: { ...(g.labels || {}), [org.id]: org.name || org.id }, soft: withoutKey(g.soft, field) }
+    if (!company) return next
+    for (const k of ['status', 'result']) { next[k] = []; next.soft = withoutKey(next.soft, k) }
+    return { ...next, company_role: 'won', deadline_from: '', deadline_to: '', soft: withoutKey(next.soft, 'deadline') }
+  })
+  if (!groups.some((g) => !g.negate)) groups.unshift({ ...EMPTY_GROUP, [field]: [org.id], labels: { [org.id]: org.name || org.id }, ...(company ? { company_role: 'won' } : {}) })
+  return { ...state, groups, updated_months: company ? 0 : state.updated_months }
 }
 
 export function freshnessLabel(months) {
