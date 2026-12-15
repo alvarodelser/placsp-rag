@@ -678,6 +678,7 @@ describe('the side panel\'s file', () => {
     expect(screen.getByText('Abierto')).toBeInTheDocument()
     expect(screen.getByText('01/06/2025')).toBeInTheDocument()
     expect(screen.getByText('Norte')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Ver la licitación completa/ })).toHaveAttribute('href', '#/licitacion/c9')
     fireEvent.click(screen.getByTitle('Añadir LIMPIEZAS SL a la red'))
     expect(onOrg).toHaveBeenCalledWith({ kind: 'company', key: 'B1', name: 'LIMPIEZAS SL' })
   })

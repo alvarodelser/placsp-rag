@@ -5,7 +5,7 @@
 // add that organization to the network. Fetched once per node (kept for the session), the facts the map
 // already has shown meanwhile.
 import { useEffect, useState } from 'react'
-import { LoaderCircle } from '../icons.js'
+import { ArrowRight, LoaderCircle } from '../icons.js'
 import { money } from '../format.js'
 import { shortOrg } from '../pilot/labels.js'
 import cpvMap from '../codelists/cpv.json'
@@ -68,6 +68,11 @@ export default function Details({ n, onOrg }) {
           ['Lugar', nuts],
           ['Licitadores', d.n_bidders ? nf(d.n_bidders) : null],
         ]} />
+        {d.id && (
+          <a className="rd-open" href={`#/licitacion/${encodeURIComponent(d.id)}`}>
+            Ver la licitación completa <ArrowRight size={13} />
+          </a>
+        )}
         {d.cpv.length > 0 && <Cpvs items={d.cpv.map((c) => ({ code: c }))} />}
         {d.lots.length > 1 && (
           <section className="rd-sec" aria-label="Lotes">
