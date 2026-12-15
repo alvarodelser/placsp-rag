@@ -87,7 +87,6 @@ def render(rec: ProcurementRecord) -> tuple[str, dict]:
             continue
         m = _DATE_ONLY.match(v)
         props[f] = m.group(1) + "T00:00:00Z" if m else None
-    props["updated_at"]      = props.get("updated")  # range-indexed copy (weaviate_schema)
     props["budget_bucket"]   = _budget_bucket(rec.budget_amount)
     props["pub_month"]       = _month(rec.publication_date)
     props["deadline_month"]  = _month(rec.submission_deadline)

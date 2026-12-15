@@ -5,12 +5,6 @@ serializes them to GraphQL argument strings. Kept dependency-free so it is
 unit-testable without a running Weaviate.
 """
 import json
-import os
-
-# The property the freshness filter (updated_from) runs on. `updated_at` holds the same value with a
-# range index (indexRangeFilters), so `>=` does not walk every distinct timestamp; set
-# UPDATED_PROP=updated_at once `placsp backfill-updated-at` has filled it (docs/DEPLOYMENT.md).
-UPDATED_PROP = os.getenv("UPDATED_PROP", "updated")
 
 SORT_FIELDS = {
     "publication_date", "submission_deadline", "award_date",
@@ -85,7 +79,7 @@ def build_where(*, cpv=None, status=None, result=None, contract_type=None,
     if budget_max is not None:
         ops.append(_number("budget_amount", budget_max, "LessThanEqual"))
     if updated_from:
-        ops.append(_date(UPDATED_PROP, updated_from, "GreaterThanEqual", False))
+        ops.append(_date("updated", updated_from, "GreaterThanEqual", False))
     if not ops:
         return None
     return ops[0] if len(ops) == 1 else {"operator": "And", "operands": ops}

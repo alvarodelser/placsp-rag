@@ -18,10 +18,6 @@ def _props():
             {"name": "n_bids", "dataType": ["int"]},
             {"name": "sme_awarded", "dataType": ["boolean"]}]
     out += [date(n) for n in ["publication_date", "award_date", "submission_deadline", "updated"]]
-    # `updated` again, range-indexed: the search's default freshness filter is `updated_at >= day`, and
-    # without a range index Weaviate answers that by walking every distinct timestamp. Added to an
-    # existing class in place (ensure_class); `placsp backfill-updated-at` fills the existing objects.
-    out += [{"name": "updated_at", "dataType": ["date"], "indexFilterable": True, "indexRangeFilters": True}]
     out += [
         {"name": "status_history", "dataType": ["object[]"], "nestedProperties": [
             {"name": "code", "dataType": ["text"]}, {"name": "date", "dataType": ["text"]}]},

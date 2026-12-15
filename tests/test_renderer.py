@@ -34,7 +34,6 @@ def test_date_fields_normalized_to_rfc3339():
     assert props["award_date"] == "2020-05-01T09:30:00Z"
     # full timestamps with an offset (e.g. updated) must be left untouched
     assert props["updated"] == "2026-06-19T21:50:27+02:00"
-    assert props["updated_at"] == props["updated"]  # the range-indexed copy
 
 def test_unparseable_date_is_dropped():
     rec = ProcurementRecord(syndication_id="1", category="placsp_mayores", updated="2026-06-19")

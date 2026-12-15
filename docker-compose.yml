@@ -174,8 +174,6 @@ services:
       WEAVIATE_API_KEY: "${WEAVIATE_API_KEY}"
       VECTORIZER_URL: "${SEARCH_VECTORIZER_URL:-http://wiig-embed:8089}"
       CORS_ORIGINS: "${CORS_ORIGINS:-*}"
-      # The freshness filter's property: `updated_at` (range-indexed) once `placsp backfill-updated-at` ran.
-      UPDATED_PROP: "${UPDATED_PROP:-updated}"
       # Search answers say where their time went (Server-Timing); slower ones than this are logged.
       SLOW_REQUEST_MS: "${SLOW_REQUEST_MS:-1500}"
       RANK_CACHE_TTL: "${RANK_CACHE_TTL:-300}"
