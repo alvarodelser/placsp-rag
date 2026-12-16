@@ -317,7 +317,18 @@ Measured on the local staging build (DIR3 74,043 units, INVENTE 4,784 entities):
 
 Graph, with every feed node present: 8,617 authorities and 2,605 companies enriched; 5,205 `PART_OF`,
 1,068 `SAME_ENTITY_AS`, 1,445 `SAME_NIF_AS`. `build` +1 s; `enrich` 11 s first, 3 s when nothing changed.
-Hand check: `scripts/sample_register_links.py` (pending, §9).
+Hand check (§9), 2026-12-16, on the server's samples: `dir3_name` 98/100, `dir3_name_core` 96/100,
+`invente_name` 100/100, `dir3_nif` 49/50, `invente_nif` 48/50, `dir3_parent` 92/100. Every error had a
+pattern, now fixed and tested, after which the reviewed errors no longer link:
+- the rest of a name without its office must name a body ("Dirección General de Fomento Empresarial" had
+  matched a council's "Fomento Empresarial");
+- the platform fills some parent codes for unrelated bodies (`LA0011720`, 103 authorities): a parent code
+  counts only if the chain's names agree with the unit's;
+- a chain of local bodies takes only local units as parents (not the region named as a place);
+- an INVENTE entity carrying an administration's NIF (government, ministry, council) borrowed it: no link
+  by that NIF (75 company links fewer).
+After the fixes: 88.5% of tenders identified; rule 4 991 authorities, rule 6 222. The remaining rule 4
+errors are generic names whose chain names no known unit ("Departamento Técnico").
 
 ## 12. What the profile pages need
 

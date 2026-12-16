@@ -45,6 +45,19 @@ OFFICES = {
 _OFFICE_PREFIX = re.compile(r"^(%s) (?:de la|de los|de las|del|de) (.+)$"
                             % "|".join(sorted(map(re.escape, OFFICES), key=len, reverse=True)))
 _PARTS = re.compile(r"\s+[-–—/|]\s+|,\s+|\.\s+|[()]")
+# What is left once the office is removed must name a body, not a subject ("Dirección General de
+# Fomento Empresarial" is no "Fomento Empresarial" of some council).
+_BODY_START = re.compile(r"^(ayuntamiento|ajuntament|concello|udala|mancomunidad|mancomunitat|consorcio|consorci|"
+                         r"fundacion|fundacio|organismo|organisme|instituto|institut|agencia|centro|centre|"
+                         r"universidad|universitat|empresa|sociedad|societat|entidad|entitat|patronato|patronat|"
+                         r"cabildo|consell|consejo insular|diputacion|comarca|comunidad|parque|servicio|servei|"
+                         r"corporacion|ente|autoridad|camara|tribunal|real|hospital)\b")
+_LEGAL_END = re.compile(r"\b(sa|sau|sl|slu|sal|sll|aie|sme|mp|epel|epe|sociedad anonima|sociedad limitada)$")
+# Chains of local bodies: only local units can be their parents (not the region named as a place).
+_LOCAL_CHAIN = ("entidades locales", "ayuntamientos", "entitats municipals", "administracio local",
+                "entitats de l administracio local")
+# Administrations themselves: INVENTE lists none, so an INVENTE entity with their NIF borrowed it.
+ADMINISTRATIONS = {"CA", "MN", "AY", "DP", "CI", "CO"}
 FUND_TYPE = 5           # INVENTE "fondos": they carry their manager's NIF
 
 AUTHORITY_REGISTER = pa.schema([("authority_key", pa.string()), ("register", pa.string()), ("code", pa.string()),
@@ -88,7 +101,7 @@ def cores(name: str | None) -> set[str]:
         rest = [p for p in parts if p not in OFFICES]
         if len(rest) == 1:
             out.add(rest[0])
-    return {c for c in out if c != full and usable(c)}
+    return {c for c in out if c != full and usable(c) and (_BODY_START.match(c) or _LEGAL_END.search(c))}
 
 
 class Registers:
@@ -140,6 +153,8 @@ class Registers:
         return [u for u in cands if u["depth"] == top]
 
     def entities_by_nif(self, n: str | None) -> list[dict]:
+        if any(u["entity_type"] in ADMINISTRATIONS for u in self.shallowest_by_nif(n)):
+            return []                               # an administration's NIF, borrowed by an entity
         cands = self.ent_by_nif.get(n or "", [])
         others = [e for e in cands if e["type_code"] != FUND_TYPE]
         return others or cands
@@ -168,13 +183,21 @@ def _agrees(R: Registers, u: dict, parents) -> bool:
 
 
 def _known_parents(parents, R: Registers) -> set[str]:
-    """The feed's parents that are units: by code, or by a name only one unit has."""
+    """The feed's parents that are units: by code, if the chain's names agree with the unit's (the
+    platform fills in codes such as LA0011720 for a hundred unrelated bodies), or by a name only one
+    unit has. A chain of local bodies keeps only local units."""
     ids, names = parents
-    out = {i for i in ids if i in R.units}
+    words = {w for n in names for w in n.split()}
+    def named(u):
+        own = {w for w in norm(u["name"]).split() if len(w) > 3}
+        return not names or not own or len(own & words) * 2 >= len(own)
+    out = {i for i in ids if i in R.units and named(R.units[i])}
     for n in names:
         c = R.unit_by_name.get(n, [])
         if len(c) == 1:
             out.add(c[0]["dir3"])
+    if any(m in n for n in names for m in _LOCAL_CHAIN):
+        out = {c for c in out if R.units[c]["level"] == "3"}
     return out
 
 

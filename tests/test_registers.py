@@ -313,3 +313,22 @@ def test_graph_id_whose_authorities_disagree_is_not_linked(tmp_path):
 
 def test_enrich_without_neo4j_does_nothing(tmp_path):
     assert enrich.run(str(tmp_path), None) == {"skipped": "neo4j not configured"}
+
+
+def test_hand_check_fixes(R):
+    # The rest of a name without its office must name a body, not a subject.
+    assert cores("Dirección General de Fomento Empresarial") == set()
+    assert cores("Consejo de Administración de Metro Ficticio, S.A.") == {"metro ficticio sa"}
+    # A parent code the chain's names do not support is the platform's filler, not a parent.
+    filler = {"name": "Gerencia de Aguas de Otro Sitio, S.A.", "parent_ids": ["LA7"],
+              "parent_names": ["Aguas de Otro Sitio, S.A.", "SOCIEDADES ENTIDADES LOCALES"]}
+    assert not any(r["method"] == "parent" for r in match_authority(filler, R))
+    real = {"name": "Negociado Desconocido", "parent_ids": ["LA7"], "parent_names": ["Patronato de Cultura de Otrapuebla"]}
+    assert _links(real, R)[("dir3", "parent", "linked")] == ("LA7", "parent")
+    # A chain of local bodies does not hang from the region it names as a place.
+    local = {"name": "Empresa Municipal Desconocida", "parent_names": ["Comunidad Ficticia", "ENTIDADES LOCALES"]}
+    assert not any(r["method"] == "parent" for r in match_authority(local, R))
+    # An INVENTE entity carrying an administration's NIF borrowed it: no link by NIF.
+    borrowed = Registers(R_UNITS, R_ENTS + [{"invente": "INV3", "name": "Instituto Prestado", "nif": COUNCIL,
+                                             "dir3": None, "type_code": 8, "last_seen": "20261216"}])
+    assert borrowed.entities_by_nif(COUNCIL) == []
