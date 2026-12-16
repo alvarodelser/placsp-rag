@@ -24,20 +24,38 @@ def _bid_sink(cfg):
     from placsp.storage.bid_sink import BidSink
     return BidSink(cfg.neo4j_url, cfg.neo4j_user, cfg.neo4j_password)
 
-def _stage(cfg, steps, channels=None, years=None, workers=2, memory="4GB", threads=None, docs=None, reload=False):
-    """Run steps in order: live, download, extract, build, load, docs, bids or backlog."""
+def _enrich_sink(cfg):
+    if not cfg.neo4j_url:
+        return None
+    from placsp.storage.enrich_sink import EnrichSink
+    return EnrichSink(cfg.neo4j_url, cfg.neo4j_user, cfg.neo4j_password)
+
+def _stage(cfg, steps, channels=None, years=None, workers=2, memory="4GB", threads=None, docs=None, reload=False,
+           force=False):
+    """Run steps in order: live, download, registers, extract, build, load, enrich, docs, bids or backlog."""
     from placsp.documents import store
     from placsp.staging import sources, extract, build, live
     if "live" in steps:
         print(live.fetch_live(cfg.data_dir, channels))
     if "download" in steps:
         print(sources.download_missing(cfg.data_dir, sources.archives(channels, years)))
+    if "registers" in steps:
+        from placsp.staging import registers
+        print(registers.run(cfg.data_dir, force=force, invente=cfg.invente_fetch))
     if "extract" in steps:
         print(f"extracted {len(extract.extract_all(cfg.data_dir, workers))} archives")
     if "build" in steps:
         print(build.build(cfg.data_dir, cfg.codelist_dir, memory, threads))
     if "load" in steps:
         print(_loader(cfg).load())
+    if "enrich" in steps:
+        from placsp.staging import enrich
+        sink = _enrich_sink(cfg)
+        try:
+            print(enrich.run(cfg.data_dir, sink, reload=reload))
+        finally:
+            if sink is not None:
+                sink.close()
     if "docs" in steps:
         from placsp.documents import fetch
         try:
@@ -60,9 +78,10 @@ def _stage(cfg, steps, channels=None, years=None, workers=2, memory="4GB", threa
 # reconcile: the same without the documents; run monthly it picks up the month that just finished.
 # daily: the live feed since the latest staged update, then documents (docs) for a while, the recent ones
 # first and older ones with the time left, and the bids in them (bids).
-RUNS = {"backfill": ("download", "extract", "build", "load", "backlog"),
-        "reconcile": ("download", "extract", "build", "load", "bids"),
-        "daily": ("live", "extract", "build", "load", "docs", "bids")}
+# registers (DIR3, INVENTE) fetch only when their copy is a month old; enrich writes only what changed.
+RUNS = {"backfill": ("download", "registers", "extract", "build", "load", "enrich", "backlog"),
+        "reconcile": ("download", "registers", "extract", "build", "load", "enrich", "bids"),
+        "daily": ("live", "extract", "build", "load", "enrich", "docs", "bids")}
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="placsp")
@@ -70,7 +89,8 @@ def main(argv=None):
     for name in ("init-schema", "init-graph", "backfill", "daily", "reconcile"):
         sub.add_parser(name)
     stage = sub.add_parser("stage", help="run one staging step (or all of the backfill ones)")
-    stage.add_argument("step", choices=["live", "download", "extract", "build", "load", "bids", "backlog", "all"])
+    stage.add_argument("step", choices=["live", "download", "registers", "extract", "build", "load", "enrich", "bids",
+                                               "backlog", "all"])
     stage.add_argument("--channel", action="append", help="limit live/download to these channels")
     stage.add_argument("--year", action="append", type=int, help="limit download to these years")
     stage.add_argument("--workers", type=int, default=2, help="archives extracted in parallel")
@@ -81,7 +101,9 @@ def main(argv=None):
     stage.add_argument("--until", help="backlog: published up to this day")
     stage.add_argument("--limit", type=int, help="backlog: one round of at most this many documents")
     stage.add_argument("--minutes", type=float, help="backlog: stop after this long (the next run continues)")
-    stage.add_argument("--reload", action="store_true", help="bids: write every bid to the graph again")
+    stage.add_argument("--reload", action="store_true",
+                       help="bids, enrich: write everything to the graph again (after rebuilding Neo4j)")
+    stage.add_argument("--force", action="store_true", help="registers: fetch even if the copy is recent")
     args = parser.parse_args(argv)
     cfg = load_config()
     if args.cmd == "stage":
@@ -90,7 +112,7 @@ def main(argv=None):
                args.threads or cfg.build_threads,
                docs={"kinds": args.kind or ("award", "pcap", "ppt"), "since": args.since, "until": args.until,
                      "limit": args.limit, "minutes": args.minutes},
-               reload=args.reload)
+               reload=args.reload, force=args.force)
         return
     if args.cmd == "init-schema":
         from placsp.storage.weaviate_schema import CLASS_DEF, PLIEGO_CRITERIA_CLASS_DEF

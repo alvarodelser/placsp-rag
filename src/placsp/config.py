@@ -25,6 +25,7 @@ class Config:
     docs_delay: float = 0.5
     docs_days: int = 14
     docs_minutes: float = 60
+    invente_fetch: bool = True
 
 def load_config() -> Config:
     return Config(
@@ -48,4 +49,6 @@ def load_config() -> Config:
         docs_delay=float(_env("PLACSP_DOCS_DELAY", "0.5")),
         docs_days=int(_env("PLACSP_DOCS_DAYS", "14")),
         docs_minutes=float(_env("PLACSP_DOCS_MINUTES", "60")),
+        # The INVENTE host's robots.txt disallows everything: 0 to leave it to a file dropped by hand.
+        invente_fetch=_env("PLACSP_INVENTE_FETCH", "1") != "0",
     )

@@ -8,7 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from placsp.core.nif import clean, is_entity, is_person
+from placsp.core.nif import clean, is_entity, is_person, is_valid
 from placsp.documents import awards, backlog, bids, fetch, openings, store
 from placsp.documents.awards import Bid, check, is_winner, name_key, parse, validate_figures
 
@@ -20,6 +20,14 @@ def test_nif():
     assert all(map(is_entity, (ACME, BETA, GAMA, DELTA))) and not is_entity("B12345675")
     assert clean("ES000" + ACME) == ACME and clean(" b-12.345.674 ") == ACME and clean("") is None
     assert is_person("12345678Z") and not is_person("12345678A") and not is_person(ACME)
+
+
+def test_nif_padding_zero():
+    assert clean("B012345674") == ACME and clean("012345678Z") == "12345678Z"
+    assert clean("X01234567L") == "X1234567L" and is_person("X1234567L")
+    assert clean("B123045674") == "B123045674"            # a zero elsewhere is not padding
+    assert clean("B012345675") == "B012345675"            # still invalid without it: left as it was
+    assert is_valid(ACME) and is_valid("12345678Z") and not is_valid("B123456") and not is_valid(None)
 
 
 def test_redact_removes_valid_dni_only():

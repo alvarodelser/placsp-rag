@@ -18,13 +18,19 @@ import time
 import duckdb
 import structlog
 
+from placsp.core import nif
 from placsp.core.codelists import parse_gc
 from placsp.staging.tables import TABLES
+from placsp.storage.graph_ops import normalize_nif
 
 log = structlog.get_logger(service="placsp")
 
 CHILDREN = [t for t in TABLES if t not in ("entry", "tombstone")]
 _VERSION = "-[0-9]+(\\.[0-9]+)*$"
+# An authority's staging key: DIR3, else NIF, else platform id, else its first id, else its name.
+AUTHORITY_KEY = ("coalesce('DIR3:' || auth_dir3, 'NIF:' || auth_nif, 'ID_PLATAFORMA:' || auth_platform_id, "
+                 "auth_ids[1], 'name:' || lower(trim(auth_name)))")
+AUTHORITY_ROWS = "auth_name IS NOT NULL OR auth_dir3 IS NOT NULL OR auth_nif IS NOT NULL"
 
 
 def _src(data_dir: str, table: str) -> str:
@@ -49,6 +55,7 @@ def build(data_dir: str, codelist_dir: str, memory_limit: str = "4GB", threads: 
         con.execute(f"SET threads={int(threads)}")
     con.execute(f"SET temp_directory='{os.path.join(data_dir, 'tmp')}'")
     con.execute("SET preserve_insertion_order=false")
+    _functions(con)
 
     # The latest version of each tender, picked on narrow columns before touching the wide rows.
     con.execute(f"""
@@ -86,8 +93,7 @@ def build(data_dir: str, codelist_dir: str, memory_limit: str = "4GB", threads: 
     cur = lambda t: f"read_parquet('{os.path.join(out_dir, t + '.parquet')}')"
     # Authorities: one per identifier (DIR3, else NIF, else platform id, else name), with every name seen.
     _copy(con, f"""
-        SELECT coalesce('DIR3:' || auth_dir3, 'NIF:' || auth_nif, 'ID_PLATAFORMA:' || auth_platform_id, auth_ids[1],
-                        'name:' || lower(trim(auth_name))) AS authority_key,
+        SELECT {AUTHORITY_KEY} AS authority_key,
                any_value(auth_dir3) AS dir3, any_value(auth_nif) AS nif, any_value(auth_platform_id) AS platform_id,
                list_distinct(flatten(list(auth_ids))) AS ids, mode(auth_name) AS name, list_distinct(list(auth_name)) AS names,
                mode(auth_type_code) AS type_code, mode(auth_activity_codes) AS activity_codes,
@@ -95,16 +101,32 @@ def build(data_dir: str, codelist_dir: str, memory_limit: str = "4GB", threads: 
                mode(auth_email) AS email, mode(auth_buyer_profile) AS buyer_profile,
                mode(auth_parent_names) AS parent_names, mode(auth_parent_ids) AS parent_ids,
                count(*) AS tenders, min(first_seen) AS first_seen, max(last_updated) AS last_updated
-        FROM {cur('tender')} WHERE auth_name IS NOT NULL OR auth_dir3 IS NOT NULL OR auth_nif IS NOT NULL
+        FROM {cur('tender')} WHERE {AUTHORITY_ROWS}
         GROUP BY 1""", os.path.join(out_dir, "authority.parquet"))
-    # Companies: winners by normalised tax id (letters and digits, upper case), with every name seen.
+    # Neo4j keys an Authority by the value of the tender's first id (load.py), staging by AUTHORITY_KEY:
+    # every pair seen, so register links reach the graph. One graph id can map to several authorities.
     _copy(con, f"""
-        SELECT upper(regexp_replace(nif, '[^0-9A-Za-z]', '', 'g')) AS nif_norm, mode(name) AS name,
-               list_distinct(list(name)) AS names, mode(id_scheme) AS id_scheme,
-               upper(regexp_replace(nif, '[^0-9A-Za-z]', '', 'g')) LIKE 'U%' OR bool_or(upper(name) LIKE 'UTE %') AS is_ute,
-               mode(nuts) AS nuts, mode(city) AS city, count(DISTINCT entry_id) AS tenders_won, count(*) AS awards
-        FROM {cur('winner')} WHERE nif IS NOT NULL AND trim(nif) <> ''
-        GROUP BY 1""", os.path.join(out_dir, "company.parquet"))
+        SELECT nullif(substr(auth_ids[1], strpos(auth_ids[1], ':') + 1), '') AS graph_id,
+               {AUTHORITY_KEY} AS authority_key, count(*) AS tenders
+        FROM {cur('tender')} WHERE ({AUTHORITY_ROWS}) AND graph_id IS NOT NULL
+        GROUP BY ALL ORDER BY graph_id, authority_key""", os.path.join(out_dir, "authority_graph_id.parquet"))
+    # Companies: winners by normalised tax id (letters and digits, upper case), with every name seen.
+    # nif_clean drops ES and padding zeros (core/nif.py); rows that share it are not merged. graph_nifs are
+    # the ids their Company nodes have in Neo4j, which normalises less (graph_ops.normalize_nif).
+    _copy(con, f"""
+        SELECT * EXCLUDE (raw_nifs), nif_clean(nif_norm) AS nif_clean, nif_valid(nif_clean(nif_norm)) AS nif_valid,
+               graph_nifs(raw_nifs) AS graph_nifs
+        FROM (SELECT upper(regexp_replace(nif, '[^0-9A-Za-z]', '', 'g')) AS nif_norm, mode(name) AS name,
+                     list_distinct(list(name)) AS names, mode(id_scheme) AS id_scheme,
+                     upper(regexp_replace(nif, '[^0-9A-Za-z]', '', 'g')) LIKE 'U%' OR bool_or(upper(name) LIKE 'UTE %') AS is_ute,
+                     mode(nuts) AS nuts, mode(city) AS city, count(DISTINCT entry_id) AS tenders_won, count(*) AS awards,
+                     list_distinct(list(nif)) AS raw_nifs
+              FROM {cur('winner')} WHERE nif IS NOT NULL AND trim(nif) <> ''
+              GROUP BY 1)""", os.path.join(out_dir, "company.parquet"))
+
+    # Authorities and winners against the DIR3 and INVENTE copies (empty tables when there are none).
+    from placsp.staging import register_match
+    log.info("registers_matched", **register_match.run(out_dir, data_dir))
 
     rows = [(_stem(f), code, label) for f in sorted(glob.glob(os.path.join(codelist_dir, "*.gc")))
             for code, label in parse_gc(f).items()]
@@ -121,6 +143,14 @@ def build(data_dir: str, codelist_dir: str, memory_limit: str = "4GB", threads: 
     shutil.rmtree(final_dir + ".old", ignore_errors=True)
     log.info("built", seconds=round(time.time() - t0, 1), **counts)
     return counts
+
+
+def _functions(con):
+    """The NIF rules as SQL functions, so staging and the graph share one definition."""
+    con.create_function("nif_clean", nif.clean, ["VARCHAR"], "VARCHAR", null_handling="special")
+    con.create_function("nif_valid", nif.is_valid, ["VARCHAR"], "BOOLEAN", null_handling="special")
+    con.create_function("graph_nifs", lambda raw: sorted({n for n in map(normalize_nif, raw or ()) if n}),
+                        ["VARCHAR[]"], "VARCHAR[]", null_handling="special")
 
 
 def _stem(path: str) -> str:

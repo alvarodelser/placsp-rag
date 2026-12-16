@@ -276,3 +276,71 @@ New dependencies: `pypdfium2`, `openpyxl`. Settings: `PLACSP_BORME_WORKERS` (4),
 2. DIR3 and INVENTE: fetch, tables, matching, hand check, `enrich`.
 3. BORME parser and daily fetch; match on recent days.
 4. BORME backfill (about 4 h), hand check, load.
+
+## 11a. Steps 1 and 2 as built (2026-12-16)
+
+Source checks on 2026-12-16, from a residential connection, as `placsp-ingest`, no browser headers:
+- **DIR3** files are on administracionelectronica.gob.es (not datos.gob.es) and downloaded with a plain
+  client. §4.2 is therefore automatic, monthly, 5 s between files; a person can still drop files by hand.
+  Reuse: the PAE notice (commercial use, cite the source).
+- **INVENTE** host is `www.pap.hacienda.gob.es` (the bare host does not resolve). Its robots.txt is
+  `Disallow: /`; one monthly call is made unless `PLACSP_INVENTE_FETCH=0`. Ask the IGAE (§10.3).
+- **BOE** (for step 3): no firewall or limit headers; robots.txt delists 3 Section A PDFs and 37 BORME days
+  since 2009 (right to be forgotten of Section C items). Proposed: skip those paths, 2 workers for the backfill.
+
+Differences from §4–§7:
+- NIF `clean` drops the padding zero only right after the letter or before a DNI; 192,872 valid NIFs.
+- DIR3 pseudo-roots (`LA9999999 Entidades Locales`...) are dropped: they are no body.
+- Names: runs of single letters are joined ("S.A." = "SA").
+- Parent check of the name rules: only parents that are DIR3 units **of the candidate's administration
+  level** count. The feed's chains are mostly platform categories ("Sector Público") and places ("Región de
+  Murcia" over a council); with every parent counted, half of the right matches were rejected.
+- `register_lookup` is not built for DIR3 and INVENTE: `build` recomputes every lookup (1 s). It stays for BORME.
+- INVENTE returns `tipoEnte` as a number without labels: stored as `invente_type` (code), not `legal_form`.
+  Codes seen: 12 companies, 6 foundations, 1 consortia, 8 and 7 autonomous bodies, 13 universities, 15
+  mutuas, 5 funds; ask the IGAE for the catalogue.
+- Graph properties also carry `ancestor_names[]` and `invente_scope`.
+
+Measured on the local staging build (DIR3 74,043 units, INVENTE 4,784 entities):
+
+| First rule that links | Share of tenders |
+|---|---:|
+| 1 DIR3 code | 59.7% |
+| 2 NIF in DIR3 | 19.8% |
+| 3 INVENTE by NIF / by DIR3 code | 3.9% / 2.4% |
+| 4 Unique DIR3 name | 1.5% (958 authorities) |
+| 5 INVENTE name | 0.9% |
+| 6 DIR3 name without office | 0.6% (241 authorities) |
+| **Identified** | **88.8%** |
+| 7 Parent only | 3.0% |
+| Nothing | 8.3% |
+
+Graph, with every feed node present: 8,617 authorities and 2,605 companies enriched; 5,205 `PART_OF`,
+1,068 `SAME_ENTITY_AS`, 1,445 `SAME_NIF_AS`. `build` +1 s; `enrich` 11 s first, 3 s when nothing changed.
+Hand check: `scripts/sample_register_links.py` (pending, §9).
+
+## 12. What the profile pages need
+
+Added 2026-12-16. The órgano and empresa profile pages are designed on a canvas
+(https://claude.ai/artifact/PBiDgVzj35ckTLDTD58LD5), not built yet. Each page has a header, four KPIs and tabs in
+the licitación page's style; every chart switches between importe and nº de contratos.
+
+| Page | Block | Data | Status |
+|---|---|---|---|
+| Órgano | Header: DIR3, «Depende de», place, buyer profile | Feed DIR3 code; parent chain (staging `auth_parent_*`); DIR3 hierarchy (§7) | Code in graph; chain parsed, not loaded; hierarchy is this spec |
+| Órgano | KPIs, «A quién adjudica», «Qué compra» (CPV sunburst), «Cuándo contrata» | Contracts, lots, `WON`, CPV | In graph |
+| Órgano | «Cómo adjudica» against similar órganos | Procedure, bids per lot, PYME; peer group from DIR3 `level`/`entity_type`, else feed `auth_type_code`; modifications; price weight from pliego criteria | Mostly in graph; type and modifications in staging; peer group needs this spec |
+| Órgano | Licitaciones: abiertas / adjudicadas | Search index | In index |
+| Empresa | Header: NIF, PYME, other names, UTEs it belongs to, public entity | `HAS_NAME` aliases (staging); UTE members; INVENTE `SAME_ENTITY_AS` (§7); BORME `purpose`, `incorporated` | Aliases parsed; UTE members see below; INVENTE and BORME are this spec |
+| Empresa | KPIs, offers and wins per month, «De quién depende», sunburst by success rate | `WON`, `BID_ON` (actas), CPV | In graph |
+| Empresa | Competencia: by shared lots / by CPV and province / by similar contracts | `BID_ON`; CPV, NUTS; contract vectors | In graph and index; queries to write |
+| Empresa | Similar companies; open tenders that fit | `/similar/companies`; vectors | API exists, unused |
+| Both | Mini-network | Org-to-org links: `PART_OF` (§7), UTE `MEMBER_OF`, GLEIF parents | Not yet; dropped from the pages until these links exist |
+
+**Outside this spec but needed first:**
+- **Parent chain:** load the feed's `auth_parent_names/ids` into the graph. It gives «Depende de» before DIR3 does.
+- **UTE members:** the feed names only the UTE. Members come from award-resolution text (`documents/awards.py`, rule
+  «NIF-NIF UTE», saved in `documents.duckdb` `bid.members`). Only pairs are caught, and `bid_sink` does not write
+  them. Loading them as `(Company)-[:MEMBER_OF]->(Company)` is a separate step (out of scope, §1).
+- **GLEIF** (group and parent companies, mostly large firms) is the next part of SP2.
+- **People and administrators** stay out pending the personal-data review (§10.4).

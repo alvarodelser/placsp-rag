@@ -90,7 +90,29 @@ def test_build_merges_versions_across_archives(tmp_path):
     assert [h[0] for h in hist] == ["PUB", "ADJ"]           # history spans both archives
     gone = con.execute(f"SELECT removed_reason FROM read_parquet('{d}/current/tender.parquet') WHERE entry_id='2'").fetchone()
     assert gone == ("CERRADA",)
-    assert con.execute(f"SELECT nif_norm FROM read_parquet('{d}/current/company.parquet')").fetchall() == [("B123456",)]
+    assert con.execute(f"SELECT nif_norm, nif_clean, nif_valid, graph_nifs FROM read_parquet('{d}/current/company.parquet')"
+                       ).fetchall() == [("B123456", "B123456", False, ["B123456"])]
+
+
+def test_build_company_nifs_and_authority_graph_ids(tmp_path):
+    d = str(tmp_path)
+    _zip(f"{d}/zips/placsp_mayores/m_2019.zip",
+         {"a.atom": _feed(("1", "2019-11-03T10:00:00+01:00", "ADJ", "ES0B12345674"),
+                          ("2", "2019-11-04T10:00:00+01:00", "ADJ", "b 012345674"))})
+    _zip(f"{d}/zips/placsp_mayores/mayores_2024.zip", {"mayores.atom": f"{FIX}/mayores.atom"})
+    extract.extract_all(d, workers=1)
+    build.build(d, FIX)
+    con = duckdb.connect()
+    rows = con.execute(f"SELECT nif_norm, nif_clean, nif_valid, graph_nifs FROM read_parquet('{d}/current/company.parquet') "
+                       "WHERE nif_clean = 'B12345674' ORDER BY 1").fetchall()
+    assert rows == [("B012345674", "B12345674", True, ["B012345674"]),       # two rows: cleaning does not merge
+                    ("ES0B12345674", "B12345674", True, ["ES0B12345674"])]
+    # Every Authority id the loader writes (load.py) maps to the staging authority of the same tender.
+    tenders = con.execute(f"SELECT auth_ids FROM read_parquet('{d}/current/tender.parquet')").fetchall()
+    graph_ids = {(ids or [":"])[0].split(":", 1)[1] or None for (ids,) in tenders} - {None}
+    mapped = con.execute(f"SELECT graph_id, authority_key FROM read_parquet('{d}/current/authority_graph_id.parquet')").fetchall()
+    keys = {k for (k,) in con.execute(f"SELECT authority_key FROM read_parquet('{d}/current/authority.parquet')").fetchall()}
+    assert graph_ids and {g for g, _ in mapped} == graph_ids and {k for _, k in mapped} <= keys
 
 
 class _FakeWeaviate:

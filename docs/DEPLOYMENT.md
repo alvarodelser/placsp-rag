@@ -56,13 +56,37 @@ Ingestion runs on the **host** (not in Docker), talking to published ports.
 | Command | What it does |
 |---|---|
 | `init-schema` | Creates or verifies the Weaviate schema |
-| `backfill` | Downloads every PLACSP archive not on disk yet (`data/zips/`), extracts them into the staging tables, builds the current state of every tender, and loads what changed into Weaviate and Neo4j; then `backlog`: every document of the corpus not fetched yet, and its bids, in rounds of an hour. Safe to rerun: each step resumes where it stopped |
-| `daily` | Saves the live feed since the latest staged update as one more archive, then extract, build and load; then `docs` for up to `PLACSP_DOCS_MINUTES` (documents of the last `PLACSP_DOCS_DAYS` days, then older ones not fetched yet) and `bids` |
-| `reconcile` | The same as `backfill` without the documents (it only writes pending bids); run monthly it picks up the month that just finished |
-| `stage <step>` | One step on its own: `live`, `download`, `extract`, `build`, `load`, `bids`, `backlog` (or `all` = the backfill steps). `--channel`/`--year` limit `download`; `--kind`/`--since`/`--until`/`--limit`/`--limit`/`--minutes` limit `backlog`. Documents need no flag: `daily` and `backfill` fetch them |
+| `backfill` | Downloads every PLACSP archive not on disk yet (`data/zips/`) and the registers (`registers`), extracts them into the staging tables, builds the current state of every tender, and loads what changed into Weaviate and Neo4j, then the register links (`enrich`); then `backlog`: every document of the corpus not fetched yet, and its bids, in rounds of an hour. Safe to rerun: each step resumes where it stopped |
+| `daily` | Saves the live feed since the latest staged update as one more archive, then extract, build, load and `enrich`; then `docs` for up to `PLACSP_DOCS_MINUTES` (documents of the last `PLACSP_DOCS_DAYS` days, then older ones not fetched yet) and `bids` |
+| `reconcile` | The same as `backfill` (registers included) without the documents (it only writes pending bids); run monthly it picks up the month that just finished |
+| `stage <step>` | One step on its own: `live`, `download`, `registers`, `extract`, `build`, `load`, `enrich`, `bids`, `backlog` (or `all` = the backfill steps). `--channel`/`--year` limit `download`; `--kind`/`--since`/`--until`/`--limit`/`--limit`/`--minutes` limit `backlog`; `--force` fetches the registers before their month is up; `--reload` writes every bid or register link again. Documents need no flag: `daily` and `backfill` fetch them |
 
 All of it is described in [STAGING_REPORT.md](STAGING_REPORT.md). Nothing is deleted from the
 index any more: tenders the feed marks as annulled or closed are kept, with `removed_reason`.
+
+### Public registers (DIR3, INVENTE)
+
+`registers` keeps local copies of two free public registers in `data/registers/` (spec:
+`docs/superpowers/specs/2026-12-01-public-registers-enrichment-design.md`):
+
+- **DIR3**, the directory of administrative units: five Excel lists from administracionelectronica.gob.es.
+- **INVENTE**, the inventory of public-sector entities: one JSON call to the IGAE.
+
+Each is fetched once its copy is 25 days old, as `placsp-ingest`, a few seconds between files. A new
+snapshot is used only if it parses, has the expected columns and at least 90% of the previous rows;
+otherwise the previous copy stays and the reason is in `REJECTED`. A refusal stops that register for the
+run, with no retries. To load files by hand, put them in a new `data/registers/dir3/<yyyymmdd>/` folder
+(any name with AGE, CCAA, EELL, Univ or Inst) or as `data/registers/invente/<yyyymmdd>.json`; the next run
+checks them the same way. The INVENTE host's robots.txt disallows all paths: `PLACSP_INVENTE_FETCH=0`
+leaves it to files dropped by hand.
+
+`build` matches authorities and winners against the copies (`current/authority_register`,
+`company_public_entity`, `company_authority`), and `enrich` writes the result to Neo4j: DIR3 and INVENTE
+properties on `Authority` and `Company`, `PART_OF`, `SAME_ENTITY_AS` and `SAME_NIF_AS`. No node is created;
+only what changed is written (`data/enriched.duckdb`). After rebuilding Neo4j: `stage enrich --reload`.
+`python scripts/sample_register_links.py data out_dir` writes random links per rule to check by hand.
+
+Reuse: BOE and PAE allow commercial reuse citing the source; DIR3 comes under the PAE notice.
 
 ### Documents and bids
 
@@ -150,6 +174,8 @@ Loaded from `.env` in the repo root (auto-sourced by `scripts/placsp`).
 | `PLACSP_DOCS_MINUTES` | | `60` | `daily`: longest time on documents |
 | `PLACSP_DOCS_WORKERS` | | `2` | Documents downloaded in parallel |
 | `PLACSP_DOCS_DELAY` | | `0.5` | Seconds each download waits before starting |
+| `PLACSP_REGISTERS_DIR` | | `$PLACSP_DATA_DIR/registers` | DIR3 and INVENTE snapshots and copies |
+| `PLACSP_INVENTE_FETCH` | | `1` | `0`: do not call the INVENTE API; use files dropped by hand |
 | `PLACSP_EMBED_BATCH` | | `48` | Vectorizer batch size |
 | `PLACSP_EMBED_WORKERS` | | `2` | Embedding requests in flight |
 
