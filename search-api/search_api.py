@@ -1608,6 +1608,40 @@ def licitacion(item_id: str):
         return {"doc": doc, "pliego": pliego.result(), "award": award.result(), "pilot": pilot.result()}
 
 
+PEERS_FROM = 15     # the company's latest won contracts the similar ones are looked for from
+PEERS_EACH = 10     # the nearest licitaciones to each
+
+
+@app.get("/api/profile/company/{nif}/similar")
+def company_similar_rivals(nif: str):
+    """Competitors by similar contracts: who wins the licitaciones closest in meaning (stored vectors) to the
+    ones this company won lately (PEERS_FROM most recent, the PEERS_EACH nearest to each; only awarded ones count).
+    {rivals: [{id, name, contracts, similarity, example, example_id}], from: how many of its contracts}."""
+    from graph_api import company_contract_ids
+    import profile_shape
+    sids = company_contract_ids(nif, PEERS_FROM)
+    where = {"path": ["adjudicatario_nif"], "operator": "NotEqual", "valueText": nif}   # unawarded ones dropped later
+    fields = "syndication_id title adjudicatario adjudicatario_nif _additional { id distance }"
+
+    def near(sid):
+        try:
+            hits, _ = _run_get(f"{{ Get {{ {CLASS}(nearObject: {{ id: {json.dumps(_doc_uuid(sid))} }}, "
+                               f"{filt.where_to_gql(where)}, limit: {2 * PEERS_EACH}) {{ {fields} }} }} }}")
+        except Exception:  # noqa: BLE001 — a contract not in the index: no neighbours from it
+            return []
+        hits = [h for h in hits if h.get("adjudicatario_nif")][:PEERS_EACH]
+        for h in hits:
+            d = h.pop("_distance", None)
+            h["_similarity"] = round(max(0.0, 1.0 - d), 4) if d is not None else None
+        return hits
+
+    if not sids:
+        return {"rivals": [], "from": 0}
+    with ThreadPoolExecutor(max_workers=min(6, len(sids))) as ex:
+        per = list(ex.map(near, sids))
+    return {"rivals": profile_shape.rivals_by_similar(nif, per)[:30], "from": len(sids)}
+
+
 class SaveItemIn(BaseModel):
     item_id: str
     syndication_id: str | None = None

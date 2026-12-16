@@ -34,6 +34,8 @@ function goPage(page) {
   if (page === 'red' && !h.startsWith('#/red')) window.location.hash = '#/red'
   if (page === 'search' && (h.startsWith('#/red') || h.startsWith('#/cuenta') || h.startsWith('#/pilot') || h.startsWith('#/licitacion'))) window.location.hash = ''
   if (page === 'any' && (h.startsWith('#/cuenta') || h.startsWith('#/pilot') || h.startsWith('#/licitacion'))) window.location.hash = ''
+  // The fichas (a licitación, an órgano, an empresa) start where the reader is, or from the search.
+  if (page === 'fichas' && (h.startsWith('#/cuenta') || h.startsWith('#/pilot'))) window.location.hash = ''
 }
 
 export function GuideProvider({ children }) {
@@ -329,7 +331,7 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   useFollow(target, gesture?.at || null, refs)
 
   // Out of the way while the reader is elsewhere: another page, or a modal the step does not point into.
-  const offPage = def.page !== 'any' && ctx.page !== def.page
+  const offPage = def.page !== 'any' && def.page !== 'fichas' && ctx.page !== def.page
   const modal = find('.pliegos-modal, .modal')
   const lit = modal && find(target)
   const paused = offPage || (!!modal && !(lit && modal.contains(lit)))

@@ -13,6 +13,7 @@ import { useAuth } from '../../AuthContext.jsx'
 import { money } from '../../format.js'
 import { ArrowLeft, Bookmark, ExternalLink, Network, Trophy } from '../../icons.js'
 import { redHref } from '../../red/model.js'
+import { profileHref } from '../profile/route.js'
 import AppHeader from '../AppHeader.jsx'
 import ResultCard from '../ResultCard.jsx'
 import { goSearch } from '../account/route.js'
@@ -32,8 +33,8 @@ const ROLE = [[/administrativas|PCAP/i, 'PCAP'], [/prescripciones técnicas|PPT/
 const param = (k) => new URLSearchParams(window.location.hash.split('?')[1] || '').get(k)
 const tabOf = () => param('tab') || 'resumen'
 
-// A company, an authority: its page on the network when the graph knows it.
-const Net = ({ kind, id, children }) => (id ? <a href={redHref(kind, id)}>{children}</a> : children)
+// A company, an authority: its own page when the graph knows it.
+const Net = ({ kind, id, children }) => (id ? <a href={profileHref(kind, id)}>{children}</a> : children)
 
 export default function LicitacionPage({ id }) {
   const { savedIds, toggleSave } = useAuth()
@@ -83,7 +84,7 @@ function Licitacion({ doc, pliego, award, tab, setTab, saved, onSave }) {
         ids={[['Expediente', doc.expediente], ['ID', doc.syndication_id]]}
         authority={doc.contracting_authority && {
           name: doc.contracting_authority, sub: doc.org_top_level !== doc.contracting_authority ? doc.org_top_level : null,
-          href: doc.contracting_authority_id ? redHref('authority', doc.contracting_authority_id) : null,
+          href: doc.contracting_authority_id ? profileHref('authority', doc.contracting_authority_id) : null,
         }}
         money={[['Presupuesto base sin IVA', doc.budget_amount], ['Valor estimado', doc.estimated_value],
           ['Importe adjudicado', doc.awarded_amount ?? award?.awarded]]}

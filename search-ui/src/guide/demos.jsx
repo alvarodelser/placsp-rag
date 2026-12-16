@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { KIND } from '../red/model.js'
 import { Bell, Bookmark, ExternalLink, FileText, Mail, Euro, FileSignature, Layers, ListChecks, LoaderCircle, MapPin, Search, Sparkles } from '../icons.js'
 import { INCLUDE_COLORS } from '../filters.js'
+import { SLOTS } from '../components/profile/charts.jsx'
 
 const W = 480
 const H = 300
@@ -629,6 +630,257 @@ function M8({ t }) {
   )
 }
 
+/** Compact: the title, its órgano, the amount counting up and the days left; beside it, the four tabs as big
+ * rows, a highlight going down them as the full version's cursor does. */
+const LTABS_C = [['Resumen', 'cronología'], ['Lotes', 'criterios y solvencia'], ['Documentos', 'los pliegos'], ['Similares', 'otras parecidas']]
+const LTAP_C = [1.2, 2.2, 3.2, 4.2]
+function M8c({ t }) {
+  const on = Math.max(0, LTAP_C.filter((x) => t >= x).length - 1)
+  const k = smooth(k01(t, LTAP_C[on], 0.3))
+  const y = (i) => 22 + i * 58
+  const hy = on === 0 ? y(0) : lerp(y(on - 1), y(on), k)
+  const left = smooth(k01(t, 0.6, 1.2))
+  return (
+    <>
+      <div className="gd-cpk" style={{ left: 22, top: 16, ...enter(t, 0.05, 0.3, 5) }}><span className="gd-badge ok big">Abierta</span></div>
+      <div className="gd-cpname" style={{ left: 22, top: 46, width: 220, ...enter(t, 0.1, 0.3, 5) }}>Limpieza de colegios públicos</div>
+      <div className="gd-clauth" style={{ left: 22, top: 112, width: 220, ...enter(t, 0.2, 0.3, 5) }}>Ayuntamiento de Getafe</div>
+      <div className="gd-cpfig" style={{ left: 22, top: 140, ...enter(t, 0.3, 0.3, 5) }}><b>{count(t, 0.3, 1.0, 212000, (x) => `${nf(Math.round(x / 1000) * 1000)} €`)}</b></div>
+      <div className="gd-cplazo" style={{ left: 22, top: 204, width: 220, ...enter(t, 0.5, 0.3, 5) }}>
+        <span>Quedan <b>12 días</b></span>
+        <i><em style={{ width: `${57 * left}%` }} /></i>
+      </div>
+      <div className="gd-ctabhl" style={{ left: 262, top: hy, width: 200, ...enter(t, LTAP_C[0], 0.25, 0) }} />
+      {LTABS_C.map(([n, sub], i) => (
+        <div key={n} className={`gd-ctab${i === on && t >= LTAP_C[0] ? ' on' : ''}`} style={{ left: 262, top: y(i), width: 200, ...enter(t, 0.4 + i * 0.1, 0.3, 5) }}>
+          <b>{n}</b><small>{sub}</small>
+        </div>
+      ))}
+    </>
+  )
+}
+
+// ── M9, M10 · Las fichas de un órgano y de una empresa ─────────────────────
+// The profile pages (components/profile), pared down: the head tinted by kind, four figures counting up, the
+// tabs, then the Resumen's two charts drawing in. The sunburst's colours are the sectors' (the page's slots);
+// its size switches between importe and número. Each has a compact version for small boxes: fewer pieces,
+// big type, no cursor.
+const SECT = [
+  // [colour, importe M€, contratos]: the sizes the switch moves between
+  [SLOTS[0], 22.9, 120], [SLOTS[2], 25.1, 40], [SLOTS[1], 10.9, 60], [SLOTS[3], 9.6, 35], [SLOTS[4], 4.2, 18],
+]
+function tintHex(hex, k) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+  return `#${c.map((x) => Math.round(x + (255 - x) * k).toString(16).padStart(2, '0')).join('')}`
+}
+/** A ring sector from angle a0 to a1 (radians, clockwise from the top). */
+function sector(cx, cy, r0, r1, a0, a1) {
+  if (a1 - a0 < 0.002) return ''
+  const P = (r, a) => `${(cx + r * Math.sin(a)).toFixed(1)} ${(cy - r * Math.cos(a)).toFixed(1)}`
+  const l = a1 - a0 > Math.PI ? 1 : 0
+  return `M${P(r1, a0)} A${r1} ${r1} 0 ${l} 1 ${P(r1, a1)} L${P(r0, a1)} A${r0} ${r0} 0 ${l} 0 ${P(r0, a0)}Z`
+}
+/** The CPV sunburst, swept in from the top as `sweep` goes 0 → 1, sized by importe (m = 0) or número (m = 1). */
+function MiniSun({ cx, cy, r, sweep, m, sects = SECT, center, sub, big = 15, small = 8 }) {
+  const v = sects.map(([, e, n]) => lerp(e / sects.reduce((a, x) => a + x[1], 0), n / sects.reduce((a, x) => a + x[2], 0), m))
+  const max = sweep * 2 * Math.PI
+  let a = 0
+  const paths = []
+  sects.forEach(([col], i) => {
+    const a1 = a + v[i] * 2 * Math.PI
+    const cut = (x) => Math.min(x, max)
+    paths.push(<path key={`d${i}`} d={sector(cx, cy, r * 0.5, r * 0.8, cut(a), cut(a1))} fill={col} stroke="#fff" strokeWidth={1.5} />)
+    const mid = a + (a1 - a) * 0.6
+    paths.push(<path key={`g${i}a`} d={sector(cx, cy, r * 0.82, r, cut(a), cut(mid))} fill={tintHex(col, 0.3)} stroke="#fff" strokeWidth={1.5} />)
+    paths.push(<path key={`g${i}b`} d={sector(cx, cy, r * 0.82, r, cut(mid), cut(a1))} fill={tintHex(col, 0.55)} stroke="#fff" strokeWidth={1.5} />)
+    a = a1
+  })
+  return (
+    <svg className="gd-svg" width={W} height={260} aria-hidden="true">
+      {paths}
+      <text x={cx} y={cy + big * 0.3} textAnchor="middle" className="gd-sun-big" style={{ fontSize: big, opacity: p(sweep, 0.6, 0.4) }}>{center}</text>
+      <text x={cx} y={cy + big * 0.3 + small + 4} textAnchor="middle" className="gd-sun-sub" style={{ fontSize: small, opacity: p(sweep, 0.6, 0.4) }}>{sub}</text>
+    </svg>
+  )
+}
+/** A figure counting up to `to` from t0 over d seconds; `fmt` writes it. */
+const count = (t, t0, d, to, fmt = (x) => nf(Math.round(x))) => fmt(to * smooth(k01(t, t0, d)))
+const meur = (x) => `${x.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} M€`
+
+/** The page's head and its four figures. `kind`: authority | company. */
+function PfHead({ t, kind, kicker, name, id, kpis }) {
+  return (
+    <>
+      <div className={`gd-pf gd-pf-${kind}`} style={{ left: 12, top: 6, width: 456, height: 40, ...enter(t, 0.05, 0.3, 4) }}>
+        <span className="gd-pf-kick"><i />{kicker}</span>
+        <span className="gd-pf-name">{name}</span>
+        <span className="gd-mono">{id}</span>
+      </div>
+      {kpis.map(([label, value], i) => (
+        <div key={label} className="gd-kpi" style={{ left: 12 + i * 115, top: 52, width: 108, height: 42, ...enter(t, 0.2 + i * 0.07, 0.3, 4) }}>
+          <small>{label}</small><b>{value}</b>
+        </div>
+      ))}
+    </>
+  )
+}
+/** Underlined tabs, the line sliding to the one picked at `taps[i]`. `tabs`: [label, x, w]. */
+function PfTabs({ t, tabs, taps }) {
+  const on = taps.filter((x) => t >= x).length
+  const k = on === 0 ? 0 : smooth(k01(t, taps[on - 1], 0.3))
+  const from = tabs[Math.max(0, on - 1)]
+  const to = tabs[on]
+  return (
+    <div className="gd-ltabs" style={{ left: 12, top: 100, width: 456, height: 28, ...enter(t, 0.45, 0.3, 4) }}>
+      {tabs.map(([label, x, w], i) => <span key={label} className={`gd-ltab${i === on ? ' on' : ''}`} style={{ left: x - 12, width: w, top: 7 }}>{label}</span>)}
+      <i className="gd-luline" style={{ left: lerp(from[1], to[1], k) - 12, width: lerp(from[2], to[2], k) }} />
+    </div>
+  )
+}
+/** A ranked list with bars, as «A quién adjudica» / «De quién depende». */
+function PfRank({ t, t0, rows, color }) {
+  return rows.map(([n, v, w], i) => (
+    <div key={n} className="gd-prow" style={enter(t, t0 + i * 0.09, 0.3, 4)}>
+      <span><u style={{ color }}>{n}</u><b>{v}</b></span>
+      <i><em style={{ width: `${w * 100 * p(t, t0 + 0.1 + i * 0.09, 0.5)}%`, background: color }} /></i>
+    </div>
+  ))
+}
+const SEG = (m, labels = ['Importe', 'Nº']) => (
+  <span className="gd-seg">{labels.map((l, i) => <i key={l} className={(i === 0 ? m < 0.5 : m >= 0.5) ? 'on' : ''}>{l}</i>)}</span>
+)
+
+const M9_TAP_N = 3.2
+const M9_TAP_LIC = 5.0
+function M9({ t }) {
+  const m = smooth(k01(t, M9_TAP_N + 0.05, 0.55))
+  const lic = t >= M9_TAP_LIC
+  const out = lic ? { opacity: 1 - p(t, M9_TAP_LIC, 0.15) } : {}
+  return (
+    <>
+      <PfHead t={t} kind="authority" kicker="Órgano de contratación" name="Ayuntamiento de Soria" id="L01420173" kpis={[
+        ['Contratos', count(t, 0.3, 0.9, 312)], ['Importe', count(t, 0.35, 0.9, 48.2, meur)],
+        ['Empresas', count(t, 0.4, 0.9, 137)], ['Abiertas ahora', count(t, 0.45, 0.9, 9)]]} />
+      <PfTabs t={t} tabs={[['Resumen', 24, 62], ['Licitaciones · 9', 96, 104]]} taps={[M9_TAP_LIC]} />
+      {t < M9_TAP_LIC + 0.2 && <>
+        <div className="gd-pcard gd-pcard-co" style={{ left: 12, top: 136, width: 222, height: 118, ...enter(t, 1.0, 0.3, 5), ...out }}>
+          <b className="gd-ph">A quién adjudica</b>
+          <PfRank t={t} t0={1.2} color={COMP} rows={[['Limpiezas del Duero', '11 M€', 1], ['Obras Numancia', '10,3 M€', 0.94], ['Serv. Castilla', '7,7 M€', 0.7], ['Jardinería Soria', '3,3 M€', 0.3]]} />
+        </div>
+        <div className="gd-pcard" style={{ left: 242, top: 136, width: 226, height: 118, ...enter(t, 1.1, 0.3, 5), ...out }}>
+          <b className="gd-ph">Qué compra</b>
+          <span style={{ position: 'absolute', right: 8, top: 7 }}>{SEG(m)}</span>
+          <div className="gd-sunleg">
+            {[['Limpieza', SLOTS[0]], ['Obras', SLOTS[2]], ['Informática', SLOTS[1]], ['Jardinería', SLOTS[3]]].map(([l, c], i) => (
+              <span key={l} style={enter(t, 2.0 + i * 0.08, 0.25, 3)}><i style={{ background: c }} />{l}</span>
+            ))}
+          </div>
+        </div>
+        <div style={{ left: 0, top: 0, ...out }}>
+          <MiniSun cx={298} cy={202} r={44} sweep={smooth(k01(t, 1.3, 0.9))} m={m} center={m < 0.5 ? '48,2 M€' : '312'} sub={m < 0.5 ? 'adjudicados' : 'contratos'} big={12} small={7} />
+        </div>
+      </>}
+      {lic && [['Mantenimiento del alumbrado público', 'Cierra en 6 días'], ['Vestuario para la Policía Local', 'En 23 días'], ['Proyecto del pabellón de San Andrés', 'En 30 días']].map(([n, d], i) => (
+        <div key={n} className="gd-plic" style={{ left: 12, top: 138 + i * 38, width: 456, height: 32, ...enter(t, M9_TAP_LIC + 0.15 + i * 0.1, 0.3, 6) }}>
+          <span className="gd-badge ok">Abierta</span><b>{n}</b><em>{d}</em>
+        </div>
+      ))}
+      <Cursor t={t} acts={[[M9_TAP_N, 452, 147], [M9_TAP_LIC, 146, 114]]} />
+    </>
+  )
+}
+
+/** Compact: the name, two big figures and the sunburst, switching to número on its own. */
+function M9c({ t }) {
+  const m = smooth(k01(t, 3.0, 0.6))
+  return (
+    <>
+      <div className="gd-cpk" style={{ left: 22, top: 16, ...enter(t, 0.05, 0.3, 5) }}><i style={{ background: AUTH }} />Órgano</div>
+      <div className="gd-cpname" style={{ left: 22, top: 44, width: 210, ...enter(t, 0.1, 0.3, 5) }}>Ayuntamiento de Soria</div>
+      <div className="gd-cpfig" style={{ left: 22, top: 132, ...enter(t, 0.3, 0.3, 5) }}><b>{count(t, 0.3, 1.0, 312)}</b><small>contratos</small></div>
+      <div className="gd-cpfig" style={{ left: 22, top: 188, ...enter(t, 0.4, 0.3, 5) }}><b>{count(t, 0.4, 1.0, 48.2, meur)}</b><small>adjudicados</small></div>
+      <span style={{ left: 298, top: 8, ...enter(t, 0.6, 0.3, 4) }} className="gd-seg big">{['Importe', 'Nº'].map((l, i) => <i key={l} className={(i === 0 ? m < 0.5 : m >= 0.5) ? 'on' : ''}>{l}</i>)}</span>
+      <MiniSun cx={355} cy={148} r={98} sweep={smooth(k01(t, 0.6, 1.1))} m={m} center={m < 0.5 ? '48,2 M€' : '312'} sub="qué compra" big={22} small={12} />
+    </>
+  )
+}
+
+const M10_TAP = 3.6
+function M10({ t }) {
+  const comp = t >= M10_TAP
+  const out = comp ? { opacity: 1 - p(t, M10_TAP, 0.15) } : {}
+  const SELLS = [[SLOTS[0], 3.9, 48], [SLOTS[1], 1.3, 12], [SLOTS[2], 0.9, 8], [SLOTS[3], 0.6, 6]]
+  return (
+    <>
+      <PfHead t={t} kind="company" kicker="Empresa" name="Limpiezas del Duero SL" id="NIF B42000001" kpis={[
+        ['Ganados', count(t, 0.3, 0.9, 41)], ['Importe', count(t, 0.35, 0.9, 6.9, meur)],
+        ['Tasa de éxito', count(t, 0.4, 0.9, 53, (x) => `${Math.round(x)} %`)], ['Clientes', count(t, 0.45, 0.9, 14)]]} />
+      <PfTabs t={t} tabs={[['Resumen', 24, 62], ['Competencia', 94, 88], ['Licitaciones', 190, 84]]} taps={[M10_TAP]} />
+      {t < M10_TAP + 0.2 && <>
+        <div className="gd-pcard gd-pcard-au" style={{ left: 12, top: 136, width: 222, height: 118, ...enter(t, 1.0, 0.3, 5), ...out }}>
+          <b className="gd-ph">De quién depende</b>
+          <PfRank t={t} t0={1.2} color={AUTH} rows={[['Ayto. de Soria', '4,3 M€', 1], ['Diputación de Soria', '1,1 M€', 0.3], ['Ayto. de Almazán', '620 k€', 0.16], ['Univ. de Valladolid', '410 k€', 0.1]]} />
+        </div>
+        <div className="gd-pcard" style={{ left: 242, top: 136, width: 226, height: 118, ...enter(t, 1.1, 0.3, 5), ...out }}>
+          <b className="gd-ph">Qué vende</b>
+          <div className="gd-sunleg">
+            {[['Limpieza', SLOTS[0], 60], ['Jardinería', SLOTS[1], 50], ['Vigilancia', SLOTS[2], 17]].map(([l, c, s], i) => (
+              <span key={l} style={enter(t, 2.0 + i * 0.08, 0.25, 3)}><i style={{ background: c }} />{l}<small>{s} % éxito</small></span>
+            ))}
+          </div>
+        </div>
+        <div style={{ left: 0, top: 0, ...out }}>
+          <MiniSun cx={298} cy={202} r={44} sweep={smooth(k01(t, 1.3, 0.9))} m={0} sects={SELLS} center="6,9 M€" sub="ganados" big={12} small={7} />
+        </div>
+      </>}
+      {comp && <div className="gd-pcard gd-pcard-co" style={{ left: 12, top: 136, width: 456, height: 118, ...enter(t, M10_TAP + 0.1, 0.3, 6) }}>
+        <span className="gd-seg" style={{ position: 'absolute', left: 10, top: 8 }}><i className="on">Por ofertas</i><i>Por sectores</i><i>Por contratos parecidos</i></span>
+        <span className="gd-duel-h" style={{ top: 34 }}><span>Rival</span><span>Lotes juntos · gana esta / el rival</span></span>
+        {[['Serv. Integrales Castilla', 23, 14, 7], ['Clece SA', 17, 5, 10], ['Limpiezas Pisuerga', 12, 8, 3]].map(([n, tog, me, them], i) => {
+          const k = p(t, M10_TAP + 0.35 + i * 0.12, 0.5)
+          return (
+            <div key={n} className="gd-duel" style={{ top: 52 + i * 21, ...enter(t, M10_TAP + 0.25 + i * 0.1, 0.25, 3) }}>
+              <u>{n}</u><small>{tog}</small>
+              <span><i style={{ width: `${(me / tog) * 100 * k}%`, background: COMP }} /><i style={{ width: `${(them / tog) * 100 * k}%`, background: '#94a3b8' }} /></span>
+              <b>{me} / {them}</b>
+            </div>
+          )
+        })}
+      </div>}
+      <Cursor t={t} acts={[[M10_TAP, 138, 114]]} />
+    </>
+  )
+}
+
+/** Compact: the name, its success as a gauge, and whom it beats and loses to. */
+function M10c({ t }) {
+  const g = smooth(k01(t, 0.5, 1.1)) * 0.53
+  const C = 2 * Math.PI * 46
+  return (
+    <>
+      <div className="gd-cpk" style={{ left: 22, top: 16, ...enter(t, 0.05, 0.3, 5) }}><i style={{ background: COMP }} />Empresa</div>
+      <div className="gd-cpname" style={{ left: 22, top: 44, width: 210, ...enter(t, 0.1, 0.3, 5) }}>Limpiezas del Duero</div>
+      <svg className="gd-svg" width={W} height={260} aria-hidden="true">
+        <circle cx={78} cy={180} r={46} fill="none" stroke="#e3f2e8" strokeWidth={14} />
+        <circle cx={78} cy={180} r={46} fill="none" stroke={COMP} strokeWidth={14} strokeLinecap="round"
+          strokeDasharray={`${C * g} ${C}`} transform="rotate(-90 78 180)" />
+        <text x={78} y={187} textAnchor="middle" className="gd-sun-big" style={{ fontSize: 22 }}>{Math.round(g * 100)} %</text>
+      </svg>
+      <div className="gd-cpfig col" style={{ left: 142, top: 146, ...enter(t, 0.5, 0.3, 4) }}><b>{count(t, 0.5, 1.0, 41)}</b><small>de 77 ganados</small></div>
+      <div className="gd-cpriv" style={{ left: 262, top: 18, width: 200, ...enter(t, 1.0, 0.3, 5) }}>Compite con</div>
+      {[['Serv. Castilla', 14, 7], ['Clece', 5, 10], ['Pisuerga', 8, 3]].map(([n, me, them], i) => {
+        const k = p(t, 1.4 + i * 0.15, 0.5)
+        return (
+          <div key={n} className="gd-cduel" style={{ left: 262, top: 54 + i * 64, width: 200, ...enter(t, 1.2 + i * 0.15, 0.3, 5) }}>
+            <span>{n}<b>{me} / {them}</b></span>
+            <span className="gd-cduel-bar"><i style={{ width: `${(me / (me + them)) * 100 * k}%`, background: COMP }} /><i style={{ width: `${(them / (me + them)) * 100 * k}%`, background: '#94a3b8' }} /></span>
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
 export const DEMOS = {
   M1: { C: M1, T: 6.2, caption: 'Búsqueda', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
   M2: { C: M2, T: 6.6, caption: 'Filtros flexibles', label: 'Se buscan servicios: en el panel de filtros se marca Tipo · Servicios y quedan 860. Al hacerlo flexible vuelven las 1.240, y las publicadas como obras bajan en la lista, con su puntuación multiplicada por 0,70 y en naranja.' },
@@ -637,17 +889,29 @@ export const DEMOS = {
   M5: { C: M5, T: 7.7, hold: 5.6, caption: 'Alertas', label: 'Se guarda una búsqueda con avisos diarios; el email trae dos licitaciones nuevas y una que ha cambiado de estado: ahora está adjudicada.' },
   M6: { C: M6, T: 6.4, caption: 'Red', label: 'Un órgano de contratación y las empresas a las que adjudica, del tamaño de lo adjudicado; al abrir la mayor se ve su ficha y aparecen sus otros órganos.' },
   M7: { C: M7, T: 6.8, caption: 'Filtrar la red', label: 'En la leyenda de la red se pulsa «Contratos» y los contratos desaparecen del mapa. Al abrir una empresa, el historial de arriba suma un paso; al señalar el primero, su órgano se ilumina en la red.' },
-  M8: { C: M8, T: 7.0, caption: 'Licitación', label: 'La página de una licitación: su cabecera con órgano, importe y plazo; luego sus pestañas: el resumen con la cronología, los lotes con sus criterios de adjudicación y solvencia, los pliegos, y las licitaciones similares con su parecido.' },
+  M9: { C: M9, T: 7.6, hold: 4.6, compact: { C: M9c, T: 5.6, label: 'La ficha de un órgano de contratación: su nombre, 312 contratos y 48,2 M€ adjudicados, y un círculo con lo que compra por sector, que pasa de importe a número de contratos.' },
+    caption: 'Ficha de un órgano', label: 'La ficha de un órgano de contratación: sus cifras (contratos, importe, empresas, licitaciones abiertas), a quién adjudica y qué compra, en un círculo por sectores que pasa de importe a número de contratos; luego la pestaña Licitaciones con las abiertas.' },
+  M10: { C: M10, T: 7.4, hold: 3.2, compact: { C: M10c, T: 5.4, label: 'La ficha de una empresa: su tasa de éxito, 53 %, con 41 contratos ganados de 77, y con quién compite: cuántos lotes gana ella y cuántos el rival.' },
+    caption: 'Ficha de una empresa', label: 'La ficha de una empresa: sus cifras (ganados, importe, tasa de éxito, clientes), de quién depende y qué vende con su éxito por sector; luego la pestaña Competencia con sus rivales cara a cara.' },
+  M8: { C: M8, T: 7.0, compact: { C: M8c, T: 6.0, label: 'La página de una licitación: su título, el órgano que la convoca, 212.000 € y los días que le quedan; y sus cuatro pestañas: el resumen con la cronología, los lotes con criterios y solvencia, los pliegos y otras parecidas.' },
+    caption: 'Licitación', label: 'La página de una licitación: su cabecera con órgano, importe y plazo; luego sus pestañas: el resumen con la cronología, los lotes con sus criterios de adjudicación y solvencia, los pliegos, y las licitaciones similares con su parecido.' },
 }
 
 /** A minidemo filling the width of its box. `paused`: shows the hold frame (the profile's cards until hovered).
+ * Under COMPACT_BELOW px wide, a demo with a `compact` version draws that one instead (big type, few pieces);
+ * `compact` true / false forces the choice.
  * `at`: shows that second of the loop, still (the gallery's scrubber, demos.html). It scales with the box,
  * smoothly, at any width: the whole scene, never a crop. */
-export default function Demo({ id, query, paused = false, at = null }) {
-  const d = DEMOS[id]
+export const COMPACT_BELOW = 340
+
+export default function Demo({ id, query, paused = false, at = null, compact = null }) {
+  const full = DEMOS[id]
   const box = useRef(null)
   const [bw, setBw] = useState(W)
   const reduce = useReducedMotion()
+  // A small box draws the demo's compact version when it has one (`compact` forces either).
+  const small = full?.compact && (compact ?? bw < COMPACT_BELOW)
+  const d = small ? { ...full, ...full.compact, caption: full.caption } : full
   const loop = useLoop(d?.T || 6, d?.hold ?? (d?.T || 6) - 0.9, !!d && !paused && !reduce && at == null)
   const t = at ?? loop
   useLayoutEffect(() => {
@@ -664,7 +928,7 @@ export default function Demo({ id, query, paused = false, at = null }) {
   const { C } = d
   const fade = p(t, 0, 0.25) * (1 - p(t, d.T - 0.35, 0.3))
   return (
-    <div className="gd" ref={box} role="img" aria-label={d.label}>
+    <div className={`gd${small ? ' gd-compact' : ''}`} ref={box} role="img" aria-label={d.label}>
       <div className="gd-stage" style={{ zoom: bw / W }}>
         <div className="gd-scene" style={{ opacity: fade }}><C t={t} query={query} /></div>
         <div className="gd-cap">{d.caption}</div>

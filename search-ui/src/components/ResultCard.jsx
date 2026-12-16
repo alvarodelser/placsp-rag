@@ -6,16 +6,17 @@ import { Bookmark, ExternalLink, FileText, Network } from '../icons.js'
 import { formatDate, licitacionHref, liveStatus } from './licitacion/facts.js'
 import PliegosModal from './PliegosModal.jsx'
 import { redHref } from '../red/model.js'
+import { profileHref } from './profile/route.js'
 import { groupColor, CRITERION_LABELS } from '../filters.js'
 import { flyToProfile } from '../flyToProfile.js'
 
 const nif = (s) => (s ? s.replace(/[\s.-]/g, '').toUpperCase() : null)   // as the graph spells it (graph_ops.normalize_nif)
 
-/** A name that opens its network (#/red), or plain text when the graph cannot be reached for it. */
+/** A name that opens its page (#/organo, #/empresa), or plain text when the graph cannot be reached for it. */
 function NetName({ kind, id, name }) {
   if (!id) return name
   const what = kind === 'company' ? 'la empresa' : 'el órgano'
-  return <a className={`netname k-${kind}`} href={redHref(kind, id)} title={`Ver la red de ${what}: quién adjudica, quién gana y quién licita`}>{name}</a>
+  return <a className={`netname k-${kind}`} href={profileHref(kind, id)} title={`Ver la ficha de ${what}: a quién adjudica, qué compra, quién compite`}>{name}</a>
 }
 
 const CPV_SHOWN = 3

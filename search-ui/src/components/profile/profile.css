@@ -1,0 +1,116 @@
+/* search-ui/src/components/profile/profile.css — an órgano's or an empresa's page, inside .tsheet (tender.css
+   gives the tokens, cards, tabs and switches). What lists companies is tinted green, what lists authorities
+   blue: the Red's colours. */
+.pf { --co: #16a34a; --co-ink: #14603c; --co-line: #b7e3c6; --co-soft: #f6fcf8; --co-track: #e3f2e8;
+      --au: #2563eb; --au-ink: #1e40af; --au-line: #bfd2f8; --au-soft: #f6f9ff; --au-track: #e3ebfb;
+      --bar: var(--accent); --track: var(--accent-soft); }
+
+/* Head */
+.pf-head { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; display: grid; gap: 8px; background: #fff;
+  position: static; z-index: auto; box-shadow: none; }   /* not the app's sticky <header> (styles.css) */
+.pf-head.pf-authority { border-color: var(--au-line); background: var(--au-soft); }
+.pf-head.pf-company { border-color: var(--co-line); background: var(--co-soft); }
+.pf-kicker { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.pf-kicker i { width: 10px; height: 10px; border-radius: 50%; }
+.pf-authority .pf-kicker { color: var(--au-ink); } .pf-authority .pf-kicker i { background: var(--au); }
+.pf-company .pf-kicker { color: var(--co-ink); } .pf-company .pf-kicker i { background: var(--co); }
+.pf-head h2 { font-size: 22px; }
+.pf-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; color: var(--ink-2); }
+.pf-facts b { font-weight: 600; }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; }
+.pf-actions > a, .pf-actions > button { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-height: 32px; }
+
+/* KPIs */
+.pf-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.pf-kpi { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; display: grid; gap: 2px; }
+.pf-kpi span { font-size: 12.5px; color: var(--muted); }
+.pf-kpi b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
+
+/* Layout */
+.pf-body { display: grid; gap: 16px; }
+.pf-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: start; }
+.pf .tv-card-head { align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.pf .tv-card-head h3 { margin: 0; }
+.pf-why { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.pf-why b { color: var(--ink); }
+.pf-scroll { max-height: 340px; overflow: auto; scrollbar-width: thin; padding-right: 4px; }
+.pf-scroll-tall { max-height: 560px; }
+.pf-listhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.pf-listhead .linkish { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Tinted cards (what they list) */
+.pf .tv-card.pf-company { border-color: var(--co-line); background: var(--co-soft); }
+.pf .tv-card.pf-authority { border-color: var(--au-line); background: var(--au-soft); }
+
+/* Bars */
+.pf-bar { display: block; height: 7px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.pf-bar > i { display: block; height: 100%; border-radius: 4px; background: var(--bar); }
+.pf-bar-lg { height: 10px; margin: 6px 0 8px; }
+.pf-company .pf-bar, .pf-rank.pf-company .pf-bar { --bar: var(--co); --track: var(--co-track); }
+.pf-authority .pf-bar, .pf-rank.pf-authority .pf-bar { --bar: var(--au); --track: var(--au-track); }
+
+/* Ranked list */
+.pf-rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.pf-rank li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 3px 8px; align-items: center; font-size: 13px; }
+.pf-rank-i { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pf-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pf-rank.pf-company .pf-rank-name { color: var(--co-ink); }
+.pf-rank.pf-authority .pf-rank-name { color: var(--au-ink); }
+.pf-rank-v { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-rank .pf-bar { grid-column: 2 / -1; }
+
+/* Share rows */
+.pf-share { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 7px; }
+.pf-share li { display: grid; grid-template-columns: minmax(6rem, 48%) minmax(48px, 1fr) 2.8rem; gap: 10px; align-items: center; font-size: 13px; }
+.pf-share-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-share-v { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Cómo adjudica: three questions side by side */
+.pf-how { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px 28px; }
+.pf-how section { min-width: 0; }
+.pf-how h4 { margin: 0 0 6px; }
+.pf-big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.5px; line-height: 1.1; }
+.pf-big + .pf-why { margin-top: 2px; }
+
+/* Sunburst */
+.pf-sun { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.pf-sun svg { width: 240px; height: 240px; flex: none; }
+.pf-sun path { transition: opacity .15s; }
+.pf-sun-big { font-size: 18px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.pf-sun-sub { font-size: 10.5px; fill: var(--muted); }
+.pf-legend { flex: 1 1 200px; min-width: 0; display: grid; gap: 4px; }
+.pf-legend-list { display: grid; gap: 2px; max-height: 260px; overflow: auto; scrollbar-width: thin; }
+:is(.pilot, .tsheet) .pf-leg { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; background: none; border: 0; color: var(--ink); border-radius: var(--radius-xs); padding: 4px 6px; font-size: 13px; font-weight: 400; text-align: left; }
+:is(.pilot, .tsheet) .pf-leg:hover:not(:disabled) { background: var(--subtle); }
+:is(.pilot, .tsheet) .pf-leg.on { background: var(--subtle); font-weight: 500; }
+.pf-leg i { width: 10px; height: 10px; border-radius: 3px; }
+.pf-leg span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-leg b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+.pf-leg small { color: var(--muted); font-size: 12px; }
+
+/* Competition table, contract list */
+.pf-table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: #fff; border-radius: var(--radius-sm); }
+.pf-table th, .pf-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.pf-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: #fff; }
+.pf-table tbody th { font-weight: 600; }
+.pf-table tbody th a { color: var(--co-ink); }
+.pf-contracts { list-style: none; margin: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+.pf-contracts li { display: grid; gap: 2px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+.pf-contracts li:last-child { border-bottom: 0; }
+.pf-ct-title { font-weight: 600; color: var(--ink) !important; }
+
+/* red.css styles .linkish globally (underlined, 13px): here they read as the page's other links. */
+.pf .linkish { text-decoration: none; font-size: inherit; color: var(--accent); }
+.pf button.linkish:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+
+/* The public registers (structure.jsx) */
+.pf-crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 0; font-size: 13px; color: var(--ink-2); }
+.pf-crumbs li + li::before { content: '›'; margin: 0 7px; color: var(--muted); }
+.pf-crumbs a { color: var(--au-ink, #1e40af); text-decoration: none; }
+.pf-crumbs a:hover { text-decoration: underline; }
+.pf-facts a { color: inherit; font-weight: 600; text-decoration-color: #c9ced8; text-underline-offset: 2px; }
+.pf-pub { font-weight: 600; color: #14603c; background: #e3f5ea; border-radius: 99px; padding: 1px 9px; }
+.pf-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
+.pf-kpis.stale { opacity: .55; transition: opacity .15s; }
+.pf-near .rg { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.pf-near .rg-canvas { min-height: 0; }

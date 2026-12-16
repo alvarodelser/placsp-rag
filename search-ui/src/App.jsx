@@ -16,6 +16,8 @@ import AuthPage from './components/AuthPage.jsx'
 import AccountApp from './components/account/AccountApp.jsx'
 import LicitacionPage from './components/licitacion/LicitacionPage.jsx'
 import { isLicitacion, licitacionId } from './components/licitacion/route.js'
+import ProfilePage from './components/profile/ProfilePage.jsx'
+import { profileOf } from './components/profile/route.js'
 import SaveSearchModal from './components/account/SaveSearchModal.jsx'
 import { isAccount, accountTab, goSearch } from './components/account/route.js'
 import { useAuth } from './AuthContext.jsx'
@@ -179,7 +181,7 @@ export default function App() {
 
   // What the guide (guide/tutorials.js) reads to follow the reader through a tutorial, and does for them.
   useGuideBridge({
-    page: isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : isLicitacion(hash) ? 'licitacion' : red ? 'red' : 'search',
+    page: isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : isLicitacion(hash) ? 'licitacion' : profileOf(hash) ? (profileOf(hash).kind === 'authority' ? 'organo' : 'empresa') : red ? 'red' : 'search',
     term: term.text, status: state.status,
     total: state.data?.total ?? null, totalExact: state.data?.total_exact !== false,
     nResults: state.data?.results?.length || 0, savedCount: savedIds.size,
@@ -206,6 +208,8 @@ export default function App() {
     return <AuthPage />
   }
   if (isLicitacion(hash)) return <LicitacionPage id={licitacionId(hash)} />
+  const prof = profileOf(hash)
+  if (prof) return <ProfilePage key={`${prof.kind}:${prof.id}`} kind={prof.kind} id={prof.id} onShowTenders={showTenders} />
   const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
   const network = seenRed && (
     <div hidden={!red || page !== 'search'}>

@@ -1,6 +1,7 @@
 // search-ui/src/guide/tutorials.js — the tutorials: their copy, and
 // how each step knows it is done. A step reads `c`, the app's state as App.jsx shares it (useGuideBridge):
-//   page ('search' | 'red' | 'account' | 'pilot'), term, status, total, totalExact, nResults, savedCount,
+//   page ('search' | 'red' | 'account' | 'pilot' | 'licitacion' | 'organo' | 'empresa'), term,
+//   (a tutorial's own `page` may also be 'any', or 'fichas': stays on a licitación, órgano or empresa page), status, total, totalExact, nResults, savedCount,
 //   filters, filtersOpen, saveSearchOpen, suggestions, actions { search, openFilters, setFilters,
 //   applyFilters, openSaveSearch }
 // and `s`, a snapshot of it taken when the step began. Step fields:
@@ -76,6 +77,9 @@ const CRITERIA = [
   ['Avanzado', 'Avanzado', 'Condiciones a medida', 'Describe un patrón, como «contratos con una sola oferta». Empieza por un ejemplo y cámbialo.'],
 ].map(([label, tabLabel, title, body]) => ({ label, tab: tabLabel, title, body, before: tab(tabLabel) }))
 const NL_BOX = '.rws-words .ss-bar'
+const LIC_LINK = '.results .card h2 a'
+const PF_AUTH_LINK = '.results .card .netname.k-authority'
+const PF_COMP_LINK = '.results .card .netname.k-company'
 
 // ── Tutorial 1, step 3: the filters, following the reader ──────────────────
 const activeTab = () => find('.ws-cat.on')?.textContent || ''
@@ -464,6 +468,166 @@ export const TUTORIALS = [
       },
     ],
   },
+  {
+    id: 'licitacion',
+    title: 'Página de una licitación',
+    line: 'Has encontrado una licitación que te interesa: quieres ver sus lotes, qué piden para presentarse y sus pliegos.',
+    demo: 'M8',
+    minutes: 0.75,
+    page: 'fichas',
+    steps: [
+      {
+        // Only asks while there is no licitación on screen: a result's title opens it.
+        target: ['.tv-headwrap', LIC_LINK, '.ss-bar'],
+        title: 'Una licitación, en una página',
+        body: 'Todo lo publicado sobre una licitación: sus importes y plazos, sus lotes, sus pliegos y otras parecidas.',
+        stage: (c) => (c.page === 'licitacion' ? 'here' : exists(LIC_LINK) ? 'list' : 'none'),
+        stages: {
+          list: { target: LIC_LINK, task: 'pulsa el título de una licitación.', gesture: { kind: 'click' } },
+          none: { target: '.ss-bar', task: 'busca algo: el título de cada licitación abre su página.', gesture: { kind: 'type', at: '.ss-bar input' } },
+          here: { target: '.tv-headwrap', task: null, gesture: null },
+        },
+        done: (c) => c.page === 'licitacion',
+        canDoIt: () => exists(LIC_LINK),
+        doItLabel: 'Abrir la primera',
+        doIt: () => click(LIC_LINK),
+      },
+      {
+        target: '.tv-headwrap',
+        title: 'Lo esencial, arriba',
+        body: 'Quién la convoca, cuánto vale y cuánto queda de plazo. El nombre del órgano abre su ficha; a la derecha, guardarla, verla en la red o abrir el anuncio original.',
+        ack: 'Siguiente',
+      },
+      {
+        target: '.tsheet .tabs',
+        title: 'Sus pestañas',
+        body: 'Resumen con la cronología; Lotes, con los criterios de adjudicación y la solvencia que piden; Documentos, los pliegos y anuncios.',
+        task: 'si quieres, pulsa «Lotes».',
+        gesture: { kind: 'click', at: byText('.tsheet .tabs button', 'Lotes') },
+        ack: 'Siguiente',
+      },
+      {
+        target: ['.tv-sim-head', '.tsheet .tabs'],
+        title: 'Otras parecidas',
+        body: 'Similares ordena las licitaciones por parecido con el objeto de esta: todas, o solo las que siguen en plazo.',
+        stage: () => (exists('.tv-sim-head') ? 'open' : 'closed'),
+        stages: {
+          closed: { target: '.tsheet .tabs', task: 'pulsa «Similares».', gesture: { kind: 'click', at: byText('.tsheet .tabs button', 'Similares') } },
+          open: { target: '.tv-sim-head', task: 'si quieres, cambia a «En plazo».', gesture: { kind: 'click', at: 'nav.seg[aria-label="Similares"] button:last-child' } },
+        },
+        ack: 'Finalizar',
+      },
+    ],
+  },
+  {
+    id: 'organo',
+    title: 'Ficha de un órgano',
+    line: 'Antes de licitar en un ayuntamiento quieres saber a quién adjudica, qué compra y si suele haber competencia.',
+    demo: 'M9',
+    minutes: 0.75,
+    page: 'fichas',
+    steps: [
+      {
+        // Only asks while there is no ficha on screen: from a result, its órgano's name opens it.
+        target: ['.pf-head', '.results .card .netname.k-authority', '.ss-bar'],
+        title: 'Un órgano, en una página',
+        body: 'Todo lo que ha adjudicado un órgano de contratación: cifras, empresas, sectores y cómo adjudica.',
+        stage: (c) => (c.page === 'organo' ? 'here' : exists('.results .card .netname.k-authority') ? 'list' : 'none'),
+        stages: {
+          list: { target: '.results .card .netname.k-authority', task: 'pulsa el nombre del órgano en una licitación.', gesture: { kind: 'click' } },
+          none: { target: '.ss-bar', task: 'busca algo: en cada licitación, el nombre del órgano abre su ficha.', gesture: { kind: 'type', at: '.ss-bar input' } },
+          here: { target: '.pf-head', task: null, gesture: null },
+        },
+        done: (c) => c.page === 'organo',
+        canDoIt: () => exists(PF_AUTH_LINK),
+        doItLabel: 'Abrir el primero',
+        doIt: () => click(PF_AUTH_LINK),
+      },
+      {
+        target: '.pf-kpis',
+        title: 'Su actividad en cuatro cifras',
+        body: 'Contratos adjudicados, su importe, a cuántas empresas, y cuántas licitaciones tiene abiertas ahora.',
+        ack: 'Siguiente',
+      },
+      {
+        target: '.pf-pair',
+        title: 'A quién adjudica y qué compra',
+        body: 'Cada gráfico cambia entre importe y número de contratos. En el círculo, cada color es un sector: pulsa uno para ver sus grupos.',
+        task: 'si quieres, cambia «Qué compra» a «Nº contratos».',
+        gesture: { kind: 'click', at: '.pf-pair nav.seg[aria-label="Qué compra"] button:last-child' },
+        ack: 'Siguiente',
+      },
+      {
+        target: () => find('.pf-how')?.closest('.tv-card'),
+        title: 'Cómo adjudica',
+        body: 'Tres preguntas, cada una con su medida: por qué procedimiento, cuántas ofertas reciben sus lotes y cuánto va a pymes.',
+        ack: 'Siguiente',
+      },
+      {
+        target: ['.pf-listhead', '.tsheet .tabs'],
+        title: 'Sus licitaciones, y avisos',
+        body: 'En Licitaciones, las que tiene abiertas ahora o todas. Con «Avisarme de sus licitaciones» te escribimos cuando publique una.',
+        stage: () => (exists('.pf-listhead') ? 'open' : 'closed'),
+        stages: {
+          closed: { target: '.tsheet .tabs', task: 'pulsa «Licitaciones».', gesture: { kind: 'click', at: byText('.tsheet .tabs button', 'Licitaciones') } },
+          open: { target: ['.pf-listhead', '.pf-actions'], task: 'si quieres, pulsa «Avisarme de sus licitaciones», arriba.', gesture: { kind: 'click', at: byText('.pf-actions button', 'Avisarme') } },
+        },
+        ack: 'Finalizar',
+      },
+    ],
+  },
+  {
+    id: 'empresa',
+    title: 'Ficha de una empresa',
+    line: 'Te cruzas siempre con la misma competidora: qué gana, para quién y cuántas veces te ha ganado.',
+    demo: 'M10',
+    minutes: 0.75,
+    page: 'fichas',
+    steps: [
+      {
+        target: ['.pf-head', '.results .card .netname.k-company', '.ss-bar'],
+        title: 'Una empresa, en una página',
+        body: 'Lo que gana una empresa, para qué órganos, en qué sectores y frente a quién.',
+        stage: (c) => (c.page === 'empresa' ? 'here' : exists(PF_COMP_LINK) ? 'list' : 'none'),
+        stages: {
+          list: { target: PF_COMP_LINK, task: 'pulsa el nombre de la adjudicataria en una licitación.', gesture: { kind: 'click' } },
+          none: { target: '.ss-bar', task: 'busca algo adjudicado: el nombre de la empresa abre su ficha.', gesture: { kind: 'type', at: '.ss-bar input' } },
+          here: { target: '.pf-head', task: null, gesture: null },
+        },
+        done: (c) => c.page === 'empresa',
+        // The reader's own company, when we know it; else the first adjudicataria on screen.
+        canDoIt: (c) => !!c?.suggestions?.company?.nif || exists(PF_COMP_LINK),
+        doItLabel: (c) => (c?.suggestions?.company?.nif ? `Ver la ficha de ${c.suggestions.company.name}` : 'Abrir la primera'),
+        doIt: (c) => {
+          if (c?.suggestions?.company?.nif) window.location.hash = `#/empresa/${encodeURIComponent(c.suggestions.company.nif)}`
+          else click(PF_COMP_LINK)
+        },
+      },
+      {
+        target: '.pf-kpis',
+        title: 'Su actividad en cuatro cifras',
+        body: 'Contratos ganados, su importe, la tasa de éxito (de los contratos en los que ofertó, cuántos ganó) y cuántos órganos son sus clientes.',
+        ack: 'Siguiente',
+      },
+      {
+        target: '.pf-pair',
+        title: 'De quién depende y qué vende',
+        body: 'Sus órganos clientes y los sectores en los que gana. Junto a cada sector, qué parte de lo que ofertó allí acabó ganando.',
+        ack: 'Siguiente',
+      },
+      {
+        target: [() => find('nav.seg[aria-label="Competencia"]')?.closest('.tv-card'), '.tsheet .tabs'],
+        title: 'Competencia',
+        body: 'Sus rivales por ofertas en los mismos lotes (quién ganó cada vez), por sectores, o por contratos parecidos al texto de los suyos.',
+        stage: () => (exists('nav.seg[aria-label="Competencia"]') ? 'open' : 'closed'),
+        stages: {
+          closed: { target: '.tsheet .tabs', task: 'pulsa «Competencia».', gesture: { kind: 'click', at: byText('.tsheet .tabs button', 'Competencia') } },
+          open: { task: 'si quieres, cambia entre ofertas, sectores y contratos parecidos.', gesture: { kind: 'click', at: 'nav.seg[aria-label="Competencia"] button:last-child' } },
+        },
+        ack: 'Finalizar',
+      },
+    ],
+  },
 ]
 
 export const tutorialById = (id) => TUTORIALS.find((t) => t.id === id) || null
@@ -474,10 +638,29 @@ export const LEVELS = [
   { id: 'empezar', title: 'Empezar', line: 'Buscar, decir en una frase lo que quieres y enterarte de lo nuevo.', ids: ['primeros-pasos', 'autofiltros', 'avisos'] },
   { id: 'filtros', title: 'Filtros', line: 'Criterios exactos o flexibles, y varias búsquedas en una lista.', ids: ['filtros', 'varios-filtros'] },
   { id: 'red', title: 'Red de contratación', line: 'Quién gana con qué órgano, y por cuánto.', ids: ['red', 'red-filtros'] },
+  { id: 'fichas', title: 'Fichas', line: 'Una licitación, un órgano o una empresa, en una página.', ids: ['licitacion', 'organo', 'empresa'] },
 ]
 const ORDER = LEVELS.flatMap((l) => l.ids)
 /** The tutorial after this one, by topic; null after the last. */
 export const nextTutorial = (id) => tutorialById(ORDER[ORDER.indexOf(id) + 1])
+
+/**
+ * The tutorial the header's «?» starts, from where the reader is and what they have open: the page's own
+ * (an órgano, an empresa, the Red), then what is open on it (the filter panel, several filtros, the save
+ * dialog), else the welcome tour on the search. null where none fits (the profile, the pilot):
+ * the «?» then opens Perfil › Guía y tutoriales.
+ */
+export function tutorialFor(c) {
+  if (!c) return null
+  if (c.page === 'licitacion') return 'licitacion'
+  if (c.page === 'organo') return 'organo'
+  if (c.page === 'empresa') return 'empresa'
+  if (c.page === 'red') return exists('.ws-panel') || exists('.red-active') ? 'red-filtros' : 'red'
+  if (c.page !== 'search') return null
+  if (c.saveSearchOpen) return 'avisos'
+  if (c.filtersOpen) return (c.filters?.groups?.length || 0) > 1 ? 'varios-filtros' : 'filtros'
+  return 'primeros-pasos'
+}
 
 /** What a step compares against: the state when it began. */
 export function snapshot(c) {

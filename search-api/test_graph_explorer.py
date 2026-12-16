@@ -309,3 +309,26 @@ def test_details_of_each_kind(api):
     with pytest.raises(HTTPException) as e:
         api.details(kind="company", id="X0000000")
     assert e.value.status_code == 404
+
+
+def test_profile_authority(api):
+    p = api.profile(kind="authority", id="L01280796")
+    assert p["kpis"]["contracts"] == 2 and p["kpis"]["awarded"] == 980.0
+    assert {c["id"] for c in p["companies"]} == {"B12345678", "A87654321"}
+    assert p["cpv"]["total"]["n"] == 2 and p["cpv"]["divisions"][0]["code"] == "90"
+
+
+def test_profile_company_and_rivals(api):
+    p = api.profile(kind="company", id="B12345678")
+    assert p["kpis"]["won"] == 2 and p["bid_data"] is True and p["kpis"]["took_part"] == 2
+    r = api.rivals(id="B12345678", by="bids")["rivals"]
+    ser = next(x for x in r if x["id"] == "A87654321")
+    assert ser["together"] == 2 and ser["they_won"] == 1
+    assert api.rivals(id="A87654321", by="cpv")["rivals"][0]["id"] == "B12345678"
+
+
+def test_profile_unknown_is_404(api):
+    import pytest as _pytest
+    from fastapi import HTTPException
+    with _pytest.raises(HTTPException):
+        api.profile(kind="company", id="X00000000")

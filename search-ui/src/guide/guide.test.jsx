@@ -9,7 +9,8 @@ vi.mock('../AuthContext.jsx', () => ({ useAuth: () => ({ user: { user_id: 'u1', 
 import { GuideProvider, useGuideBridge, useGuide } from './GuideContext.jsx'
 import GuidePage from './GuidePage.jsx'
 import Demo, { DEMOS } from './demos.jsx'
-import { TUTORIALS, LEVELS, nextTutorial } from './tutorials.js'
+import { TUTORIALS, LEVELS, nextTutorial, tutorialFor } from './tutorials.js'
+import GuideButton from './GuideButton.jsx'
 import { EXPLORE } from '../filters.js'
 
 const SUGG = {
@@ -228,7 +229,7 @@ describe('Filtrar la red', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
     expect(await screen.findByRole('heading', { name: /Paso 4 de 4\s*Historial/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }))
-    expect(await screen.findByText('Filtrar la red: hecho.')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Siguiente: Página de una licitación' })).toBeInTheDocument()
     el.remove(); body.remove()
   })
 
@@ -250,7 +251,7 @@ describe('Perfil › Guía y tutoriales', () => {
     api.getGuide.mockResolvedValue({ state: { welcome: 'started', done: { filtros: '2026-12-01', 'varios-filtros': '2026-12-02' } } })
     render(<GuideProvider><Host initial={{ page: 'account' }} /><GuidePage /></GuideProvider>)
     expect(await screen.findByText('Recorrido de bienvenida')).toBeInTheDocument()
-    expect(screen.getByText('2 de 7')).toBeInTheDocument()
+    expect(screen.getByText('2 de 10')).toBeInTheDocument()
     // Empezar and Red are open; Filtros, all done, starts folded.
     const filtros = screen.getByRole('button', { name: /Filtros/ })
     expect(filtros).toHaveAttribute('aria-expanded', 'false')
@@ -303,5 +304,62 @@ describe('definitions', () => {
       expect(screen.getByText(DEMOS[id].caption)).toBeInTheDocument()
       unmount()
     }
+  })
+  it('a minidemo with a compact version draws it when asked, with its own description', () => {
+    const ids = Object.keys(DEMOS).filter((id) => DEMOS[id].compact)
+    expect(ids).toEqual(expect.arrayContaining(['M8', 'M9', 'M10']))
+    for (const id of ids) {
+      const { container, unmount } = render(<Demo id={id} paused compact />)
+      expect(screen.getByRole('img', { name: DEMOS[id].compact.label })).toBeInTheDocument()
+      expect(container.querySelector('.gd-compact')).toBeTruthy()
+      expect(screen.getByText(DEMOS[id].caption)).toBeInTheDocument()
+      unmount()
+    }
+  })
+  it('the profile tutorials open the page from a result, or the reader\'s own company', () => {
+    const emp = TUTORIALS.find((t) => t.id === 'empresa').steps[0]
+    const c = { page: 'search', suggestions: SUGG }
+    expect(emp.done(c)).toBe(false)
+    expect(emp.done({ ...c, page: 'empresa' })).toBe(true)
+    expect(emp.canDoIt(c)).toBe(true)
+    expect(emp.doItLabel(c)).toBe('Ver la ficha de LIMPIEZAS ACME SL')
+    emp.doIt(c)
+    expect(window.location.hash).toBe('#/empresa/B11111111')
+    expect(TUTORIALS.find((t) => t.id === 'organo').steps[0].stage({ page: 'organo' })).toBe('here')
+  })
+})
+
+describe('the header «?»', () => {
+  const box = (html) => {
+    const el = document.createElement('div')
+    el.innerHTML = html
+    for (const x of [el, ...el.querySelectorAll('*')]) x.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 30, bottom: 30, right: 100 })
+    document.body.appendChild(el)
+    return el
+  }
+  it('picks the tutorial for the page and what is open on it', () => {
+    const c = { page: 'search', filters: EXPLORE, filtersOpen: false, saveSearchOpen: false }
+    expect(tutorialFor(c)).toBe('primeros-pasos')
+    expect(tutorialFor({ ...c, filtersOpen: true })).toBe('filtros')
+    expect(tutorialFor({ ...c, filtersOpen: true, filters: { ...EXPLORE, groups: [...EXPLORE.groups, ...EXPLORE.groups] } })).toBe('varios-filtros')
+    expect(tutorialFor({ ...c, saveSearchOpen: true })).toBe('avisos')
+    expect(tutorialFor({ ...c, page: 'red' })).toBe('red')
+    const panel = box('<div class="ws-panel">x</div>')
+    expect(tutorialFor({ ...c, page: 'red' })).toBe('red-filtros')
+    panel.remove()
+    expect(tutorialFor({ ...c, page: 'organo' })).toBe('organo')
+    expect(tutorialFor({ ...c, page: 'empresa' })).toBe('empresa')
+    expect(tutorialFor({ ...c, page: 'licitacion' })).toBe('licitacion')
+    expect(tutorialFor({ ...c, page: 'account' })).toBeNull()
+  })
+
+  it('starts that tutorial, ends a running one, and opens the guide where none fits', async () => {
+    render(<GuideProvider><Host initial={{ filtersOpen: true }} /><GuideButton /></GuideProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Tutorial: Filtros' }))
+    const stop = await screen.findByRole('button', { name: 'Terminar el tutorial' })
+    fireEvent.click(stop)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Terminar el tutorial' })).toBeNull())
+    act(() => setApp((c) => ({ ...c, page: 'account', filtersOpen: false })))
+    expect(await screen.findByRole('link', { name: 'Guía y tutoriales' })).toHaveAttribute('href', '#/cuenta/guia')
   })
 })

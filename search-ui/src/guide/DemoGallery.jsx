@@ -2,7 +2,7 @@
 // demos.html). Dev only: not part of the app's build, no backend, no sign-in. Edits to demos.jsx and
 // guide.css show at once (hot reload).
 import { useState } from 'react'
-import Demo, { DEMOS } from './demos.jsx'
+import Demo, { COMPACT_BELOW, DEMOS } from './demos.jsx'
 import Select from '../components/Select.jsx'
 import { TUTORIALS } from './tutorials.js'
 
@@ -14,20 +14,29 @@ function Row({ id, query, width }) {
   const d = DEMOS[id]
   const [scrub, setScrub] = useState(false)
   const [at, setAt] = useState(0)
+  const [compact, setCompact] = useState(null)   // null: as the width chooses
+  const T = (compact ?? width < COMPACT_BELOW) && d.compact ? d.compact.T : d.T
   return (
     <section className="dg-row">
-      <div style={{ width }}><Demo id={id} query={query} at={scrub ? at : null} /></div>
+      <div style={{ width }}><Demo id={id} query={query} at={scrub ? Math.min(at, T) : null} compact={compact} /></div>
       <div className="dg-info">
         <h2>{id} · {d.caption}</h2>
         <p className="dg-label">{d.label}</p>
         <p className="dg-where">{WHERE[id].join(' · ') || 'Sin usar'}</p>
+        {d.compact && (
+          <span className="dg-scrub">Versión
+            <Select label="Versión" size="sm" value={compact == null ? 'auto' : compact ? 'compact' : 'full'}
+              onChange={(v) => setCompact(v === 'auto' ? null : v === 'compact')}
+              options={[['auto', `Según el ancho (compacta bajo ${COMPACT_BELOW} px)`], ['full', 'Completa'], ['compact', 'Compacta']]} />
+          </span>
+        )}
         <label className="dg-scrub">
           <input type="checkbox" checked={scrub} onChange={(e) => setScrub(e.target.checked)} /> Fotograma a fotograma
         </label>
         {scrub && (
           <label className="dg-time">
-            <input type="range" min={0} max={d.T} step={0.05} value={at} onChange={(e) => setAt(Number(e.target.value))} />
-            <code>{at.toFixed(2)} s / {d.T} s</code>
+            <input type="range" min={0} max={T} step={0.05} value={Math.min(at, T)} onChange={(e) => setAt(Number(e.target.value))} />
+            <code>{Math.min(at, T).toFixed(2)} s / {T} s</code>
           </label>
         )}
         <p className="dg-src">Código: <code>src/guide/demos.jsx</code> → <code>function {id}</code> · estilos <code>.gd-*</code> en <code>guide.css</code></p>

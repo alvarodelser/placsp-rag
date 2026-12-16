@@ -13,6 +13,8 @@ from neo4j.exceptions import ClientError
 
 import graph_filter as gf
 import graph_shape as shape
+import profile_shape as pshape
+import structure_shape as sshape
 import nl_filter
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
@@ -272,7 +274,7 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
                   sort: Annotated[str, Query(pattern="^(recent|amount|count)$")] = "recent",
                   bidders: Annotated[str, Query(max_length=10, description="all: every company that took part; "
                                                 "winners: who won. true/false (1/0) still mean all/winners")] = "winners",
-                  view: Annotated[str, Query(pattern="^(contracts|orgs)$")] = "contracts",
+                  view: Annotated[str, Query(pattern="^(contracts|orgs|structure)$")] = "contracts",
                   filter: Annotated[str | None, Query(max_length=4000, description="graph_filter spec as JSON: which contracts")] = None):
     """A node and what it touches, ready to draw, on a budget: a page of `limit` items after `offset`.
 
@@ -282,14 +284,24 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     company: a page of the contracts it won or bid on, their authorities and the other companies that won
     (or took part): its competitors and partners. The company itself always stays.
     Every contract node carries n_bidders (companies that took part) and n_hidden_bidders (those not drawn).
+    view=structure (authority, company): the public registers' links instead (structure_shape.draw):
+    PART_OF up the chain and down to the órganos that depend on it, SAME_ENTITY_AS, SAME_NIF_AS; `items` is
+    the dial's order; the filter and paging do not apply (the first `limit` dependants).
     view=orgs (authority, company): no contracts, the counterparts instead (companies of an authority,
     authorities of a company), each joined by one DEALT edge authority -> company with {contracts, won,
     amount, last}; with bidders=winners only counterparts with a win.
     sort: recent (latest first), amount (largest first), count (most contracts shared; orgs view only, else
     recent). `filter` (graph_filter) restricts which contracts count.
     meta: total, shown, offset, sort, view, bidders and truncated (more after this page)."""
-    if view == "orgs" and kind == "contract":
-        raise HTTPException(422, "La vista de organizaciones solo existe para órganos y empresas")
+    if view in ("orgs", "structure") and kind == "contract":
+        raise HTTPException(422, "Esta vista solo existe para órganos y empresas")
+    if view == "structure":                           # the registers' links, not contracts: no filter, no pages
+        st = read_structure(kind, id, limit)
+        g = shape.Graph()
+        center, items = sshape.draw(g, st)
+        return g.out(center, kind=kind, id=id, view=view, filtered=False, offset=0, sort=sort, bidders="winners",
+                     total=len(items), shown=len(items), truncated=False, items=items, register=st.get("register"),
+                     children_total=st.get("children_total", 0))
     try:
         mode = shape.bidders_mode(bidders)
     except ValueError:
@@ -421,12 +433,137 @@ def details(kind: str = Query(..., pattern="^(contract|authority|company)$"),
         return {"kind": "authority", "id": au.get("id"), "name": au.get("name"), "org_top_level": au.get("org_top_level"),
                 "contracts": r["contracts"], "budget": r["budget"], "awarded": r["awarded"],
                 "first": r["first"], "last": r["last"], "n_companies": len(companies),
-                "top_companies": shape.top(companies), "cpv": shape.cpv_divisions(r["cpv"])}
+                "top_companies": shape.top(companies), "cpv": shape.cpv_divisions(r["cpv"]),
+                "register": sshape.register(au)}
     co, authorities = r["co"], [a for a in r["authorities"] if a]
     return {"kind": "company", "id": co.get("nif"), "name": co.get("canonical_name") or co.get("nif"), "is_ute": co.get("is_ute"),
             "won": r["won"], "lots_won": r["lots_won"], "took_part": r["took_part"], "awarded": r["awarded"],
             "first": r["first"], "last": r["last"], "n_authorities": len(authorities),
-            "top_authorities": shape.top(authorities), "cpv": shape.cpv_divisions(r["cpv"])}
+            "top_authorities": shape.top(authorities), "cpv": shape.cpv_divisions(r["cpv"]),
+            "register": sshape.register(co)}
+
+
+# ── Profile pages: an órgano (#/organo/<id>) and an empresa (#/empresa/<nif>) ──────────────────────────────
+# One row per lot of the authority's contracts; profile_shape adds them up.
+_PROFILE_AUTHORITY = """
+MATCH (au:Authority {id: $id})
+OPTIONAL MATCH (au)-[:TENDERED]->(ct:Contract)-[:HAS_LOT]->(lo:Lot)
+OPTIONAL MATCH (co:Company)-[w:WON]->(lo)
+WITH au, ct, lo, collect(CASE WHEN co IS NULL THEN null
+                         ELSE {nif: co.nif, name: coalesce(co.canonical_name, w.name_display, co.nif), amount: w.amount} END) AS winners
+RETURN au {.*} AS au, ct.syndication_id AS sid, ct.procedure_code AS procedure_code, lo.lot_key AS lot_key,
+       lo.n_bids AS n_bids, lo.sme_awarded AS sme_awarded, winners,
+       CASE WHEN lo IS NULL THEN [] ELSE [(lo)-[:CLASSIFIED_AS]->(cp:Cpv) | cp.code] END AS cpv
+"""
+# The same, over the órgano and every órgano that depends on it (PART_OF, from the public registers): each
+# contract has one órgano, so the union counts nothing twice. `by` names the one that tendered it.
+_PROFILE_AUTHORITY_TREE = """
+MATCH (root:Authority {id: $id})
+OPTIONAL MATCH (d:Authority)-[:PART_OF*1..12]->(root)
+WITH root, [root] + collect(DISTINCT d) AS aus
+UNWIND aus AS au
+OPTIONAL MATCH (au)-[:TENDERED]->(ct:Contract)-[:HAS_LOT]->(lo:Lot)
+OPTIONAL MATCH (co:Company)-[w:WON]->(lo)
+WITH root, au, ct, lo, collect(CASE WHEN co IS NULL THEN null
+                         ELSE {nif: co.nif, name: coalesce(co.canonical_name, w.name_display, co.nif), amount: w.amount} END) AS winners
+RETURN root {.*} AS au, au.id AS by, ct.syndication_id AS sid, ct.procedure_code AS procedure_code, lo.lot_key AS lot_key,
+       lo.n_bids AS n_bids, lo.sme_awarded AS sme_awarded, winners,
+       CASE WHEN lo IS NULL THEN [] ELSE [(lo)-[:CLASSIFIED_AS]->(cp:Cpv) | cp.code] END AS cpv
+"""
+# One row per (contract, lot) the company won or bid on; a bid on a whole contract has no lot.
+_PROFILE_COMPANY = """
+MATCH (co:Company {nif: $id})
+CALL {
+  WITH co MATCH (co)-[r:WON|BID_ON]->(lo:Lot)<-[:HAS_LOT]-(ct:Contract)
+  RETURN ct, lo.lot_key AS lot_key, (type(r) = 'WON' OR r.outcome = 'won') AS won,
+         CASE WHEN type(r) = 'WON' THEN r.amount END AS amount, CASE WHEN type(r) = 'WON' THEN r.name_display END AS name,
+         [(lo)-[:CLASSIFIED_AS]->(cp:Cpv) | cp.code] AS cpv
+  UNION ALL
+  WITH co MATCH (co)-[r:BID_ON]->(ct:Contract)
+  RETURN ct, null AS lot_key, r.outcome = 'won' AS won, null AS amount, null AS name,
+         [(ct)-[:HAS_LOT]->(:Lot)-[:CLASSIFIED_AS]->(cp:Cpv) | cp.code] AS cpv
+}
+OPTIONAL MATCH (au:Authority)-[:TENDERED]->(ct)
+RETURN co {.*} AS co, ct.syndication_id AS sid, ct.title AS title, coalesce(ct.award_date, ct.publication_date) AS date,
+       au.id AS authority_id, au.name AS authority_name, lot_key, won, amount, name, cpv,
+       ct.category AS channel, au.root_name AS admin
+"""
+# Head to head: each lot (or whole contract) both took part in, and who won it.
+_RIVALS_BIDS = """
+MATCH (co:Company {nif: $id})-[r1:WON|BID_ON]->(x)<-[r2:WON|BID_ON]-(o:Company)
+WHERE o <> co AND (x:Lot OR x:Contract)
+WITH o, x, max(CASE WHEN type(r1) = 'WON' OR r1.outcome = 'won' THEN 1 ELSE 0 END) AS me_won,
+     max(CASE WHEN type(r2) = 'WON' OR r2.outcome = 'won' THEN 1 ELSE 0 END) AS they_won
+RETURN o.nif AS nif, o.canonical_name AS name, o.is_ute AS is_ute, me_won, they_won
+"""
+# Who wins lots under the same CPV codes: codes in common, lots won there and their amount.
+_RIVALS_CPV = """
+MATCH (co:Company {nif: $id})-[:WON]->(:Lot)-[:CLASSIFIED_AS]->(cp:Cpv)
+WITH co, collect(DISTINCT cp) AS mine
+UNWIND mine AS cp
+MATCH (cp)<-[:CLASSIFIED_AS]-(lo:Lot)<-[w:WON]-(o:Company)
+WHERE o <> co
+WITH o, count(DISTINCT cp) AS shared, count(DISTINCT lo) AS lots, sum(w.amount) AS amount
+ORDER BY shared DESC, lots DESC LIMIT $limit
+RETURN o.nif AS id, o.canonical_name AS name, o.is_ute AS is_ute, shared, lots, amount
+"""
+RIVALS_MAX = 50
+
+
+def _read(q: str, **params) -> list[dict]:
+    try:
+        with read_session() as s:
+            return [dict(r) for r in s.run(CypherQuery(q, timeout=QUERY_TIMEOUT_S), **params)]
+    except HTTPException:
+        raise
+    except ClientError as e:
+        raise _client_error(e) from e
+    except Exception as e:  # noqa: BLE001 — a timeout or a driver error
+        raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
+
+
+@router.get("/profile")
+def profile(kind: str = Query(..., pattern="^(authority|company)$"),
+            id: str = Query(..., min_length=1, max_length=300),
+            scope: Annotated[str, Query(pattern="^(self|tree)$", description="authority: tree adds the órganos that depend on it")] = "self"):
+    """What an órgano's or an empresa's page shows, over everything the graph holds of it.
+    authority: KPIs (contracts awarded, amount, companies), the companies it awards to, CPV sectors
+    (sunburst) and how it awards (procedure, offers per lot, pymes). company: KPIs (contracts won, amount,
+    contracts it took part in, authorities), its authorities, the CPV sectors it wins in (with, when bids
+    are known, how many it took part in there), its contracts won and not won, and the encargos a medios
+    propios among them. scope=tree (authority): over the órgano and those that depend on it. See profile_shape."""
+    if kind == "authority":
+        tree = scope == "tree"
+        rows = _read(_PROFILE_AUTHORITY_TREE if tree else _PROFILE_AUTHORITY, id=id)
+        if not rows:
+            raise HTTPException(404, "Órgano no encontrado en el grafo")
+        return pshape.authority_profile(rows[0]["au"], [r for r in rows if r["lot_key"]], tree=tree)
+    rows = _read(_PROFILE_COMPANY, id=id)
+    if not rows:   # a company with nothing won or bid (or none at all)
+        rows = [{"co": r["co"], "sid": None} for r in _read("MATCH (co:Company {nif: $id}) RETURN co {.*} AS co", id=id)]
+    if not rows:
+        raise HTTPException(404, "Empresa no encontrada en el grafo")
+    for r in rows:
+        r["date"] = shape.iso(r.get("date"))
+    return pshape.company_profile(rows[0]["co"], [r for r in rows if r["sid"]])
+
+
+@router.get("/profile/rivals")
+def rivals(id: str = Query(..., min_length=1, max_length=300),
+           by: str = Query("bids", pattern="^(bids|cpv)$")):
+    """A company's competitors. bids: those it met in the same lots (award resolutions), with who won each;
+    cpv: those that win lots under the same CPV codes. (By similar contracts: /api/profile/company/<nif>/similar.)"""
+    if by == "bids":
+        return {"by": by, "rivals": pshape.rivals_by_bids(_read(_RIVALS_BIDS, id=id))[:RIVALS_MAX]}
+    return {"by": by, "rivals": _read(_RIVALS_CPV, id=id, limit=RIVALS_MAX)}
+
+
+def company_contract_ids(nif: str, limit: int = 15) -> list[str]:
+    """The syndication_ids of the contracts a company won most recently, for the similar-contracts rivals."""
+    q = """MATCH (:Company {nif: $id})-[:WON]->(:Lot)<-[:HAS_LOT]-(ct:Contract)
+           WITH DISTINCT ct ORDER BY coalesce(ct.award_date, ct.publication_date) DESC LIMIT $limit
+           RETURN ct.syndication_id AS sid"""
+    return [r["sid"] for r in _read(q, id=nif, limit=limit)]
 
 
 def _bidders(g, s, sids, mode, keep=None, lots_as_nodes=False):
@@ -769,3 +906,75 @@ def get_similar_companies(nif: str, limit: int = Query(10, ge=1, le=50)):
             "nif": nif,
             "similar_companies": results
         }
+
+
+# ── Structure: the public registers (DIR3, INVENTE) in the graph — structure_shape.py ──
+_STRUCTURE_AUTHORITY = """
+MATCH (au:Authority {id: $id})
+CALL {
+  WITH au
+  OPTIONAL MATCH (au)-[:PART_OF*1..12]->(x:Authority)
+  RETURN collect(DISTINCT CASE WHEN x IS NULL THEN null ELSE {id: x.id, dir3: x.dir3} END) AS chain
+}
+CALL {
+  WITH au
+  OPTIONAL MATCH (au)-[p:PART_OF]->(x:Authority)
+  RETURN collect(CASE WHEN x IS NULL THEN null ELSE {id: x.id, name: x.name, via: p.via, level: x.level,
+                 entity_type: x.entity_type, contracts: COUNT { (x)-[:TENDERED]->() }} END) AS parents
+}
+CALL {
+  WITH au
+  OPTIONAL MATCH (ch:Authority)-[p:PART_OF]->(au)
+  WITH ch, p, CASE WHEN ch IS NULL THEN 0 ELSE COUNT { (ch)-[:TENDERED]->() } END AS n
+  ORDER BY n DESC
+  WITH collect(CASE WHEN ch IS NULL THEN null ELSE {id: ch.id, name: ch.name, via: p.via, level: ch.level,
+               entity_type: ch.entity_type, contracts: n} END) AS kids
+  RETURN kids[0..$limit] AS children, size(kids) AS children_total
+}
+CALL {
+  WITH au
+  OPTIONAL MATCH (co:Company)-[s:SAME_ENTITY_AS]->(au)
+  RETURN collect(CASE WHEN co IS NULL THEN null ELSE {nif: co.nif, name: coalesce(co.canonical_name, co.nif),
+                 via: s.via, is_ute: co.is_ute, won: COUNT { (co)-[:WON]->() }} END) AS same_entity
+}
+RETURN au {.*} AS au, chain, parents, children, children_total, same_entity
+"""
+_STRUCTURE_COMPANY = """
+MATCH (co:Company {nif: $id})
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[s:SAME_ENTITY_AS]->(au:Authority)
+  RETURN collect(CASE WHEN au IS NULL THEN null ELSE {id: au.id, name: au.name, via: s.via, level: au.level,
+                 entity_type: au.entity_type, contracts: COUNT { (au)-[:TENDERED]->() }} END) AS same_entity
+}
+CALL {
+  WITH co
+  OPTIONAL MATCH (co)-[:SAME_NIF_AS*1..2]-(o:Company)
+  WHERE o <> co
+  RETURN collect(DISTINCT CASE WHEN o IS NULL THEN null ELSE {nif: o.nif, name: coalesce(o.canonical_name, o.nif),
+                 is_ute: o.is_ute, won: COUNT { (o)-[:WON]->() }} END) AS same_nif
+}
+RETURN co {.*} AS co, same_entity, same_nif
+"""
+
+
+def read_structure(kind: str, id: str, limit: int = 50) -> dict:
+    """An órgano's or an empresa's place among the others (structure_shape.py); 404 when not in the graph."""
+    rows = _read(_STRUCTURE_AUTHORITY if kind == "authority" else _STRUCTURE_COMPANY, id=id, limit=limit)
+    if not rows:
+        raise HTTPException(404, ("Authority" if kind == "authority" else "Company") + " not in the graph")
+    return (sshape.authority_structure if kind == "authority" else sshape.company_structure)(rows[0])
+
+
+@router.get("/structure")
+def structure(kind: str = Query(..., pattern="^(authority|company)$"),
+              id: str = Query(..., min_length=1, max_length=300),
+              limit: Annotated[int, Query(ge=1, le=500, description="most órganos that depend on it")] = 50):
+    """What the public registers say about an órgano or an empresa, and the órganos and empresas they tie it to.
+    authority: register {dir3, official_name, level, entity_type, root_dir3, root_name, invente, invente_type,
+    dir3_scope}, ancestors (DIR3 chain, root first: {dir3, name, id when an órgano in the graph}), parents
+    (PART_OF out), children (PART_OF in, by contracts, at most `limit`; children_total all of them), each
+    {id, name, via, level, entity_type, contracts}, and same_entity: the empresas it also is {nif, name, won}.
+    company: register {invente, invente_type}, same_entity: the órganos it also is {id, name, contracts}, and
+    same_nif: the same NIF written another way {nif, name, won}. `won` counts lots won."""
+    return read_structure(kind, id, limit)

@@ -56,10 +56,10 @@ describe('LicitacionPage', () => {
   it('reads like the pilot: head, then tabs, with everything stored', async () => {
     render(<LicitacionPage id={SID} />)
     expect(await screen.findByRole('heading', { name: 'Limpieza de colegios' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Ayto. Soria' })).toHaveAttribute('href', '#/red/authority/A1')
+    expect(screen.getByRole('link', { name: 'Ayto. Soria' })).toHaveAttribute('href', '#/organo/A1')
     expect(screen.getByRole('link', { name: 'Ver en la red' })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent(SID)}`)
     // Resumen: the award, the timeline
-    expect(screen.getByText('Limpiezas SL').closest('a')).toHaveAttribute('href', '#/red/company/B123')
+    expect(screen.getByText('Limpiezas SL').closest('a')).toHaveAttribute('href', '#/empresa/B123')
     expect(screen.getByText('3 empresas participaron')).toBeInTheDocument()
     expect(screen.getByText('Pendiente de adjudicacion')).toBeInTheDocument()
     // the timeline's steps: done, then the award still to come
