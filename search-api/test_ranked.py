@@ -95,3 +95,19 @@ def test_a_term_with_a_chosen_order_goes_in_that_order(api, monkeypatch):
     r = client.get("/api/search", params={**params, "sort": "publication_date desc"}).json()
     assert r["ranked"]
     assert [h["_id"] for h in r["results"]] == ["d3", "d2", "d1"]  # newest first, the score breaking the tie
+
+
+def test_fast_path_scores_are_fractions(api, monkeypatch):
+    """BM25 relative to the query's best hit (fetched when paging past it); nearVector 1 − distance."""
+    import search_api
+    seen = []
+    monkeypatch.setattr(search_api, "_get", lambda *a, **kw: (seen.append(a), ([{"_score": 8.0}], None))[1])
+    hits = [{"_score": 4.0}, {"_score": 2.0}]
+    search_api._as_fraction(hits, "bm25: {}", None, 10)
+    assert [h["_score"] for h in hits] == [0.5, 0.25] and seen[0][2:4] == (1, 0)
+    first = [{"_score": 5.0}, {"_score": 1.0}]
+    search_api._as_fraction(first, "bm25: {}", None, 0)
+    assert [h["_score"] for h in first] == [1.0, 0.2] and len(seen) == 1
+    vec = [{"_score": None, "_distance": 0.25}]
+    search_api._as_fraction(vec, "nearVector: {}", None, 0)
+    assert vec[0]["_score"] == 0.75

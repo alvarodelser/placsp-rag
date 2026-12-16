@@ -169,12 +169,12 @@ describe('FilterWorkspace', () => {
   it('shows each view only its own tabs', () => {
     const { unmount } = render(<Host />)
     const names = () => screen.getAllByRole('button').filter((b) => b.classList.contains('ws-cat')).map((b) => b.querySelector('span').textContent)
-    expect(names()).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación', 'Presentación',
-      'Presupuesto', 'Estado', 'Resultado', 'Tipo', 'Procedimiento', 'Última actualización'])
+    expect(names()).toEqual(['Estado', 'Presupuesto', 'CPV', 'Publicación', 'Presentación', 'Última actualización', 'Adjudicación',
+      'Órgano de contratación', 'Ubicación', 'Resultado', 'Empresa', 'Tipo', 'Procedimiento'])
     unmount()
     render(<Host mode="graph" footer={<div />} initialTab="status" />)
-    expect(names()).toEqual(['CPV', 'Ubicación', 'Órgano de contratación', 'Empresa', 'Publicación', 'Adjudicación',
-      'Presupuesto', 'Tipo', 'Procedimiento', 'Avanzado'])
+    expect(names()).toEqual(['Presupuesto', 'CPV', 'Publicación', 'Adjudicación', 'Órgano de contratación', 'Ubicación',
+      'Empresa', 'Tipo', 'Procedimiento', 'Avanzado'])
     expect(screen.getByRole('button', { name: /^CPV/ })).toHaveClass('on')   // a tab the view lacks opens CPV
   })
 
@@ -182,7 +182,7 @@ describe('FilterWorkspace', () => {
     let last
     const initial = { ...EMPTY, groups: [{ ...EMPTY_GROUP, status: ['PUB', 'ADJ'] }] }
     render(<Host initial={initial} spy={(s) => { last = s }} />)
-    for (const tab of [/^Adjudicación/, /^Resultado/, /^Presentación/, /^Última actualización/]) {
+    for (const tab of [/^Adjudicación/, /^Resultado/, /^Presentación/, /^Última actualización/, /^Empresa/]) {
       expect(screen.getByRole('button', { name: tab })).toHaveClass('na')
     }
     fireEvent.click(screen.getByRole('button', { name: /^Adjudicación/ }))

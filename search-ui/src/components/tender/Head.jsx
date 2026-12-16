@@ -7,10 +7,11 @@ import Tip from './Tip.jsx'
 
 // `kicker`: the tag; `code`: the expediente; `ids`: [label, value] on hover over the title;
 // `authority`: {name, href?, onClick?}; `money`: [label, amount], the first is the headline;
-// `period`: see Period; `actions`: on the period line's right.
-export default function TenderHead({ kicker, code, title, fullName, ids, authority, money: figures, period, actions }) {
+// `period`: see Period; `actions`: on the period line's right; `side`: buttons in a column down the head's
+// right edge, as on a search result card (Original, Guardar).
+export default function TenderHead({ kicker, code, title, fullName, ids, authority, money: figures, period, actions, side }) {
   const idRows = (ids || []).filter(([, v]) => v)
-  return (
+  const head = (
     <div className="tv-head">
       <div className={`tv-title${idRows.length ? ' hp' : ''}`} tabIndex={idRows.length ? 0 : undefined}>
         {(kicker || code) && <div className="tv-kicker">{kicker && <span className="chip">{kicker}</span>}{code && <span className="mono">{code}</span>}</div>}
@@ -33,6 +34,8 @@ export default function TenderHead({ kicker, code, title, fullName, ids, authori
       <Period {...period} actions={actions} />
     </div>
   )
+  if (!side) return head
+  return <div className="tv-headwrap">{head}<div className="card-side tv-side">{side}</div></div>
 }
 
 // The headline figure, and every figure the record has on hover, each with what it means.

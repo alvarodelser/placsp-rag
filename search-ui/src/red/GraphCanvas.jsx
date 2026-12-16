@@ -42,7 +42,7 @@ const GAP = 16, MIN_R = 95, MAX_R = 250, RING = 46, BEYOND = 105, SECTOR = Math.
 const LOT_R = 22                    // a contract's lots: this far out from its edge
 const LINE = 0.85                   // lines are drawn a little thinner than the legend's
 const MIN_PX = 1                    // and never thinner than this on screen
-const BASE = { won: 0.75, PARTICIPATED: 0.6, DEALT: 0.6, MORE: 0.8 }   // a link's resting opacity
+const BASE = 0.9                    // a link's resting opacity, the same for all
 const DIM = 0.2, DIM_PATH = 0.75    // pointing at a node: what is not linked to it, and the path explored
 const PILL_H = 16, PILL_FONT = 9.5
 const NO_DASH = []
@@ -312,7 +312,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const on = ref && (a === ref || b === ref)
       const onPath = path.edges.has(l.key)
       const chosen = selEdge === l.key
-      const base = BASE[l.outcome === 'won' ? 'won' : l.rel] ?? 0.55
+      const base = BASE
       ctx.globalAlpha = chosen || on ? 0.95 : focus ? (onPath ? DIM_PATH : 0.07) : onPath ? 0.9 : base
       ctx.strokeStyle = chosen || onPath ? INK : ls.color
       ctx.lineWidth = Math.max(MIN_PX / k, (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk)
@@ -575,18 +575,25 @@ function outline(ctx, n, x, y, r) {
   } else ctx.arc(x, y, r, 0, Math.PI * 2)
 }
 
-// A "+N" capsule: white, a dashed rim and its text in the colour of what it holds.
+// A "+N" capsule: a pale tint of the colour of what it holds, a dashed rim and its text in that colour.
 function pill(ctx, n, x, y, sc, k) {
   const color = KIND[n.of]?.color || INK, w = (n.w / 2) * sc, h = (PILL_H / 2) * sc
   ctx.beginPath()
   ctx.roundRect ? ctx.roundRect(x - w, y - h, 2 * w, 2 * h, h) : ctx.rect(x - w, y - h, 2 * w, 2 * h)
-  ctx.fillStyle = '#fff'; ctx.fill()
+  ctx.fillStyle = tint(color); ctx.fill()
   ctx.setLineDash([3 / Math.sqrt(k), 2 / Math.sqrt(k)]); ctx.lineWidth = 1.3 / Math.sqrt(k); ctx.strokeStyle = color; ctx.stroke()
   ctx.setLineDash(NO_DASH)
   if (sc < 0.4) return
   ctx.font = `600 ${PILL_FONT * sc}px ${SANS}`; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   ctx.fillText(n.name, x, y + 0.5)
   ctx.textBaseline = 'alphabetic'
+}
+// `hex` mixed with white (opaque, so the lines under a capsule do not show through it).
+export function tint(hex, a = 0.12) {
+  const n = parseInt(String(hex).replace('#', ''), 16)
+  if (Number.isNaN(n)) return '#fff'
+  const mix = (c) => Math.round(255 + (c - 255) * a)
+  return `rgb(${mix((n >> 16) & 255)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`
 }
 const pillWidth = (t) => (t || '').length * PILL_FONT * 0.56 + 14
 

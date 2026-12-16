@@ -11,25 +11,24 @@ export const KIND = {
   lot: { es: 'Lote', plural: 'Lotes', color: '#c3cad5', shape: 'diamond' },
 }
 
-// Links carry no colour, only weight and stroke: the nodes are what is coloured. An award is a dark solid
-// line; a bid that did not win a lighter dashed one; what only holds the picture together (an authority's
-// contract, a contract's lot) thin and light. In the organizations view an authority and a company share
-// one DEALT link, thicker the more contracts, solid when the company won one and dashed when it never did.
-// A "+N" cluster hangs from its node by a dotted line.
-const DARK = '#475569', GREY = '#94a3b8', LIGHT = '#cbd5e1'
+// Links carry no colour, and all look alike: one light grey line, the same weight. Only what was not won
+// (a bid that lost, was excluded or has no known outcome; in the organizations view a pair that never won a
+// contract) is dashed. The organizations view's DEALT link is thicker the more contracts the pair shares. A
+// "+N" cluster hangs from its node by a dotted line.
+const LIGHT = '#cbd5e1', W = 1.4
 const DASH = [5, 4]
 export const OUTCOME = {
-  won: { es: 'Adjudicataria', color: DARK, width: 1.6 },
-  lost: { es: 'No adjudicataria', color: GREY, width: 1.6, dash: DASH },
-  excluded: { es: 'Excluida', color: GREY, width: 1.6, dash: DASH },
-  unknown: { es: 'Resultado desconocido', color: GREY, width: 1.6, dash: DASH },
+  won: { es: 'Adjudicataria', color: LIGHT, width: W },
+  lost: { es: 'No adjudicataria', color: LIGHT, width: W, dash: DASH },
+  excluded: { es: 'Excluida', color: LIGHT, width: W, dash: DASH },
+  unknown: { es: 'Resultado desconocido', color: LIGHT, width: W, dash: DASH },
 }
-export const LINK = { color: LIGHT, width: 1.4 }   // tendered, has-lot
-export const dealtWidth = (contracts) => Math.min(7, 1.4 + 0.8 * Math.log2(1 + (contracts || 1)))
+export const LINK = { color: LIGHT, width: W }   // tendered, has-lot
+export const dealtWidth = (contracts) => Math.min(7, W + 0.8 * Math.log2(1 + (contracts || 1)))
 export function linkStyle(e) {
   if (e.rel === 'PARTICIPATED') return OUTCOME[e.outcome] || OUTCOME.unknown
-  if (e.rel === 'DEALT') return e.won > 0 ? { color: DARK, width: dealtWidth(e.contracts) } : { color: GREY, width: dealtWidth(e.contracts), dash: DASH }
-  if (e.rel === 'MORE') return { color: GREY, width: 1.4, dash: [1.5, 3] }
+  if (e.rel === 'DEALT') return e.won > 0 ? { color: LIGHT, width: dealtWidth(e.contracts) } : { color: LIGHT, width: dealtWidth(e.contracts), dash: DASH }
+  if (e.rel === 'MORE') return { color: LIGHT, width: W, dash: [1.5, 3] }
   return LINK
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { licitacionHref, statusLabel, docName } from './facts.js'
+import { licitacionHref, lotNumber, statusLabel, docName } from './facts.js'
 
 vi.mock('../../AuthContext.jsx', () => ({
   useAuth: () => ({ user: { email: 'a@b.es', display_name: 'Ana' }, savedIds: new Set(), toggleSave: () => {}, logout: () => {} }),
@@ -34,6 +34,8 @@ describe('licitación facts', () => {
   it('links by index id, else syndication id', () => {
     expect(licitacionHref({ _id: 'u1' })).toBe('#/licitacion/u1')
     expect(licitacionHref({ syndication_id: 'a/b' })).toBe('#/licitacion/a%2Fb')
+    expect(licitacionHref({ syndication_id: 's1' }, { lote: '3' })).toBe('#/licitacion/s1?tab=lotes&lote=3')
+    expect(lotNumber('https://x/y:3')).toBe('3')
     expect(statusLabel('PUB')).toBe('En plazo')
     expect(docName('https://x/y/pliego%20tecnico.pdf')).toBe('pliego tecnico.pdf')
   })
@@ -42,15 +44,28 @@ describe('licitación facts', () => {
 describe('LicitacionPage', () => {
   beforeEach(() => { window.location.hash = '' })
 
+  it('opens on the lot the address names, as a lot in the Red links to it', async () => {
+    const lots = [{ lot_id: '1', name: 'Norte' }, { lot_id: '2', name: 'Sur' }]
+    globalThis.fetch.mockImplementation(() => Promise.resolve({ ok: true, status: 200,
+      json: () => Promise.resolve({ ...DATA, doc: { ...DATA.doc, lots } }) }))
+    window.location.hash = `#/licitacion/${encodeURIComponent(SID)}?tab=lotes&lote=2`
+    render(<LicitacionPage id={SID} />)
+    expect(await screen.findByRole('heading', { name: /Lote 2/ })).toHaveTextContent('Sur')
+  })
+
   it('reads like the pilot: head, then tabs, with everything stored', async () => {
     render(<LicitacionPage id={SID} />)
     expect(await screen.findByRole('heading', { name: 'Limpieza de colegios' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Ayto. Soria' })).toHaveAttribute('href', '#/red/authority/A1')
-    expect(screen.getByRole('link', { name: /Ver en la red/ })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent(SID)}`)
+    expect(screen.getByRole('link', { name: 'Ver en la red' })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent(SID)}`)
     // Resumen: the award, the timeline
     expect(screen.getByText('Limpiezas SL').closest('a')).toHaveAttribute('href', '#/red/company/B123')
     expect(screen.getByText('3 empresas participaron')).toBeInTheDocument()
     expect(screen.getByText('Pendiente de adjudicacion')).toBeInTheDocument()
+    // the timeline's steps: done, then the award still to come
+    const steps = screen.getByRole('heading', { name: 'Cronología' }).nextElementSibling.querySelectorAll('li')
+    expect([...steps].map((li) => li.className)).toEqual(['done', 'next'])
+    expect(steps[1]).toHaveTextContent('—Adjudicación')
     // nothing that needs the documents read by AI
     expect(screen.queryByText(/Análisis de los documentos/)).toBeNull()
     expect(screen.queryByRole('tab', { name: /Preguntar/ })).toBeNull()

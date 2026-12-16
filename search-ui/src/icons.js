@@ -19,4 +19,6 @@ export {
   History, House, Sparkles, ListFilterPlus, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,
   // Guide (tutorials)
   CircleHelp, Play, MousePointer2, Keyboard,
+  // Email preview (the mail-client frame)
+  Reply, Forward, Star,
 } from 'lucide-react'

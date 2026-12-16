@@ -11,17 +11,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getLicitacion, getSimilar } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
 import { money } from '../../format.js'
-import { ArrowLeft, Bookmark, Network, Trophy } from '../../icons.js'
+import { ArrowLeft, Bookmark, ExternalLink, Network, Trophy } from '../../icons.js'
 import { redHref } from '../../red/model.js'
 import AppHeader from '../AppHeader.jsx'
 import ResultCard from '../ResultCard.jsx'
 import { goSearch } from '../account/route.js'
 import TenderHead, { daysLeft } from '../tender/Head.jsx'
 import Criteria, { sortCriteria } from '../tender/Criteria.jsx'
-import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, Tabs, Timeline } from '../tender/ui.jsx'
+import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, Tabs } from '../tender/ui.jsx'
 import { CpvCodes, CpvList, Money, dmy, nutsLabel, tenderState } from '../tender/codes.jsx'
 import '../tender/tender.css'
-import { docName, statusLabel } from './facts.js'
+import { docName, lotNumber, statusLabel } from './facts.js'
 import { flyToProfile } from '../../flyToProfile.js'
 
 const nif = (s) => (s ? s.replace(/[\s.-]/g, '').toUpperCase() : null)   // as the graph spells it
@@ -29,7 +29,8 @@ const DESC_CUT = 600
 const KIND = { 'Juicio de valor': 'JUDGEMENT', 'Evaluable mediante fórmulas': 'FORMULA' }
 const ROLE = [[/administrativas|PCAP/i, 'PCAP'], [/prescripciones técnicas|PPT/i, 'PPT'], [/adicional/i, 'Adicional']]
 
-const tabOf = () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') || 'resumen'
+const param = (k) => new URLSearchParams(window.location.hash.split('?')[1] || '').get(k)
+const tabOf = () => param('tab') || 'resumen'
 
 // A company, an authority: its page on the network when the graph knows it.
 const Net = ({ kind, id, children }) => (id ? <a href={redHref(kind, id)}>{children}</a> : children)
@@ -87,18 +88,31 @@ function Licitacion({ doc, pliego, award, tab, setTab, saved, onSave }) {
         money={[['Presupuesto base sin IVA', doc.budget_amount], ['Valor estimado', doc.estimated_value],
           ['Importe adjudicado', doc.awarded_amount ?? award?.awarded]]}
         period={period(doc, award)}
-        actions={<>
-          <button type="button" className={`linkish tv-act${saved ? ' on' : ''}`} aria-pressed={saved}
+        side={<>
+          {doc.source_url && (
+            <a className="relgutter ext" href={doc.source_url} target="_blank" rel="noopener noreferrer" title="Abrir el anuncio original en PLACSP">
+              <ExternalLink size={20} />
+              <span>Original</span>
+            </a>
+          )}
+          {doc.syndication_id && (
+            <a className="relgutter red" aria-label="Ver en la red" href={redHref('contract', doc.syndication_id)} title="Ver en la red: quién la adjudica, quién la gana y quién licita">
+              <Network size={20} />
+              <span>Red</span>
+            </a>
+          )}
+          <button type="button" className={`relgutter save${saved ? ' on' : ''}`} aria-pressed={saved}
+            title={saved ? 'En tus licitaciones guardadas: pulsa para quitarla' : 'Guardar en tus licitaciones guardadas'}
             onClick={(e) => { if (!saved) flyToProfile(e.currentTarget, 'licitacion'); onSave() }}>
-            <Bookmark size={14} fill={saved ? 'currentColor' : 'none'} /> {saved ? 'Guardada' : 'Guardar'}
+            <Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
+            <span>{saved ? 'Guardado' : 'Guardar'}</span>
           </button>
-          {doc.syndication_id && <a className="tv-act" href={redHref('contract', doc.syndication_id)}><Network size={14} /> Ver en la red</a>}
         </>} />
 
-      <Tabs items={tabs} value={shown} onChange={setTab} extra={<ExtLink href={doc.source_url}>Ver en PLACSP</ExtLink>} />
+      <Tabs items={tabs} value={shown} onChange={setTab} />
 
       {shown === 'resumen' && <Summary doc={doc} pliego={pliego} award={award} lots={lots} docs={docs} onLots={() => setTab('lotes')} />}
-      {shown === 'lotes' && <Lots lots={lots} pliego={pliego} />}
+      {shown === 'lotes' && <Lots lots={lots} pliego={pliego} first={param('lote')} />}
       {shown === 'documentos' && <Documents docs={docs} />}
       {shown === 'similares' && <Similar id={doc._id} />}
     </>
@@ -123,7 +137,7 @@ function period(doc, award) {
 // The lots, one list from the document's (number, name, amount, CPV) and the graph's (award, offers),
 // matched by number; one implicit lot when neither has any.
 function lotsOf(doc, award) {
-  const num = (k) => String(k ?? '').split(/[#:|/]/).pop()
+  const num = lotNumber
   const graph = (award?.lots || []).filter((l) => l.key)
   const byNum = Object.fromEntries(graph.map((l) => [num(l.key), l]))
   const listed = (doc.lots || []).map((l, i) => ({ number: l.lot_id || String(i + 1), name: l.name, amount: l.amount, cpv: l.cpv, ...pick(byNum[l.lot_id]) }))
@@ -156,6 +170,7 @@ function Summary({ doc, pliego, award, lots, docs, onLots }) {
   const place = [doc.nuts_label || (doc.nuts && nutsLabel(doc.nuts)), doc.city !== doc.nuts_label && doc.city].filter(Boolean).join(' · ')
   return (
     <div className="tv-sum">
+      <Chronology doc={doc} lots={lots} />
       <div className="tv-sum-main">
         <section className="tv-card">
           <h3>Objeto</h3>
@@ -169,7 +184,6 @@ function Summary({ doc, pliego, award, lots, docs, onLots }) {
         </section>
         <Awarded lots={lots} took={award?.n_bidders || doc.n_bids} onLots={onLots} />
         {pliego && <Conditions c={pliego} />}
-        <Chronology doc={doc} lots={lots} />
       </div>
       <aside className="tv-card tv-ficha">
         <h3>Ficha</h3>
@@ -242,27 +256,42 @@ function Conditions({ c }) {
   )
 }
 
-// Publication, each change of state, the deadline and the award, in order and once each.
+// Publication, each change of state, the deadline and the award, in order and once each, as a line of steps
+// (as the guide draws it): what has happened is filled in; the deadline still ahead and an award not yet
+// made are hollow, the award with no date. Just below the tabs, across the Resumen.
 function Chronology({ doc, lots }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const awarded = doc.award_date || lots.map((l) => l.award_date).filter(Boolean).sort()[0]
   const events = [
-    [doc.publication_date, 'Publicación del anuncio'],
+    [doc.publication_date, 'Publicación'],
     ...(doc.status_history || []).filter((x) => x.code && x.date && x.code !== 'PUB').map((x) => [x.date, statusLabel(x.code)]),
-    [doc.submission_deadline, 'Fin del plazo de ofertas'],
-    [doc.award_date || lots.map((l) => l.award_date).filter(Boolean).sort()[0], 'Adjudicación'],
+    [doc.submission_deadline, 'Fin de ofertas'],
+    [awarded, 'Adjudicación'],
   ].filter(([d]) => d).sort(([a], [b]) => String(a).localeCompare(String(b)))
   const seen = new Set()
   const xs = events.filter(([d, e]) => { const k = `${String(d).slice(0, 10)}|${e}`; return !seen.has(k) && seen.add(k) })
+    .map(([d, e]) => ({ date: dmy(d), label: e, done: String(d).slice(0, 10) <= today }))
+  // Still open to offers, or awaiting the award: the award is the step to come.
+  const closed = /adjudic|formaliz|resuel|anulad|desist|renunc|desiert/i.test(`${doc.status_label || ''} ${doc.result_label || ''}`)
+  if (!awarded && !closed && xs.length) xs.push({ date: '—', label: 'Adjudicación', done: false })
   if (!xs.length) return null
   return (
-    <section className="tv-card">
+    <section className="tv-card tv-chrono">
       <h3>Cronología</h3>
-      <Timeline items={xs.map(([d, e]) => ({ date: dmy(d), children: <span>{e}</span> }))} />
+      <ol className="tl-steps">
+        {xs.map((x, i) => (
+          <li key={i} className={x.done ? 'done' : 'next'} title={x.done ? undefined : 'Todavía no'}>
+            <i aria-hidden="true" /><b>{x.date}</b><span>{x.label}</span>
+          </li>
+        ))}
+      </ol>
     </section>
   )
 }
 
-function Lots({ lots, pliego }) {
-  const [i, setI] = useState(0)
+// `first`: the lot to open on (its number), as a link from a lot in the Red gives it.
+function Lots({ lots, pliego, first }) {
+  const [i, setI] = useState(() => Math.max(0, lots.findIndex((x) => first != null && String(x.number) === String(first))))
   const l = lots[Math.min(i, lots.length - 1)]
   const one = lots.length === 1
   const forLot = (x) => one || x.lote == null || String(x.lote) === String(l.number)

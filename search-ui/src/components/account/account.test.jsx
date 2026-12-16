@@ -177,7 +177,7 @@ describe('EmailFormat', () => {
     expect(patches.at(-1)).toEqual({ ...PREFS, links: 'placsp', fields: ['status', 'amount', 'place'] })
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('/emails/preview') && String(u).includes('placsp'))).toBe(true))
     expect(screen.getByText(/con licitaciones de ejemplo/)).toBeInTheDocument()
-    expect(screen.getByText('a@b.es')).toBeInTheDocument()
+    expect(screen.getByText('para a@b.es')).toBeInTheDocument()
   })
 })
 

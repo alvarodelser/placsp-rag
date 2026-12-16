@@ -22,3 +22,26 @@ describe('ResultCard filtro bands', () => {
     expect(container.querySelector('.card-bands')).toBeNull()
   })
 })
+
+describe('ResultCard side buttons', () => {
+  it('has Original, Red and Guardar, the network one on the contract', () => {
+    render(<ResultCard r={{ ...r, syndication_id: 'a/1', source_url: 'https://placsp/1' }} />)
+    expect(screen.getByRole('link', { name: 'Original' })).toHaveAttribute('href', 'https://placsp/1')
+    expect(screen.getByRole('link', { name: 'Ver en la red' })).toHaveAttribute('href', `#/red/contract/${encodeURIComponent('a/1')}`)
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument()
+  })
+})
+
+describe('ResultCard score', () => {
+  it('shows the score as a percentage', () => {
+    const { container } = render(<ResultCard r={{ _id: 'y', title: 'Obra', _score: 0.4567 }} />)
+    expect(container.querySelector('.score')).toHaveTextContent('46%')
+    expect(container.querySelector('.score-pen')).toBeNull()
+  })
+
+  it('is orange when flexible criteria lowered it', () => {
+    const pen = { ...r, _score: 0.5, _match: { ...r._match, penalized: ['cpv'], multiplier: 0.5 } }
+    const { container } = render(<ResultCard r={pen} />)
+    expect(container.querySelector('.score.score-pen')).toHaveTextContent('50%')
+  })
+})

@@ -37,8 +37,15 @@ export function flyToProfile(fromEl, kind = 'licitacion') {
   const size = 26
   const x0 = a.left + a.width / 2 - size / 2, y0 = a.top + a.height / 2 - size / 2
   const x1 = b.left + b.width / 2 - size / 2, y1 = b.top + b.height / 2 - size / 2
-  // Control point above both ends, so the icon rises first and drops onto the avatar
-  const cx = (x0 + x1) / 2, cy = Math.min(y0, y1) - Math.max(80, Math.abs(x1 - x0) * 0.25)
+  // Control point pushed off the midpoint, perpendicular to the straight path, so the flight always
+  // bows, even when the avatar sits straight above (or level with) the button. It bends up, or for a
+  // vertical path to the left, away from the header's right corner.
+  const dx = x1 - x0, dy = y1 - y0
+  const len = Math.hypot(dx, dy) || 1
+  let nx = dy / len, ny = -dx / len
+  if (ny > 0 || (Math.abs(ny) < 1e-3 && nx > 0)) { nx = -nx; ny = -ny }
+  const bend = Math.max(70, len * 0.3)
+  const cx = (x0 + x1) / 2 + nx * bend, cy = (y0 + y1) / 2 + ny * bend
 
   const flyer = document.createElement('div')
   flyer.className = 'fly-to-profile'

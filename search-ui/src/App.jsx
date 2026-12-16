@@ -331,7 +331,7 @@ export default function App() {
               groupIndex={groupIndex} setGroupIndex={setGroupIndex}
               facetsData={facetsData}
               intro={<NlWords review ask={(text) => nlSearch(text)} onResult={fillFromWords}
-                placeholder="O con palabras: «obras en plazo en Madrid»…" />}
+                placeholder="Escribe en una frase qué buscas…" />}
               onClose={() => {
                 // A condición left blank is dropped, not kept as "Sin criterios".
                 const next = pruneEmpty(filters)

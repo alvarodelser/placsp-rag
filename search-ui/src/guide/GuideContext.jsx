@@ -1,5 +1,5 @@
 // search-ui/src/guide/GuideContext.jsx — the guide: the welcome on the first sign-in, the guided tutorials
-// (tutorials.js) and what the user has seen of them (useGuideState). Copy and rules: docs/TUTORIALS.md.
+// (tutorials.js) and what the user has seen of them (useGuideState).
 //
 // App.jsx shares its state with useGuideBridge(ctx) on every render; the guide reads it to know when a step
 // is done and calls ctx.actions for «Hazlo por mí». The bridge setter is a context of its own, stable, so
@@ -59,7 +59,7 @@ export function GuideProvider({ children }) {
     const def = tutorialById(tour.id)
     update((s) => ({ ...s, done: { ...(s.done || {}), [tour.id]: today() } }))
     setTour(null)
-    if (def.showcase || def.final) setFinal({ id: tour.id, did })
+    if (def.showcase || def.final || nextTutorial(tour.id)) setFinal({ id: tour.id, did })   // «hecho», with the next one
     else setToast(`${def.title}: hecho.`)
   }, [tour, update])
 
@@ -305,8 +305,13 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   const [working, setWorking] = useState(null)   // which button started something slow
   const [shownI, setShownI] = useState(i)
   if (shownI !== i) { setShownI(i); setP(0); setDoneFlash(false); setWorking(null) }
-  const part = parts?.[p] || null
+  const free = !!(parts && step.free)
   const beat = useBeat(250)
+  // A free step explains whichever criterion tab is open, however the reader got there; a walked one, its stop.
+  const openTab = free ? document.querySelector('.ws-cat.on')?.textContent || '' : ''
+  const fp = free ? parts.findIndex((x) => openTab.includes(x.tab)) : -1
+  const part = free ? null : parts?.[p] || null
+  const topic = free && fp >= 0 ? parts[fp] : null
   // What the step compares against: the state when it began, taken before its first render.
   const begun = useRef(null)
   const begunAt = useRef(-1)
@@ -418,21 +423,23 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   const run = (which, fn) => { setWorking(which); fn() }
   const n = def.steps.length
   const title = part ? part.title : text(step.title, ctx)
-  const body = part ? part.body : text(step.body, ctx)
+  const body = part ? part.body : topic ? <><b>{topic.title}.</b> {topic.body}</> : text(step.body, ctx)
   const task = part ? part.task : text(stage.task ?? step.task, ctx)
 
-  // The foot: the step's own action, blue, on the right; help and ways out in gray.
+  // The foot: the step's own action, blue, on the right; help and ways out in gray. The last step always
+  // ends with «Finalizar»: nothing in it is required.
+  const lastStep = i === n - 1
   let primary = null
   let help = null
-  let skip = step.optional ? { label: step.skip || 'Saltar este paso', act: () => advance() } : null
-  if (parts) {
+  const skip = step.optional && !lastStep ? { label: step.skip || 'Saltar este paso', act: () => advance() } : null
+  if (parts && !free) {
     const last = p === parts.length - 1
     primary = { label: last ? 'Terminar' : `Siguiente: ${parts[p + 1].label}`, icon: last ? null : 'next', act: () => (last ? advance() : setP(p + 1)) }
   } else if (chip) {
     help = { id: 'doit', label: 'Hazlo por mí', act: () => run('doit', () => ctx.actions.search(chip.text)) }
     primary = { id: 'search', label: 'Buscar', icon: 'search', off: !typed, act: () => typed && run('search', () => ctx.actions.search(typed)) }
   } else {
-    if (step.ack) primary = { label: step.ack, act: () => advance() }
+    if (step.ack || lastStep) primary = { label: lastStep ? 'Finalizar' : step.ack, act: () => advance() }
     if (canDo) help = { id: 'doit', label: step.doItLabel ? text(step.doItLabel, ctx) : 'Hazlo por mí', act: () => run('doit', () => step.doIt(ctx)) }
   }
   const btn = (b, cls) => b && (
@@ -447,7 +454,7 @@ function Tour({ def, i, ctx, onNext, onExit }) {
 
   return (
     <>
-      <div ref={spot} className={`gt-spot full${step.dim === false ? ' nodim' : ''}`} />
+      <div ref={spot} className={`gt-spot full${step.dim ? '' : ' nodim'}`} />
       {gesture && !busy && !doneFlash && <Gesture key={gesture.kind} kind={gesture.kind} handRef={hand} />}
       <section ref={card} className={`gt-card${doneFlash ? ' is-done' : ''}`} role="dialog" aria-live="polite"
         aria-labelledby="gt-c-title" style={{ visibility: 'hidden' }}>
@@ -463,7 +470,7 @@ function Tour({ def, i, ctx, onNext, onExit }) {
         <div className="gt-progress" aria-hidden="true">
           {def.steps.map((_, k) => (
             <span key={k} className={k < i || (k === i && doneFlash) ? 'done' : k === i ? 'now' : ''}>
-              {k === i && parts && !doneFlash && <i style={{ width: `${((p + 1) / parts.length) * 100}%` }} />}
+              {k === i && parts && !free && !doneFlash && <i style={{ width: `${((p + 1) / parts.length) * 100}%` }} />}
             </span>
           ))}
         </div>
@@ -474,7 +481,15 @@ function Tour({ def, i, ctx, onNext, onExit }) {
               {step.links.map((l) => <button key={l.label} type="button" className="gt-part" onClick={() => l.act(ctx)}>{l.label}</button>)}
             </nav>
           )}
-          {parts && (
+          {free && (
+            <nav className="gt-parts" aria-label="Criterios">
+              {parts.map((x, k) => (
+                <button key={x.label} type="button" className={`gt-part${k === fp ? ' on' : ''}`}
+                  aria-current={k === fp ? 'true' : undefined} onClick={() => x.before?.(ctx)}>{x.label}</button>
+              ))}
+            </nav>
+          )}
+          {parts && !free && (
             <nav className="gt-parts" aria-label="Criterios">
               {parts.map((x, k) => (
                 <button key={x.label} type="button" className={`gt-part${k === p ? ' on' : ''}${k < p ? ' seen' : ''}`}
@@ -507,9 +522,9 @@ function Tour({ def, i, ctx, onNext, onExit }) {
             </div>
           )}
         </div>
-        {(primary || help || skip || parts) && (
+        {(primary || help || skip || (parts && !free)) && (
           <footer className="gt-actions">
-            {parts && p > 0 && (
+            {parts && !free && p > 0 && (
               <button type="button" className="gt-back" aria-label="Anterior" onClick={() => setP(p - 1)}><ChevronLeft size={16} /></button>
             )}
             {btn(skip, 'gt-quiet')}
@@ -525,11 +540,8 @@ function Tour({ def, i, ctx, onNext, onExit }) {
 
 // ── After a tutorial ────────────────────────────────────────────────────────
 // One thing to do next, shown with its minidemo; the rest as a quiet list, nothing else moving.
-const MORE = [
-  ['autofiltros', 'Escríbelo con palabras', '«Obras en plazo en Madrid», y el filtro se rellena.'],
-  ['filtros', 'Exigir o preferir', 'Lo que no cumple un criterio baja en la lista, no desaparece.'],
-  ['red', 'Red de contratación', 'Quién gana con qué órgano, y por cuánto.'],
-]
+// Their titles and lines (the case each one solves) are the tutorials' own.
+const MORE = ['autofiltros', 'filtros', 'red']
 const duration = (m) => (m < 1 ? `${Math.round(m * 60)} s` : `${m} min`)
 
 function Final({ id, did, ctx, onClose, onStart }) {
@@ -581,11 +593,11 @@ function Final({ id, did, ctx, onClose, onStart }) {
             <button type="button" className="gt-inline" onClick={() => { onClose(); window.location.hash = '#/cuenta/guia' }}>Todos los tutoriales</button>
           </div>
           <ul>
-            {MORE.map(([tid, title, line]) => (
-              <li key={tid}>
-                <button type="button" className="gt-more-row" onClick={() => onStart(tid)}>
-                  <span><b>{title}</b><span>{line}</span></span>
-                  <small>{duration(tutorialById(tid).minutes)}</small>
+            {MORE.map(tutorialById).map((m) => (
+              <li key={m.id}>
+                <button type="button" className="gt-more-row" onClick={() => onStart(m.id)}>
+                  <span><b>{m.title}</b><span>{m.line}</span></span>
+                  <small>{duration(m.minutes)}</small>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
               </li>

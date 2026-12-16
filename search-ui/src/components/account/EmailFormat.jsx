@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getEmailSettings, updateEmailSettings, fetchEmailPreview } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { LoaderCircle, Check, ChevronRight, Mail } from '../../icons.js'
+import { LoaderCircle, Check, ChevronRight, Mail, Archive, Trash2, Reply, Forward, Star, Inbox } from '../../icons.js'
 
 const LAYOUTS = [['compact', 'Compacto'], ['detailed', 'Detallado']]
 const LINKS = [['app', 'Nuestra web'], ['placsp', 'PLACSP']]
@@ -40,16 +40,30 @@ function Preview({ prefs }) {
   return (
     <section className="em-preview" aria-label="Vista previa del email">
       <div className="em-preview-cap"><Mail size={14} /> Así se verá el email{state.sample && <span className="muted"> · con licitaciones de ejemplo</span>}</div>
-      <div className="em-window">
-        <div className="em-window-bar" aria-hidden="true"><i /><i /><i /></div>
-        <dl className="em-window-head">
-          <div><dt>Para</dt><dd>{user?.email}</dd></div>
-          <div><dt>Asunto</dt><dd className="em-subject">{state.subject || '…'}</dd></div>
-        </dl>
-        {state.error
-          ? <div className="err small">{state.error}</div>
-          : <iframe title="Vista previa del email" srcDoc={state.html || ''} className={state.html ? '' : 'loading'}
-              onLoad={(e) => { const d = e.currentTarget.contentDocument; if (d?.body) e.currentTarget.style.height = `${d.documentElement.scrollHeight}px` }} />}
+      {/* A mail client on a tinted desk, so the email reads as an email and not as part of this page. */}
+      <div className="em-desk">
+        <div className="em-window">
+          <div className="em-titlebar" aria-hidden="true">
+            <span className="em-lights"><i /><i /><i /></span>
+            <span className="em-titlebar-name"><Inbox size={13} /> Bandeja de entrada</span>
+            <span className="em-tools"><Archive size={15} /><Trash2 size={15} /><Reply size={15} /><Forward size={15} /></span>
+          </div>
+          <div className="em-msg-head">
+            <div className="em-subject">{state.subject || '…'}</div>
+            <div className="em-from">
+              <span className="em-avatar" aria-hidden="true">L</span>
+              <span className="em-from-text">
+                <span><b>Licitaciones PLACSP</b></span>
+                <span className="muted">para {user?.email || 'ti'}</span>
+              </span>
+              <span className="em-when muted">lun 08:00 <Star size={14} /></span>
+            </div>
+          </div>
+          {state.error
+            ? <div className="err small em-msg-err">{state.error}</div>
+            : <iframe title="Vista previa del email" srcDoc={state.html || ''} className={state.html ? '' : 'loading'}
+                onLoad={(e) => { const d = e.currentTarget.contentDocument; if (d?.body) e.currentTarget.style.height = `${d.documentElement.scrollHeight}px` }} />}
+        </div>
       </div>
     </section>
   )
@@ -85,10 +99,7 @@ export default function EmailFormat() {
       <div className="em-format-head">
         <button type="button" className="em-format-toggle" aria-expanded={open} aria-controls="formato-body" onClick={() => setOpen(!open)}>
           <ChevronRight size={16} className="em-chev" />
-          <span>
-            <span className="em-format-title">Formato de los emails</span>
-            <span className="muted">Compacto o detallado, a dónde llevan los enlaces y qué datos se muestran</span>
-          </span>
+          <span className="em-format-title">Formato de los emails</span>
         </button>
         {saved && <span className="ok-msg"><Check size={14} /> Guardado</span>}
       </div>

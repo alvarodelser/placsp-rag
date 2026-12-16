@@ -8,7 +8,7 @@ import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed,
   afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
-import { arrange } from './GraphCanvas.jsx'
+import { arrange, tint } from './GraphCanvas.jsx'
 import { keyFacts } from './Details.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
@@ -83,21 +83,19 @@ describe('graph model', () => {
     expect(trim(g, 1, new Set(['company:A'])).nodes.map((n) => n.id)).toEqual(['company:A'])
   })
 
-  it('draws links without colour: an award dark and solid, a lost bid lighter and dashed, the structure thin and light', () => {
+  it('draws every link alike, one light grey at one weight; only what was not won is dashed', () => {
     const won = linkStyle({ rel: 'PARTICIPATED', outcome: 'won' })
-    expect(won.color).toBe('#475569'); expect(won.dash).toBeUndefined()
+    expect(won).toMatchObject({ color: '#cbd5e1' }); expect(won.dash).toBeUndefined()
     for (const o of ['lost', 'excluded', 'unknown', undefined]) {
       const s = linkStyle({ rel: 'PARTICIPATED', outcome: o })
-      expect(s.color).toBe('#94a3b8'); expect(s.dash?.length).toBe(2); expect(s.width).toBe(won.width)
+      expect(s.color).toBe(won.color); expect(s.width).toBe(won.width); expect(s.dash?.length).toBe(2)
     }
-    for (const rel of ['TENDERED', 'HAS_LOT']) expect(linkStyle({ rel })).toMatchObject({ color: '#cbd5e1' })
-    expect(linkStyle({ rel: 'TENDERED' }).width).toBeLessThan(linkStyle({ rel: 'PARTICIPATED' }).width)
+    for (const rel of ['TENDERED', 'HAS_LOT']) { expect(linkStyle({ rel })).toMatchObject({ color: won.color, width: won.width }); expect(linkStyle({ rel }).dash).toBeUndefined() }
     // DEALT: thicker with more contracts (log), solid when the company won one, dashed when never
     const few = linkStyle({ rel: 'DEALT', contracts: 1, won: 0 }), many = linkStyle({ rel: 'DEALT', contracts: 200, won: 3 })
     expect(few.dash).toBeTruthy(); expect(many.dash).toBeUndefined()
     expect(many.width).toBeGreaterThan(few.width); expect(many.width).toBeLessThanOrEqual(7)
-    // no colour on any link: greys only
-    for (const e of [{ rel: 'MORE', of: 'company' }, few, many, won].map((x) => (x.rel ? linkStyle(x) : x))) expect(['#475569', '#94a3b8', '#cbd5e1']).toContain(e.color)
+    for (const e of [linkStyle({ rel: 'MORE' }), few, many]) expect(e.color).toBe(won.color)
   })
 
   it('keeps only the contract terms of a filter', () => {
@@ -681,5 +679,13 @@ describe('the popup\'s facts', () => {
     expect(keyFacts({ kind: 'company', key: 'B2', name: 'SER SA' }, { won: 4, took_part: 9, awarded: 5000 })).toMatch(/^4 ganados de 9 · 5000/)
     expect(keyFacts({ kind: 'authority', key: 'L1', name: 'Ay' }, { contracts: 3, awarded: 10, first: '2021-01-01', last: '2025-02-01' }))
       .toMatch(/^3 contratos · 10.* · 2021–2025$/)
+  })
+})
+
+describe('the "+N" capsule', () => {
+  it('is filled with a pale, opaque tint of what it holds', () => {
+    expect(tint('#16a34a')).toBe('rgb(227, 244, 233)')
+    expect(tint('#000000', 1)).toBe('rgb(0, 0, 0)')
+    expect(tint(undefined)).toBe('#fff')
   })
 })

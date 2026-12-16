@@ -30,7 +30,7 @@ export default function GraphFilters({ state, setState, onApply, onWords, onClos
       state={state} setState={setState} groupIndex={groupIndex ?? gi} setGroupIndex={setGroupIndex || setGi}
       onClose={onClose} onClear={clear}
       intro={<NlWords ask={(text) => nl(text)} onResult={onWords}
-        placeholder="O con palabras: «empresas con obras en Andalucía»…" />}
+        placeholder="Escribe en una frase qué buscas…" />}
       footer={(
         <div className="ws-foot">
           <div className="ws-foot-count" />

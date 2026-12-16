@@ -1,4 +1,4 @@
-// search-ui/src/guide/tutorials.js — the tutorials: the copy of docs/TUTORIALS.md (edit both together) and
+// search-ui/src/guide/tutorials.js — the tutorials: their copy, and
 // how each step knows it is done. A step reads `c`, the app's state as App.jsx shares it (useGuideBridge):
 //   page ('search' | 'red' | 'account' | 'pilot'), term, status, total, totalExact, nResults, savedCount,
 //   filters, filtersOpen, saveSearchOpen, suggestions, actions { search, openFilters, setFilters,
@@ -11,6 +11,14 @@
 //   busy(c)   a line with a spinner while the app works on what the reader asked (null when idle)
 //   parts     a short tour inside the step: [{ label, title, body, task, target, gesture, before }], walked
 //             with «Siguiente» or by its links; the step ends with «Terminar»
+//   free      with parts: not walked; the card explains whichever criterion tab is open (part.tab) and its
+//             links open them. The step's own target and action stay
+//   stage(c, s), stages   what the step asks changes as the reader goes: stages[stage(c, s)] overrides
+//             task, gesture and target (s, the snapshot, may keep what the stage function needs)
+//   pulse { watch, also }  when the text of `watch` changes (a count), it and `also` glow
+//   links     [{ label, act(c) }] shortcuts named in the card (the filter tabs)
+//   dim       dim the page around the target (only the welcome's first step: nothing else is held)
+// The last step of every tutorial ends with «Finalizar»: nothing in it is required.
 //   marks     what the final screen says was done ('filtered' | 'saved')
 //   done(c, s)          true when the reader has done it (checked on every change and every 300 ms)
 //   event { type, selector, count }   …or done when that DOM event happens there (count times)
@@ -19,6 +27,8 @@
 //   chip(c)   the suggested search: the step's «Buscar» runs it ({ text, why })
 //   optional, skip      may be skipped, with that label
 //   before(c)           run once when the step begins (open the panel it needs, say)
+// A tutorial's `line` is the practical case that motivates it, in the reader's words (a problem they have),
+// not a list of features; its demo's caption names the feature in a word or two.
 import { EMPTY_GROUP } from '../filters.js'
 import { exists, find, click, byText, typeInto } from './dom.js'
 
@@ -64,7 +74,7 @@ const CRITERIA = [
   ['Tipo', 'Tipo', 'Tipo y procedimiento', 'Obras, servicios o suministros. En Procedimiento, cómo se adjudica: abierto, negociado, contrato menor…'],
   ['Actualización', 'Última actualización', 'Fuera lo abandonado', 'Descarta expedientes que nadie ha tocado en PLACSP en meses. Por defecto, 4.'],
   ['Avanzado', 'Avanzado', 'Condiciones a medida', 'Describe un patrón, como «contratos con una sola oferta». Empieza por un ejemplo y cámbialo.'],
-].map(([label, tabLabel, title, body]) => ({ label, title, body, target: '.ws-body', before: tab(tabLabel) }))
+].map(([label, tabLabel, title, body]) => ({ label, tab: tabLabel, title, body, before: tab(tabLabel) }))
 const NL_BOX = '.rws-words .ss-bar'
 
 // ── Tutorial 1, step 3: the filters, following the reader ──────────────────
@@ -75,8 +85,8 @@ const UBICACION_TAB = () => (activeTab().includes('Ubicación') ? find(['.ws-vie
 const DYNAMIC = '.ws-view .cm-count-pill, .ws-view .spain-map, .ws-view .density-svg, .ws-view .date-range svg, .ws-view .checks, .ws-view .sd-wrap, .ws-view .pa-wrap'
 /** What the panel shows the reader has chosen: the criteria badges and the count (null while it counts). */
 function panelSig() {
-  const count = find('.ws-foot-count')?.textContent || ''
-  if (!count || count.includes('Calculando')) return null
+  const count = find('.ws-foot-count')?.textContent || ''   // empty in the Red's panel: its badges say it
+  if (!find('.ws-panel') || count.includes('Calculando')) return null
   return [...document.querySelectorAll('.ws-panel .ws-badge')].map((b) => b.textContent).join(',') + '|' + count
 }
 /** closed → open (Ubicación) → picked («Ver resultados»); `own` when the reader went to a criterion of their own. */
@@ -91,6 +101,29 @@ function filterStage(c, s) {
   const tabNow = activeTab()
   return tabNow.includes('CPV') || tabNow.includes('Ubicación') || !tabNow ? 'open' : 'own'
 }
+/** Tutorial «Varios filtros»: closed → one (pulsa +) → empty (elige) → ready (Ver resultados). */
+function twoStage(c, s) {
+  if (!c.filtersOpen || document.querySelectorAll('.ws-gtab').length < 2) {
+    s.sig2 = undefined; s.two = false
+    return c.filtersOpen ? 'one' : 'closed'
+  }
+  const sig = panelSig()   // the second filter is there: anything chosen after it appeared makes it ready
+  if (sig != null) {
+    if (s.sig2 === undefined) s.sig2 = sig
+    else if (sig !== s.sig2) s.two = true
+  }
+  return s.two ? 'ready' : 'empty'
+}
+/** Tutorial «Filtrar la red»: closed → open → picked (Aplicar) → applied (the «Red filtrada por» line). */
+function redFilterStage(c, s) {
+  if (!exists('.ws-panel')) { s.rsig = undefined; s.rpicked = false; return exists('.red-active') ? 'applied' : 'closed' }
+  const sig = panelSig()
+  if (sig != null) {
+    if (s.rsig === undefined) s.rsig = sig
+    else if (sig !== s.rsig) s.rpicked = true
+  }
+  return s.rpicked ? 'picked' : 'open'
+}
 /** The criteria the card names, each a link that opens its tab (in the panel if open, else opening it). */
 const openTab = (id, label) => (c) => {
   if (c.filtersOpen) click(byText('.ws-cat', label))
@@ -103,7 +136,7 @@ export const TUTORIALS = [
   {
     id: 'primeros-pasos',
     title: 'Recorrido de bienvenida',
-    line: 'Buscar por significado, ver los pliegos y guardar lo que preparas.',
+    line: 'Limpias colegios, pero el pliego dice «higienización de centros educativos»: encuéntralo igual.',
     demo: 'M1',
     minutes: 1,
     page: 'search',
@@ -111,6 +144,7 @@ export const TUTORIALS = [
     steps: [
       {
         target: '.ss-bar',
+        dim: true,   // the only dimmed step of all: an empty page, one thing to do
         title: 'Búsqueda de contratos',
         body: 'Buscamos por significado: entendemos sinónimos, otros idiomas y erratas.',
         task: 'escribe lo que ofrece tu empresa.',
@@ -124,7 +158,6 @@ export const TUTORIALS = [
       {
         // A reading step: the first result lit whole, nothing asked of it. The reader may open it or not.
         target: '.results .card',
-        dim: false,
         before: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
         title: 'Resultados',
         body: (c) => (c.total == null ? 'Ordenadas por similitud semántica a tu búsqueda.'
@@ -137,7 +170,6 @@ export const TUTORIALS = [
         // pick from the links), then «Ver resultados» once something changed. The count and the tab's own
         // figures pulse as they update.
         target: ['.ws-panel', '.filtros-btn'],
-        dim: false,
         optional: true,
         skip: 'Así está bien',
         title: 'Filtros',
@@ -161,7 +193,6 @@ export const TUTORIALS = [
       {
         // Never forced: the bookmark is lit, the page stays as it is, and «Finalizar» ends the tour either way.
         target: '.results .card .relgutter.save',
-        dim: false,
         title: 'Guardar',
         body: 'Guarda las que vas a preparar: quedan en tu perfil.',
         task: 'si quieres, pulsa el marcador de una.',
@@ -175,7 +206,7 @@ export const TUTORIALS = [
   {
     id: 'filtros',
     title: 'Filtros',
-    line: 'Exige o solo prefiere: tú decides qué deja fuera.',
+    line: 'Buscas servicios, pero algunos órganos los publican por error como obras: no quieres perder el que te encaja perfecto.',
     demo: 'M2',
     minutes: 0.75,
     page: 'search',
@@ -191,35 +222,38 @@ export const TUTORIALS = [
         doItLabel: 'Abrir los filtros',
       },
       {
-        target: '.ws-body',
+        // Free to wander: the card explains whichever criterion is open (its links open them), the hand shows
+        // where to go only until the reader has chosen something, and the count pulses as they do.
+        target: '.ws-panel',
         before: (c) => { if (!c.filtersOpen) c.actions.openFilters('cpv') },
-        optional: true,
-        skip: 'Saltar el repaso',
-        title: 'Un repaso, criterio a criterio',
-        parts: CRITERIA,
-      },
-      {
-        target: ['.ws-panel', '.filtros-btn'],
-        before: (c) => { if (!c.filtersOpen) c.actions.openFilters('nuts') },
         title: 'Elige y mira cuántas quedan',
-        body: 'Varias opciones de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez. Abajo, el recuento.',
-        task: 'marca una opción en cualquier criterio.',
-        gesture: { kind: 'click', at: '.ws-view' },
-        done: (c, s) => key(c.filters) !== s.filtersKey && c.filters.groups.some((g) => nCriteria(g) > 0),
+        body: 'Varias opciones de un criterio suman (Madrid o Toledo); criterios distintos se exigen a la vez.',
+        parts: CRITERIA,
+        free: true,
+        stage: filterStage,
+        stages: {
+          closed: { task: 'abre los filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
+          open: { task: 'mira los criterios y elige lo que quieras.', gesture: null },
+          own: { task: 'elige lo que quieras: el recuento de abajo te dice cuántas quedan.', gesture: null },
+          picked: { task: 'el recuento ya cuenta tu elección. Sigue cuando quieras.', gesture: null },
+        },
+        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+        ack: 'Siguiente',
         doItLabel: (c) => `Ubicación: ${(province(c) || MADRID).name}`,
         doIt: (c) => c.actions.setFilters(withNuts(c.filters, (province(c) || MADRID).nuts)),
       },
       {
-        target: ['.strict-btn', '.ws-cats'],
-        optional: true,
-        skip: 'Prefiero exigirlo',
+        // Shown, not required: the reader may want every criterion strict.
+        target: ['.ws-panel', '.filtros-btn'],
         title: 'Exigir o solo preferir',
         body: 'Un criterio flexible no deja fuera lo que no lo cumple: lo baja en la lista según la penalización que elijas.',
-        task: 'pulsa «Flexibilizar» en el criterio que elegiste.',
-        gesture: { kind: 'click', at: '.strict-btn' },
+        stage: () => (exists('.strict-btn') ? 'can' : 'none'),
+        stages: {
+          can: { task: 'si quieres, pulsa «Flexibilizar» en un criterio elegido.', gesture: { kind: 'click', at: '.strict-btn' } },
+          none: { task: 'elige antes un criterio: «Flexibilizar» aparece junto a él.', gesture: null },
+        },
+        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
         done: (c) => anySoft(c.filters),
-        doIt: () => click('.strict-btn'),
-        canDoIt: () => exists('.strict-btn'),
       },
     ],
     final: { text: 'Busca varias cosas en una sola lista.', next: 'varios-filtros' },
@@ -227,18 +261,24 @@ export const TUTORIALS = [
   {
     id: 'varios-filtros',
     title: 'Varios filtros a la vez',
-    line: 'Dos búsquedas en una sola lista.',
+    line: 'Licitas limpieza en Madrid y jardinería en Toledo: síguelo todo en una sola lista.',
     demo: 'M3',
     minutes: 0.5,
     page: 'search',
     steps: [
       {
-        target: ['.ws-gadd', '.filtros-btn'],
-        before: (c) => { if (!c.filtersOpen) c.actions.openFilters('nuts') },
+        // closed → «+» → the second filter's criteria → «Ver resultados», the hand following the reader.
+        target: ['.ws-panel', '.filtros-btn'],
         title: 'Dos búsquedas en una sola lista',
         body: 'Cada filtro es un conjunto de criterios. Con dos, ves lo que cumpla cualquiera de ellos, sin repetir búsquedas.',
-        task: 'pulsa + para añadir un segundo filtro, elige algún criterio y pulsa «Ver resultados».',
-        gesture: { kind: 'click', at: '.ws-gadd' },
+        stage: twoStage,
+        stages: {
+          closed: { task: 'abre los filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
+          one: { task: 'pulsa + para añadir un segundo filtro.', gesture: { kind: 'click', at: '.ws-gadd' } },
+          empty: { task: 'elige algún criterio para este segundo filtro.', gesture: null },
+          ready: { task: 'pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' } },
+        },
+        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
         busy: SEARCHING,
         done: (c) => !c.filtersOpen && c.filters.groups.filter((g) => nCriteria(g) > 0).length >= 2,
         doIt: (c) => {
@@ -249,20 +289,16 @@ export const TUTORIALS = [
         },
       },
       {
-        target: ['.results .card .match-group', '.results .card'],
+        target: '.results',
         title: 'El color dice de dónde viene',
-        body: 'Cada licitación lleva el color del filtro que cumple; si cumple varios, todos.',
-        task: 'pasa el ratón por una marca de color.',
-        gesture: { kind: 'hover', at: '.results .card .match-group' },
-        event: { type: 'mouseover', selector: '.match-group, .results .card' },
-        ack: 'Entendido',
+        body: 'Cada licitación lleva el color del filtro que cumple; si cumple varios, todos. Pasa el ratón por una marca para ver cuál.',
       },
     ],
   },
   {
     id: 'autofiltros',
     title: 'Autofiltros',
-    line: 'Dilo en una frase y el filtro se rellena.',
+    line: 'Quieres «obras en plazo en Madrid de más de un millón» sin recorrer cinco pestañas de filtros.',
     demo: 'M4',
     minutes: 0.75,
     page: 'any',
@@ -283,50 +319,45 @@ export const TUTORIALS = [
         retry: () => (exists('.rws-msg.warn b') ? 'No vemos un filtro en esa frase. Prueba con qué, dónde o cuándo.' : null),
       },
       {
-        target: ['.rws-words [role="status"]', NL_BOX],
-        title: 'Nada se aplica sin tu visto bueno',
-        body: 'Cada etiqueta es un criterio entendido. Si un nombre no está en nuestros datos, te lo decimos debajo.',
-        ack: 'Lo he revisado',
-      },
-      {
-        target: ['.ws-apply', '.ws-panel'],
+        // The criteria went to their tabs: the whole panel is the reader's to check, retouch and apply.
+        target: '.ws-panel',
         title: 'Un filtro normal, listo para retocar',
-        body: 'Los criterios quedan en sus pestañas y sustituyen a los del filtro en el que estás.',
-        task: 'ajusta lo que quieras y pulsa «Ver resultados».',
+        body: 'Cada etiqueta es un criterio entendido, y ya está en su pestaña. Nada se aplica sin tu visto bueno.',
+        task: 'revisa o cambia lo que quieras y pulsa «Ver resultados».',
         gesture: { kind: 'click', at: '.ws-apply' },
-        doItLabel: 'Ver resultados',
+        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
         done: () => !exists('.ws-panel'),
-        doIt: () => click('.ws-apply'),
       },
     ],
   },
   {
     id: 'avisos',
     title: 'Búsquedas y avisos',
-    line: 'Solo lo nuevo, en tu email.',
+    line: 'No puedes mirar la plataforma cada mañana: que te escriban cuando salga algo tuyo o adjudiquen lo que sigues.',
     demo: 'M5',
     minutes: 0.5,
     page: 'search',
     steps: [
       {
-        target: [SAVE_DIALOG, '.save-search-link'],
-        before: (c) => { if (!c.term) c.actions.search(suggested(c)) },
+        // No search is run behind the reader's back: without one, the card asks for it (or «Hazlo por mí»).
+        target: [SAVE_DIALOG, '.save-search-link', '.ss-bar'],
         title: 'Que las licitaciones te encuentren',
         body: 'Guardamos el texto y los filtros. Cuando se publique o actualice algo que encaje, te escribimos.',
-        task: 'pulsa «Guardar búsqueda».',
-        gesture: { kind: 'click', at: '.save-search-link' },
+        stage: (c) => (c.term ? 'term' : 'none'),
+        stages: {
+          none: { target: '.ss-bar', task: 'busca primero lo que quieres seguir.', gesture: { kind: 'type', at: '.ss-bar input' } },
+          term: { task: 'pulsa «Guardar búsqueda».', gesture: { kind: 'click', at: '.save-search-link' } },
+        },
         busy: SEARCHING,
         done: (c) => c.saveSearchOpen,
-        doIt: (c) => c.actions.openSaveSearch(),
+        doItLabel: (c) => (c.term ? 'Hazlo por mí' : `Buscar «${suggested(c)}»`),
+        doIt: (c) => (c.term ? c.actions.openSaveSearch() : c.actions.search(suggested(c))),
       },
       {
         target: SAVE_DIALOG,
-        optional: true,
-        skip: 'No quiero guardarla',
         title: 'Solo lo nuevo, al ritmo que elijas',
         body: 'Cada email trae lo publicado o actualizado desde el anterior. Frecuencias, pausas y bajas, en Perfil › Suscripciones.',
-        task: 'elige la frecuencia y guarda.',
-        gesture: { kind: 'click', at: `${SAVE_DIALOG} select, ${SAVE_DIALOG}` },
+        task: 'si quieres, elige la frecuencia y guarda.',
         done: (c) => exists(`${SAVE_DIALOG} .modal-body.done`) || !c.saveSearchOpen,
       },
     ],
@@ -334,9 +365,9 @@ export const TUTORIALS = [
   {
     id: 'red',
     title: 'Red de contratación',
-    line: 'Quién gana con quién, y por cuánto.',
+    line: 'Vas a licitar en un ayuntamiento: ¿quién gana allí siempre, y por cuánto?',
     demo: 'M6',
-    minutes: 1,
+    minutes: 0.5,
     page: 'red',
     steps: [
       {
@@ -352,34 +383,84 @@ export const TUTORIALS = [
         doIt: (c) => { window.location.hash = `#/red/company/${encodeURIComponent(c.suggestions.company.nif)}` },
       },
       {
+        // One step to look around: the graph is theirs; the card says what they can do in it, nothing is required.
         target: ['.red-graph'],
         title: 'Toda la relación de un vistazo',
-        body: 'Empresas, órganos y contratos, unidos por quién adjudicó, ganó u ofertó.',
-        task: 'pasa el ratón por un nodo.',
-        gesture: { kind: 'hover', at: '.rg-canvas' },
-        event: { type: 'mousemove', selector: '.rg-canvas', count: 25 },
-        ack: 'Entendido',
-      },
-      {
-        target: ['#red-panel', '.red-graph'],
-        optional: true,
-        skip: 'Con esto me basta',
-        title: 'Sigue el hilo',
-        body: 'Cada nodo muestra sus vecinos agrupados por tipo. Amplía desde cualquiera; arriba queda el camino para volver.',
-        task: 'abre un nodo y carga sus vecinos.',
-        gesture: { kind: 'click', at: '#red-panel .btn' },
+        body: 'Empresas, órganos y contratos, unidos por quién adjudicó, ganó u ofertó. Pulsa un nodo para ver sus vecinos y ampliar desde él; arriba queda el camino para volver.',
+        stage: () => (exists('#red-panel') ? 'node' : 'graph'),
+        stages: {
+          graph: { task: 'si quieres, pulsa un nodo.', gesture: { kind: 'hover', at: '.rg-canvas' } },
+          node: { target: '#red-panel', task: 'carga sus vecinos, o sigue explorando.', gesture: { kind: 'click', at: '#red-panel .btn' } },
+        },
         busy: () => (exists('#red-panel .spinner') ? 'Cargando vecinos…' : null),
-        done: (c, s) => document.querySelectorAll('.red-trail li').length > s.trail,
+        ack: 'Siguiente',
+      },
+    ],
+  },
+  {
+    id: 'red-filtros',
+    title: 'Filtrar la red',
+    line: 'La red de un órgano grande es un ovillo: quédate con lo que importa y no pierdas el camino.',
+    demo: 'M7',
+    minutes: 0.75,
+    page: 'red',
+    steps: [
+      {
+        // Without a network there is nothing to show: then (only then) the step asks for one.
+        target: ['.rg-legend', '.red-graph'],
+        title: 'Vista y leyenda',
+        body: 'Elige qué dibujar: cada contrato, o solo quién trató con quién y cuántas veces.',
+        stage: () => (!exists('.red-graph') ? 'empty' : exists('.rg-legend-body') ? 'open' : 'folded'),
+        stages: {
+          empty: { target: '.ss-bar', task: 'carga primero una empresa o un órgano.', gesture: { kind: 'type', at: '.ss-bar input' } },
+          folded: { task: 'abre «Vista y leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
+          open: { task: 'si quieres, cambia la vista y mira cómo se redibuja.', gesture: { kind: 'click', at: '.rg-view button[aria-pressed="false"]' } },
+        },
+        busy: () => (exists('.red-loading') ? 'Cargando la red…' : null),
+        pulse: { watch: '.red-status' },
+        ack: 'Siguiente',
+        canDoIt: (c) => !exists('.red-graph') && !!c?.suggestions?.company?.nif,
+        doItLabel: (c) => `Cargar ${c.suggestions.company.name}`,
+        doIt: (c) => { window.location.hash = `#/red/company/${encodeURIComponent(c.suggestions.company.nif)}` },
       },
       {
-        target: ['.ws-panel', '.ss-tools .filtros-btn'],
-        optional: true,
-        skip: 'Ahora no',
+        target: ['.rg-legend', '.red-graph'],
+        before: () => { if (!exists('.rg-legend-body')) click('.rg-legend-head') },
+        title: 'Oculta lo que sobra',
+        body: 'Cada tipo de la leyenda es un interruptor: lo quita del mapa y de las listas, sin perder lo cargado.',
+        stage: () => (!exists('.rg-legend-body') ? 'folded' : exists('.rg-kind[aria-pressed="false"]') ? 'hidden' : 'all'),
+        stages: {
+          folded: { task: 'abre «Vista y leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
+          all: { task: 'si quieres, pulsa un tipo para ocultarlo.', gesture: { kind: 'click', at: '.rg-kind' } },
+          hidden: { task: 'debajo del mapa ves lo oculto. Púlsalo otra vez para traerlo de vuelta.', gesture: { kind: 'click', at: '.rg-kind[aria-pressed="false"]' } },
+        },
+        pulse: { watch: '.red-status' },
+        ack: 'Siguiente',
+      },
+      {
+        // The panel, the reader's to use or not: closed → open → something chosen → applied.
+        target: ['.ws-panel', '.red-active', '.ss-tools .filtros-btn'],
         title: 'Lo que un filtro normal no puede',
-        body: 'Filtra por adjudicación, importe, CPV o ubicación. En Avanzado escribes condiciones propias: «contratos con una sola oferta».',
-        task: 'si quieres, aplica un filtro.',
-        gesture: { kind: 'click', at: '.ss-tools .filtros-btn' },
-        done: (c, s) => exists('.red-active') && !s.redActive && !exists('.ws-panel'),
+        body: 'Dibuja solo los contratos que cumplen: adjudicación, importe, CPV o ubicación. En Avanzado, condiciones propias: «contratos con una sola oferta».',
+        stage: redFilterStage,
+        stages: {
+          closed: { target: '.ss-tools .filtros-btn', task: 'si quieres, abre los filtros de la red.', gesture: { kind: 'click', at: '.ss-tools .filtros-btn' } },
+          open: { task: 'elige lo que quieras, o escríbelo en una frase arriba.', gesture: null },
+          picked: { task: 'pulsa «Aplicar a la red».', gesture: { kind: 'click', at: '.ws-apply' } },
+          applied: { target: '.red-active', task: 'la red queda filtrada. Desde aquí quitas un criterio o lo editas.', gesture: null },
+        },
+        ack: 'Siguiente',
+      },
+      {
+        target: ['.red-trail', '.red-graph'],
+        title: 'Historial',
+        body: 'Cada nodo que cargas se suma aquí, en orden, y su camino queda dibujado. Señala un paso para verlo en la red; púlsalo para volver a él.',
+        stage: () => (document.querySelectorAll('.red-trail li').length < 2 ? 'one' : 'more'),
+        stages: {
+          one: { target: ['.red-graph'], task: 'si quieres, carga los vecinos de otro nodo y míralo sumarse arriba.', gesture: null },
+          more: { target: '.red-trail', task: 'pasa el ratón por un paso del historial.', gesture: { kind: 'hover', at: '.red-trail li:first-child button' } },
+        },
+        pulse: { watch: '.red-trail ol', also: '.red-trail' },
       },
     ],
   },
@@ -387,12 +468,12 @@ export const TUTORIALS = [
 
 export const tutorialById = (id) => TUTORIALS.find((t) => t.id === id) || null
 
-/** The tutorials by topic, from the basics to the advanced (docs/TUTORIALS.md «Por temas»): Perfil › Guía
+/** The tutorials by topic, from the basics to the advanced: Perfil › Guía
  * lists them so, and each one's «hecho» card offers the next in this order. */
 export const LEVELS = [
   { id: 'empezar', title: 'Empezar', line: 'Buscar, decir en una frase lo que quieres y enterarte de lo nuevo.', ids: ['primeros-pasos', 'autofiltros', 'avisos'] },
   { id: 'filtros', title: 'Filtros', line: 'Criterios exactos o flexibles, y varias búsquedas en una lista.', ids: ['filtros', 'varios-filtros'] },
-  { id: 'red', title: 'Red de contratación', line: 'Quién gana con qué órgano, y por cuánto.', ids: ['red'] },
+  { id: 'red', title: 'Red de contratación', line: 'Quién gana con qué órgano, y por cuánto.', ids: ['red', 'red-filtros'] },
 ]
 const ORDER = LEVELS.flatMap((l) => l.ids)
 /** The tutorial after this one, by topic; null after the last. */

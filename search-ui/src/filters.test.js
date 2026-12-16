@@ -185,7 +185,9 @@ describe('one filter, two views', () => {
     expect(notApplicable('graph', 'cpv', g)).toBeNull()
     expect(notApplicable('search', 'cypher', g)).toMatch(/solo se aplican en la red/)
     expect(notApplicable('search', 'company', g)).toMatch(/Licitó/)
-    expect(notApplicable('search', 'company', { ...g, company_role: 'won' })).toBeNull()
+    expect(notApplicable('search', 'company', { ...g, company_role: 'won' })).toMatch(/solo hay ganadora/)   // PUB: no winner yet
+    expect(notApplicable('search', 'company', { ...g, company_role: 'won', status: ['ADJ', 'RES'] })).toBeNull()
+    expect(notApplicable('search', 'company', { ...g, company_role: 'won', status: [] })).toBeNull()
     expect(inapplicable('graph', g)).toEqual(['status'])
     expect(inapplicable('search', g)).toEqual(['company', 'cypher'])
     expect(naShort('graph')).toBe('no aplica en la red')

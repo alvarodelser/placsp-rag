@@ -35,16 +35,17 @@ import { RESULT_GROUPS, TYPE_GROUPS, PROC_GROUPS } from '../facetGroups.js'
 // tabs that depend on Estado (filters.STATUS_RULES) are greyed while Estado rules them out: clicking one
 // offers to change Estado; changing Estado so that it rules out a criterion already set asks first.
 const CATS = [
-  { id: 'cpv',           label: 'CPV',           Icon: Layers },
-  { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
-  { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
-  { id: 'company',       label: 'Empresa',       Icon: Building2 },
-  { id: 'pub',           label: 'Publicación',   Icon: Calendar },
-  { id: 'award',         label: 'Adjudicación',  Icon: Gavel },
-  { id: 'deadline',      label: 'Presentación',  Icon: Hourglass },
-  { id: 'budget',        label: 'Presupuesto',   Icon: Euro },
   { id: 'status',        label: 'Estado',        Icon: ListChecks },
+  { id: 'budget',        label: 'Presupuesto',   Icon: Euro },
+  { id: 'cpv',           label: 'CPV',           Icon: Layers },
+  { id: 'pub',           label: 'Publicación',   Icon: Calendar },
+  { id: 'deadline',      label: 'Presentación',  Icon: Hourglass },
+  { id: 'updated',       label: 'Última actualización', Icon: History },
+  { id: 'award',         label: 'Adjudicación',  Icon: Gavel },
+  { id: 'authority',     label: 'Órgano de contratación', Icon: Landmark },
+  { id: 'nuts',          label: 'Ubicación',     Icon: MapPin },
   { id: 'result',        label: 'Resultado',     Icon: Trophy },
+  { id: 'company',       label: 'Empresa',       Icon: Building2 },
   { id: 'contract_type', label: 'Tipo',          Icon: FileSignature },
   { id: 'procedure',     label: 'Procedimiento', Icon: Hammer },
   { id: 'cypher',        label: 'Avanzado',      Icon: Braces },
@@ -537,8 +538,9 @@ export default function FilterWorkspace({
         <div className="ws-body">
           <nav className="ws-cats">
             {CATS.filter((c) => shownIn(view, c.id)).map((c) => {
-              const n = catCount(c.id, group)
-              const soft = group.soft?.[c.id] != null && !group.negate
+              const upd = c.id === 'updated'
+              const n = upd ? 0 : catCount(c.id, group)
+              const soft = !upd && group.soft?.[c.id] != null && !group.negate
               const na = notApplicable(view, c.id, group)
               const byStatus = !graph && statusConflict(c.id, group.status)
               return (
@@ -552,23 +554,10 @@ export default function FilterWorkspace({
                   {na && <small className="ws-na">no aplica</small>}
                   {soft && <span className="ws-soft" title="Flexible">≈</span>}
                   {n > 0 && <span className="ws-badge">{n}</span>}
+                  {upd && months > 0 && <span className="ws-badge" title={`Últimos ${freshnessLabel(months)}`}>{months}m</span>}
                 </button>
               )
             })}
-            {shownIn(view, 'updated') && (() => {
-              const na = notApplicable(view, 'updated', group)
-              return (
-                <button type="button" title={na || undefined} aria-disabled={na ? true : undefined}
-                  className={`ws-cat${active === 'updated' ? ' on' : ''}${na ? ' na' : ''}`}
-                  onClick={() => (na ? askEnable('updated') : setActive('updated'))}>
-                  <History size={18} /> <span>Última actualización</span>
-                  {na && <small className="ws-na">no aplica</small>}
-                  {months > 0 && (
-                    <span className="ws-badge" title={`Últimos ${freshnessLabel(months)}`}>{months}m</span>
-                  )}
-                </button>
-              )
-            })()}
           </nav>
           <section className="ws-view">
             {(() => {

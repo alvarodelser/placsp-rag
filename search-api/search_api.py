@@ -287,9 +287,28 @@ def _get(clause: str | None, where: dict | None, limit: int, offset: int = 0,
     if where is not None:
         args.append(filt.where_to_gql(where))
     args += [f"limit: {limit}", f"offset: {offset}"]
-    extra = "_additional { id score }" if clause else "_additional { id }"
+    extra = ("_additional { id distance }" if clause.startswith("nearVector") else "_additional { id score }") \
+        if clause else "_additional { id }"
     gql = f"{{ Get {{ {CLASS}({', '.join(args)}) {{ {' '.join(fields or FIELDS)} {extra} }} }} }}"
     return _run_get(gql)
+
+
+def _as_fraction(hits: list[dict], clause: str | None, where, offset: int) -> None:
+    """Every `_score` on the scale 0–1 the client shows as a percentage. Hybrid scores already
+    are (relative fusion: the best hit 1); a nearVector hit's is its similarity, 1 − distance;
+    a BM25 one is relative to the query's best hit, as the ranked path scores terms."""
+    if not clause:
+        return
+    if clause.startswith("nearVector"):
+        for h in hits:
+            if h.get("_distance") is not None:
+                h["_score"] = round(max(0.0, 1 - h["_distance"]), 4)
+    elif clause.startswith("bm25"):
+        best = hits[0] if offset == 0 and hits else next(iter(_get(clause, where, 1, 0, fields=["title"])[0]), None)
+        top = (best or {}).get("_score") or 0.0
+        for h in hits:
+            if h.get("_score") is not None:
+                h["_score"] = round(min(1.0, h["_score"] / top), 4) if top > 0 else 0.0
 
 
 def _run_get(gql: str) -> tuple[list[dict], list | None]:
@@ -517,6 +536,7 @@ def search(
         (hits, errors), total = _concurrently(lambda: _get(clause, where, k, offset, sort), lambda: _count(where))
     else:
         (hits, errors), total = _get(clause, where, k, offset, sort), None
+    _as_fraction(hits, clause, where, offset)
     if len(filt.positive_groups(spec)) > 1:  # say which condición each result met
         for h in hits:
             m = filt.score_doc(h, spec)

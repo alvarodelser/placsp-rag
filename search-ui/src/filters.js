@@ -107,7 +107,9 @@ export const STATUS_RULES = {
   result:   { needs: 'closed', fix: ['ADJ', 'RES', 'ANUL'] },
   deadline: { needs: 'open', fix: ['PUB', 'PRE'] },
   updated:  { needs: 'open', fix: ['PUB', 'PRE'] },
+  company:  { needs: 'awarded', fix: ['ADJ', 'RES'] },   // licitaciones only knows the winner
 }
+const AWARDED_SET = new Set(['ADJ', 'RES'])
 const OPEN_SET = new Set(['PUB', 'PRE'])
 const isOpen = (c) => OPEN_SET.has(c)
 
@@ -119,6 +121,9 @@ export function statusConflict(key, status = []) {
   if (rule.needs === 'closed' && status.some(isOpen)) {
     return `${label} solo existe en licitaciones ya cerradas, y Estado incluye ${status.filter(isOpen).map((c) => STATUS_NAMES[c]).join(' y ')}`
   }
+  if (rule.needs === 'awarded' && status.some((c) => !AWARDED_SET.has(c))) {
+    return `${label} filtra por la adjudicataria: solo hay ganadora en licitaciones Adjudicadas o Resueltas, y Estado incluye ${status.filter((c) => !AWARDED_SET.has(c)).map((c) => STATUS_NAMES[c]).join(', ')}`
+  }
   if (rule.needs === 'open' && status.some((c) => !isOpen(c))) {
     return `${label} solo aplica a licitaciones abiertas (Anuncio previo o En plazo), y Estado incluye ${status.filter((c) => !isOpen(c)).map((c) => STATUS_NAMES[c]).join(', ')}`
   }
@@ -128,7 +133,8 @@ export function statusConflict(key, status = []) {
 /** The Estado that lets `key` apply: the states it can live with that are already chosen, else its default. */
 export function statusFix(key, status = []) {
   const rule = STATUS_RULES[key]
-  const keep = (status || []).filter((c) => (rule.needs === 'open' ? isOpen(c) : !isOpen(c)))
+  const fits = { open: isOpen, closed: (c) => !isOpen(c), awarded: (c) => AWARDED_SET.has(c) }[rule.needs]
+  const keep = (status || []).filter(fits)
   return keep.length ? keep : [...rule.fix]
 }
 

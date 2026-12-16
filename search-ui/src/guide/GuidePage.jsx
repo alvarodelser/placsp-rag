@@ -1,7 +1,7 @@
 // search-ui/src/guide/GuidePage.jsx — Perfil › Guía y tutoriales (#/cuenta/guia): the tutorials by topic, from
 // the basics to the advanced (tutorials.js LEVELS), the welcome tour first. Each topic folds; it starts folded
 // once all of its tutorials are done, and the choice is remembered on this device. Each card shows its
-// minidemo (still until hovered) and whether it was done, and when. Copy: docs/TUTORIALS.md.
+// minidemo (still until hovered) and whether it was done, and when.
 import { useState } from 'react'
 import { useGuide } from './GuideContext.jsx'
 import { LEVELS, suggested, tutorialById } from './tutorials.js'

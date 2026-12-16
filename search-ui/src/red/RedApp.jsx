@@ -27,12 +27,12 @@ import Select from '../components/Select.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
 import Legend, { Glyph, Line } from './Legend.jsx'
 import { keyFacts, useDetails } from './Details.jsx'
-import { licitacionHref } from '../components/licitacion/facts.js'
+import { licitacionHref, lotNumber } from '../components/licitacion/facts.js'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import FilterTally from '../components/FilterTally.jsx'
 import { criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
 import { neighbourhood } from './redApi.js'
-import { CACHE_MAX, FLOWER, CHOOSE, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
+import { CACHE_MAX, linkStyle, FLOWER, CHOOSE, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
   filterToGraphFilter, graphFilterToGroup, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, noun, pageItems, pairKey,
   parseRed, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
@@ -467,6 +467,10 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
   const isLoaded = loaded.has(n.id)
   const hiddenBidders = n.kind === 'contract' && n.n_hidden_bidders > 0 && !loads.some((x) => x.id === n.id && x.bidders === 'all')
   const lic = n.kind === 'contract' && licitacionHref({ syndication_id: d?.id || n.key })
+  // A lot opens its contract's licitación on the Lotes tab, at this lot.
+  const lotOf = n.kind === 'lot' && graph.edges.find((e) => e.rel === 'HAS_LOT' && e.dst === n.id)
+  const lotContract = lotOf && graph.nodes.find((x) => x.id === lotOf.src)
+  const lotLic = lotContract && licitacionHref({ syndication_id: lotContract.key }, { lote: lotNumber(n.key ?? n.id) })
   const org = n.kind === 'authority' || n.kind === 'company'
   return (
     <Pop label={`${KIND[n.kind].es}: ${n.name}`} kind={KIND[n.kind].es} glyph={<Glyph kind={n.kind} />} close={act.close}>
@@ -474,6 +478,7 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
       {keyFacts(n, d) && <p className="red-line">{keyFacts(n, d)}</p>}
       <div className="red-actions">
         {lic && <a className="btn" href={lic}>Ver la licitación <ArrowRight size={14} aria-hidden="true" /></a>}
+        {lotLic && <a className="btn" href={lotLic}>Ver el lote <ArrowRight size={14} aria-hidden="true" /></a>}
         {org && host?.showTenders && (
           <button type="button" className="btn" onClick={() => host.showTenders({ kind: n.kind, id: n.key, name: n.name })}>
             <Search size={14} aria-hidden="true" /> Ver sus licitaciones
@@ -511,7 +516,7 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
                     <button type="button" className="red-item" onClick={() => act.select(node.id)} aria-label={`${node.name}. ${edgeText(edge, n.id)}. Seleccionar`}>
                       <span className="red-item-name">{node.name}</span>
                       <span className={`red-item-edge o-${edge.outcome === 'won' || edge.won ? 'won' : 'other'}`}>
-                        {(edge.rel === 'PARTICIPATED' || edge.rel === 'DEALT') && <Line style={edge.rel === 'DEALT' ? { color: edge.won ? '#16a34a' : '#9ca3af', width: 2 } : OUTCOME[edge.outcome] || OUTCOME.unknown} />}
+                        {(edge.rel === 'PARTICIPATED' || edge.rel === 'DEALT') && <Line style={linkStyle(edge)} />}
                         {edgeText(edge, n.id)}
                         {edge.amount != null && ` · ${money(edge.amount)}`}
                         {edge.price != null && edge.outcome !== 'won' && ` · oferta ${money(edge.price)}`}
@@ -598,7 +603,7 @@ function Pages({ l, graph, busy, act }) {
 function EdgeCard({ e, byId, busy, act }) {
   const a = byId[e.src], co = byId[e.dst]
   return (
-    <Pop label="Detalle de la relación" kind="Relación" glyph={<Line style={{ color: e.won ? '#16a34a' : '#9ca3af', width: 3 }} />} close={act.close}>
+    <Pop label="Detalle de la relación" kind="Relación" glyph={<Line style={linkStyle(e)} />} close={act.close}>
       <h2>{a?.name} y {co?.name}</h2>
       <p className="red-line">{[`${nf(e.contracts)} ${noun('contract', e.contracts)}`, e.won ? `${nf(e.won)} adjudicado${e.won === 1 ? '' : 's'}` : 'ninguno adjudicado',
         e.amount != null && money(e.amount)].filter(Boolean).join(' · ')}</p>

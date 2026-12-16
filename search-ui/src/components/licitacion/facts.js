@@ -2,11 +2,16 @@
 // the saved list and the search results.
 import statusMap from '../../codelists/status.json'
 
-/** The href of a licitación's own page: by index id, else by syndication_id. */
-export const licitacionHref = (r) => {
+/** The href of a licitación's own page: by index id, else by syndication_id; `lote` opens that lot's tab. */
+export const licitacionHref = (r, { lote } = {}) => {
   const id = r?._id || r?.item_id || r?.syndication_id
-  return id ? `#/licitacion/${encodeURIComponent(id)}` : null
+  if (!id) return null
+  const base = `#/licitacion/${encodeURIComponent(id)}`
+  return lote != null ? `${base}?tab=lotes&lote=${encodeURIComponent(lote)}` : base
 }
+
+/** A lot's number from its graph key ("<syndication_id>:3" → "3"). */
+export const lotNumber = (key) => String(key ?? '').split(/[#:|/]/).pop()
 
 export function formatDate(iso) {
   if (!iso) return null

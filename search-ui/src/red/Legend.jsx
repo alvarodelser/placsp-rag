@@ -55,7 +55,7 @@ export function Glyph({ kind }) {
   if (kind === 'more') {
     return (
       <svg className="glyph glyph-more" viewBox="0 0 22 14" aria-hidden="true">
-        <rect x="1" y="2" width="20" height="10" rx="5" fill="#fff" stroke="#64748b" strokeDasharray="2.5 1.5" />
+        <rect x="1" y="2" width="20" height="10" rx="5" fill="#f3f4f6" stroke="#64748b" strokeDasharray="2.5 1.5" />
         <text x="11" y="10" textAnchor="middle" fontSize="7" fontWeight="700" fill="#64748b">+N</text>
       </svg>
     )

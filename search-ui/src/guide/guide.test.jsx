@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { useState } from 'react'
 
 const api = vi.hoisted(() => ({ getGuide: vi.fn(), putGuide: vi.fn() }))
@@ -163,26 +163,29 @@ describe('the step card', () => {
     expect(await screen.findByText('Buscando licitaciones…')).toBeInTheDocument()
   })
 
-  it('walks the filter criteria one by one, each its own link', async () => {
+  it('explains whichever criterion is open, and never makes the reader choose to go on', async () => {
+    const panel = document.createElement('div')
+    panel.innerHTML = '<div class="ws-panel"><nav class="ws-cats"><button class="ws-cat on">Ubicación</button></nav></div>'
+    for (const el of panel.querySelectorAll('*')) el.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 30, bottom: 30, right: 100 })
+    document.body.appendChild(panel)
     render(<GuideProvider><Host initial={{ filtersOpen: true }} /><Starter id="filtros" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start filtros'))
-    // The panel is open already: step 1 is done on its own.
-    expect(await screen.findByText('CPV por niveles')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Siguiente: Ubicación/ }))
-    expect(screen.getByText('Sobre el mapa')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Avanzado' }))
-    expect(screen.getByText('Condiciones a medida')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Terminar' }))
+    // The panel is open already: step 1 is done on its own, and step 2 talks about the open tab.
     expect(await screen.findByText('Elige y mira cuántas quedan')).toBeInTheDocument()
+    expect(screen.getByText('Sobre el mapa.')).toBeInTheDocument()
+    expect(within(screen.getByRole('navigation', { name: 'Criterios' })).getByRole('button', { name: 'Ubicación' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('button', { name: /Ubicación: Madrid/ })).toHaveClass('gt-quiet')
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    expect(await screen.findByText('Exigir o solo preferir')).toBeInTheDocument()
+    // The last step asks nothing: «Finalizar» closes it, flexible or not.
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }))
+    expect(await screen.findByText('Filtros: hecho')).toBeInTheDocument()
+    panel.remove()
   })
 
-  it('«Elige» moves on when a criterion is chosen', async () => {
-    render(<GuideProvider><Host initial={{ filtersOpen: true }} /><Starter id="filtros" /></GuideProvider>)
-    fireEvent.click(await screen.findByText('start filtros'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Saltar el repaso' }))
-    await screen.findByText('Elige y mira cuántas quedan')
-    act(() => setApp((c) => ({ ...c, filters: { ...c.filters, groups: [{ ...c.filters.groups[0], nuts: ['ES300'] }] } })))
-    expect(await screen.findByText('Exigir o solo preferir')).toBeInTheDocument()
+  it('no step but the welcome’s first dims the page', () => {
+    const dimmed = TUTORIALS.flatMap((t) => t.steps.map((s, k) => (s.dim ? `${t.id}:${k}` : null))).filter(Boolean)
+    expect(dimmed).toEqual(['primeros-pasos:0'])
   })
 })
 
@@ -195,13 +198,59 @@ describe('the Red tutorial', () => {
   })
 })
 
+describe('Filtrar la red', () => {
+  const box = (html) => {
+    const el = document.createElement('div')
+    el.innerHTML = html
+    for (const x of [el, ...el.querySelectorAll('*')]) x.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 30, bottom: 30, right: 100 })
+    document.body.appendChild(el)
+    return el
+  }
+
+  it('asks for a network only when there is none, and offers the user’s company', async () => {
+    render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red-filtros" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start red-filtros'))
+    expect(await screen.findByText(/carga primero una empresa o un órgano/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cargar LIMPIEZAS ACME SL' })).toHaveClass('gt-quiet')
+  })
+
+  it('follows the legend: folded → open, then a hidden kind; nothing is required to go on', async () => {
+    const el = box('<section class="red-graph"><div class="rg-legend"><button class="rg-legend-head">Vista y leyenda</button></div></section><p class="red-status">11 nodos</p>')
+    render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red-filtros" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start red-filtros'))
+    expect(await screen.findByText(/abre «Vista y leyenda»/)).toBeInTheDocument()
+    const body = box('<div class="rg-legend-body"><button class="rg-kind" aria-pressed="false">Contratos</button></div>')
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    expect(await screen.findByText('Oculta lo que sobra')).toBeInTheDocument()
+    expect(await screen.findByText(/Púlsalo otra vez para traerlo de vuelta/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    expect(await screen.findByText('Lo que un filtro normal no puede')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
+    expect(await screen.findByRole('heading', { name: /Paso 4 de 4\s*Historial/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }))
+    expect(await screen.findByText('Filtrar la red: hecho.')).toBeInTheDocument()
+    el.remove(); body.remove()
+  })
+
+  it('comes after «Red de contratación», whose «hecho» card offers it', async () => {
+    expect(nextTutorial('red').id).toBe('red-filtros')
+    const el = box('<section class="red-graph"></section>')
+    render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red" /></GuideProvider>)
+    fireEvent.click(await screen.findByText('start red'))
+    act(() => { box('<nav class="red-trail"><ol><li>x</li></ol></nav>') })
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar' }))
+    expect(await screen.findByRole('button', { name: 'Siguiente: Filtrar la red' })).toBeInTheDocument()
+    el.remove()
+  })
+})
+
 describe('Perfil › Guía y tutoriales', () => {
   it('lists the tutorials by topic, shows which are done, and folds a topic', async () => {
     localStorage.removeItem('guide.folded')
     api.getGuide.mockResolvedValue({ state: { welcome: 'started', done: { filtros: '2026-12-01', 'varios-filtros': '2026-12-02' } } })
     render(<GuideProvider><Host initial={{ page: 'account' }} /><GuidePage /></GuideProvider>)
     expect(await screen.findByText('Recorrido de bienvenida')).toBeInTheDocument()
-    expect(screen.getByText('2 de 6')).toBeInTheDocument()
+    expect(screen.getByText('2 de 7')).toBeInTheDocument()
     // Empezar and Red are open; Filtros, all done, starts folded.
     const filtros = screen.getByRole('button', { name: /Filtros/ })
     expect(filtros).toHaveAttribute('aria-expanded', 'false')
@@ -224,10 +273,11 @@ describe('definitions', () => {
       expect(t.steps.length).toBeGreaterThanOrEqual(2)
       expect(t.steps.length).toBeLessThanOrEqual(5)
       expect(DEMOS[t.demo]).toBeTruthy()
-      for (const s of t.steps) {
+      t.steps.forEach((s, k) => {
         expect(s.title).toBeTruthy()
-        expect(!!(s.done || s.event || s.ack || s.parts)).toBe(true)
-      }
+        // The last step always has «Finalizar».
+        expect(!!(s.done || s.event || s.ack || s.parts || k === t.steps.length - 1)).toBe(true)
+      })
     }
   })
   it('every gesture is one the card knows how to draw', () => {

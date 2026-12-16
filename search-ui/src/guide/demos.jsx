@@ -1,11 +1,12 @@
-// search-ui/src/guide/demos.jsx — the minidemos (docs/TUTORIALS.md «Minidemos»): short loops that show a
+// search-ui/src/guide/demos.jsx — the minidemos: short loops that show a
 // feature on a pared-down copy of the interface. Drawn on a 480×300 stage scaled to the box, driven by a
 // clock (useLoop), not by video: crisp at any size, no files, and the copy can carry the user's own search.
 // The pieces copy the app's own: the result card (ResultCard), the filter panel (FilterWorkspace), the
 // digest email (search-api/digest.py) and the network's side panel (red/Details).
 // With «reducir movimiento», or `paused`, the hold frame shows, still.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bell, Bookmark, Euro, FileSignature, Layers, ListChecks, LoaderCircle, MapPin, Search, Sparkles } from '../icons.js'
+import { KIND } from '../red/model.js'
+import { Bell, Bookmark, ExternalLink, FileText, Mail, Euro, FileSignature, Layers, ListChecks, LoaderCircle, MapPin, Search, Sparkles } from '../icons.js'
 import { INCLUDE_COLORS } from '../filters.js'
 
 const W = 480
@@ -147,7 +148,7 @@ const BLUE = INCLUDE_COLORS[0]
 const CYAN = INCLUDE_COLORS[1]
 
 /** ResultCard: badges and score, then its lines; the «Guardar» gutter on the right; filtro bands on the left. */
-function RCard({ top, h, badges = ['Licitación', 'En plazo'], score, bands, style, children }) {
+function RCard({ top, h, badges = ['Licitación', 'En plazo'], score, pen, bands, style, children }) {
   return (
     <div className="gd-rcard" style={{ left: 24, top, width: 432, height: h, ...style }}>
       {bands && <span className="gd-bands">{bands.map((c, i) => <i key={i} style={{ background: c.color || c, ...c.style }} />)}</span>}
@@ -155,7 +156,7 @@ function RCard({ top, h, badges = ['Licitación', 'En plazo'], score, bands, sty
         {(badges || score != null) && (
           <div className="gd-rtop">
             {(badges || []).map((b) => <span key={b} className={`gd-badge${b === 'En plazo' ? ' ok' : ''}`}>{b}</span>)}
-            {score != null && <span className="gd-rscore">{score}%</span>}
+            {score != null && <span className={`gd-rscore${pen ? ' pen' : ''}`}>{score}%</span>}
           </div>
         )}
         {children}
@@ -214,40 +215,36 @@ function M1({ t }) {
 }
 
 // ── M2 · Exigir o preferir ──────────────────────────────────────────────────
-// The filter panel: Presupuesto, the minimum dragged to 100.000 €, then «Flexibilizar»; then the results.
-const SL = { x0: 186, x1: 444, y: 112 }
-const HIST = [3, 5, 8, 12, 15, 17, 16, 14, 12, 10, 8, 6, 5, 3, 2, 1]
+// The case: you look for services, but some authorities file them as works by mistake. Tipo → Servicios
+// (the count drops), «Flexibilizar» (it comes back), then the results: the services first, and below them
+// the «Obras» that would have been lost, their score and their «No cumple Tipo» in orange.
+const TIPOS = [['Obras', 380], ['Servicios', 860], ['Suministros', 410]]
 function M2({ t }) {
-  const drag = smooth(k01(t, 1.15, 0.65))
-  const pos = 0.4 * drag // 100.000 € on the log axis from 1.000 € to 100 M€
-  const kx = lerp(SL.x0, SL.x1, pos)
-  const min = Math.round(10 ** (3 + 5 * pos) / (pos > 0.3 ? 10000 : 100)) * (pos > 0.3 ? 10000 : 100)
+  const picked = t > 1.25
   const flex = t > 2.45
-  const count = t < 2.45 ? Math.round(lerp(1240, 310, drag)) : roll(t, 2.5, 0.45, 310, 1240)
+  const count = t < 1.25 ? 1240 : t < 2.45 ? roll(t, 1.3, 0.45, 1240, 860) : roll(t, 2.5, 0.45, 860, 1240)
   const panel = 1 - p(t, 3.3, 0.25)
   const res = (i) => enter(t, 3.5 + i * 0.12, 0.3)
   return (
     <>
       {panel > 0.01 && (
-        <Workspace count={count} badge={t > 1.8 ? 1 : null} style={{ opacity: panel, transform: `scale(${lerp(0.97, 1, panel)})` }}>
+        <Workspace count={count} badge={picked ? 1 : null} style={{ opacity: panel, transform: `scale(${lerp(0.97, 1, panel)})` }}>
           <div className="gd-ws-side" />
-          {[[Layers, 'CPV'], [MapPin, 'Ubicación'], [Euro, 'Presupuesto'], [ListChecks, 'Estado'], [FileSignature, 'Tipo']].map(([Icon, label], i) => (
-            <CritItem key={label} Icon={Icon} label={label} on={i === 2 && t > 0.55} style={{ left: 6, top: 36 + i * 27, width: 138 }}
-              badge={i === 2 && t > 1.8 ? pop(t, 1.8) : null} soft={i === 2 && flex ? pop(t, 2.45) : null} />
+          {[[ListChecks, 'Estado'], [Euro, 'Presupuesto'], [Layers, 'CPV'], [MapPin, 'Ubicación'], [FileSignature, 'Tipo']].map(([Icon, label], i) => (
+            <CritItem key={label} Icon={Icon} label={label} on={i === 4 && t > 0.55} style={{ left: 6, top: 36 + i * 27, width: 138 }}
+              badge={i === 4 && picked ? pop(t, 1.25) : null} soft={i === 4 && flex ? pop(t, 2.45) : null} />
           ))}
-          <div className="gd-hist" style={{ left: SL.x0 - 16, top: 50, width: SL.x1 - SL.x0, opacity: p(t, 0.6, 0.3) }}>
-            {HIST.map((v, i) => <i key={i} style={{ height: v * 2.4, opacity: (i + 0.5) / HIST.length < pos ? 0.35 : 1 }} />)}
-          </div>
           <div className="gd-layer" style={{ opacity: p(t, 0.6, 0.3) }}>
-            <span className="gd-track" style={{ left: SL.x0 - 16, top: SL.y - 7, width: SL.x1 - SL.x0 }} />
-            <span className="gd-track on" style={{ left: kx - 16, top: SL.y - 7, width: SL.x1 - kx }} />
-            {['10k', '100k', '1M', '10M'].map((l, i) => <span key={l} className="gd-tick" style={{ left: lerp(SL.x0, SL.x1, 0.2 * (i + 1)) - 26, top: SL.y + 2 }}>{l}</span>)}
-            <span className="gd-knob" style={{ left: kx - 16 - 7, top: SL.y - 13 }} />
-            <span className="gd-knob" style={{ left: SL.x1 - 16 - 7, top: SL.y - 13 }} />
-            <span className="gd-val" style={{ left: SL.x0 - 16, top: SL.y + 18 }}>{nf(min)} €</span>
-            <span className="gd-val" style={{ left: SL.x1 - 16 - 104, top: SL.y + 18, width: 104 }}>100.000.000 €</span>
+            {TIPOS.map(([label, n], i) => {
+              const on = label === 'Servicios' && picked
+              return (
+                <span key={label} className={`gd-tipo${on ? ' on' : ''}`} style={{ left: 170, top: 44 + i * 34, width: 250 }}>
+                  <i style={on ? pop(t, 1.25, 0.25) : undefined}>{on ? '✓' : ''}</i>{label}<small>{nf(n)}</small>
+                </span>
+              )
+            })}
           </div>
-          <span className={`gd-strict${flex ? ' on' : ''}`} style={{ right: 12, top: 176, ...(t > 1.8 ? (flex ? pop(t, 2.45) : enter(t, 1.85, 0.25, 4)) : { opacity: 0 }) }}>
+          <span className={`gd-strict${flex ? ' on' : ''}`} style={{ right: 12, top: 176, ...(picked ? (flex ? pop(t, 2.45) : enter(t, 1.35, 0.25, 4)) : { opacity: 0 }) }}>
             {flex ? '≈ Flexible · −30 %' : 'Flexibilizar'}
           </span>
         </Workspace>
@@ -255,19 +252,19 @@ function M2({ t }) {
       {panel < 1 && (
         <>
           {[92, 85].map((s, i) => (
-            <RCard key={s} top={8 + i * 60} h={54} score={s} style={res(i)}>
+            <RCard key={s} top={8 + i * 60} h={54} score={s} badges={['Licitación', 'Servicios', 'En plazo']} style={res(i)}>
               <Bar w={[260, 220][i]} style={{ height: 10, background: '#d5dae5' }} /><Bar w={[150, 170][i]} />
             </RCard>
           ))}
-          {[62, 55].map((s, i) => (
-            <RCard key={s} top={128 + i * 60} h={54} score={s} style={res(2 + i)}>
-              <span className="gd-match gd-match-pen" style={pop(t, 4.0 + i * 0.15)}>No cumple Presupuesto (×0,70)</span>
+          {[64, 55].map((s, i) => (
+            <RCard key={s} top={128 + i * 60} h={54} score={s} pen badges={['Licitación', 'Obras', 'En plazo']} style={res(2 + i)}>
+              <span className="gd-match gd-match-pen" style={pop(t, 4.0 + i * 0.15)}>No cumple Tipo (×0,70)</span>
               <Bar w={[240, 200][i]} style={{ height: 10, background: '#d5dae5' }} />
             </RCard>
           ))}
         </>
       )}
-      <Cursor t={t} acts={[[0.55, 80, 108], [1.15, SL.x0, SL.y, 'drag', lerp(SL.x0, SL.x1, 0.4), SL.y, 0.65], [2.45, 412, 193], [3.2, 402, 235]]} />
+      <Cursor t={t} acts={[[0.55, 80, 162], [1.25, 204, 98], [2.45, 412, 193], [3.2, 402, 235]]} />
     </>
   )
 }
@@ -361,8 +358,11 @@ function M5({ t, query }) {
   const fold = smooth(k01(t, 2.15, 0.45))
   const daily = t > 1.4
   const adj = t > 4.4
-  // At the end it is filed away: it slides off to the right, gathering speed, and the list is back.
-  const out = k01(t, 6.75, 0.45)
+  // At the end it is sent: it squeezes into a small mail icon, which pops with a burst of sparks and is gone.
+  const squeeze = smooth(k01(t, 6.0, 0.4))
+  const icon = k01(t, 6.3, 0.32)
+  const burst = k01(t, 6.42, 0.5)
+  const gone = k01(t, 6.95, 0.22)
   return (
     <>
       <div className="gd-meta" style={{ left: 24, top: 18, width: 432 }}>
@@ -383,8 +383,8 @@ function M5({ t, query }) {
         <div className={`gd-field${daily ? ' on' : ''}`}><small>Avisos por email</small><span>{daily ? 'Cada día · 8:00' : 'Cada semana'}</span></div>
         <span className={`gd-btn${t > 2.0 && t < 2.3 ? ' down' : ''}`}>Guardar</span>
       </div>
-      <div className="gd-mail" style={out > 0
-        ? { left: 60, top: 6, width: 360, height: 248, opacity: 1 - out * out, transform: `translateX(${out * out * 220}px) rotate(${out * 3}deg)` }
+      <div className="gd-mail" style={squeeze > 0
+        ? { left: 60, top: 6, width: 360, height: 248, opacity: 1 - clamp((squeeze - 0.55) / 0.35), transform: `scale(${lerp(1, 0.06, squeeze)})`, borderRadius: lerp(12, 120, squeeze) }
         : { left: 60, top: 6, width: 360, height: 248, ...enter(t, 2.9, 0.35, -14) }}>
         <div className="gd-mail-kick">Suscripción diaria · 3 novedades</div>
         <div className="gd-mail-title">{q}</div>
@@ -405,7 +405,27 @@ function M5({ t, query }) {
           <span className="gd-mail-win" style={enter(t, 4.6, 0.3, 3)}>Adjudicada a <b>Limpiezas Norte SL</b> por 212.000 €</span>
         </div>
       </div>
+      {icon > 0 && gone < 1 && <Sent icon={icon} burst={burst} gone={gone} />}
       <Cursor t={t} acts={[[0.6, 356, 29], [1.4, 300, 143], [2.0, 340, 205]]} />
+    </>
+  )
+}
+
+// The sent email: a small mail icon where the email squeezed, popping with a ring of sparks, then gone.
+const BURST = ['var(--accent)', 'var(--ok)', '#f59e0b', '#2563eb', '#ec4899']
+function Sent({ icon, burst, gone }) {
+  const size = (0.6 + 0.4 * backOut(icon)) * (1 - ease(gone))
+  return (
+    <>
+      {burst > 0 && burst < 1 && Array.from({ length: 10 }, (_, i) => {
+        const ang = (i / 10) * Math.PI * 2 - Math.PI / 2
+        const r = lerp(10, i % 2 ? 26 : 34, ease(burst))
+        const d = (1 - burst) * (i % 2 ? 4 : 5.5)
+        return <i key={i} className="gd-sent-dot" style={{ left: 240 + Math.cos(ang) * r - d / 2, top: 130 + Math.sin(ang) * r - d / 2, width: d, height: d, background: BURST[i % BURST.length] }} />
+      })}
+      <span className="gd-sent" style={{ opacity: ease(Math.min(1, icon * 2)), transform: `translate(-50%, -50%) scale(${size})` }} aria-hidden="true">
+        <Mail size={13} strokeWidth={2.4} />
+      </span>
     </>
   )
 }
@@ -473,13 +493,151 @@ function M6({ t }) {
   )
 }
 
+// ── M7 · Filtrar la red y volver sobre tus pasos ─────────────────────────────
+// The Red's legend is a set of switches: pressing «Contratos» takes the contracts off the map. Opening a
+// company adds a step to the historial above; pointing at the first step lights its node on the map.
+function M7({ t }) {
+  const col = (k) => KIND[k].color
+  const A = { x: 150, y: 140 }
+  const comps = [[-2.3, 92, 13], [-1.2, 96, 10], [0.2, 92, 9], [1.4, 90, 8], [2.6, 92, 8]]
+    .map(([a, d, r]) => ({ x: A.x + Math.cos(a) * d, y: A.y + Math.sin(a) * d * 0.8, r }))
+  // A contract between the authority and each company: the diamond halfway along.
+  const deals = comps.map((c) => ({ x: (A.x + c.x) / 2, y: (A.y + c.y) / 2 }))
+  const hide = smooth(k01(t, 1.5, 0.4))             // «Contratos» switched off
+  const big = comps[1]
+  const opened = t > 2.9
+  const more = [-0.55, 0, 0.55].map((a) => ({ x: big.x + Math.cos(a) * 64, y: big.y + Math.sin(a) * 34 }))
+  const lit = t > 4.1 && t < 5.9                      // the historial's first step pointed at
+  const kinds = [['authority', 'Órganos', opened ? 4 : 1], ['company', 'Empresas', comps.length], ['contract', 'Contratos', deals.length]]
+  return (
+    <>
+      <div className="gd-graph" style={{ left: 12, top: 40, width: 456, height: 214 }} />
+      <div className="gd-trail" style={{ left: 14, top: 8 }}>
+        <span className={`gd-step${lit ? ' hint' : ''}${!opened ? ' on' : ''}`}><i style={{ background: col('authority') }} />Ayto. Móstoles</span>
+        {opened && <span className="gd-sep" style={pop(t, 2.95)}>›</span>}
+        {opened && <span className="gd-step on" style={pop(t, 3.0)}><i style={{ background: col('company') }} />Limpiezas Norte</span>}
+      </div>
+      <svg className="gd-svg" width={W} height={260} aria-hidden="true">
+        {comps.map((c, i) => (
+          <line key={`l${i}`} x1={A.x} y1={A.y} x2={c.x} y2={c.y} stroke="#94a3b8" strokeWidth={1.4} opacity={p(t, 0.3 + i * 0.1, 0.4)} />
+        ))}
+        {more.map((e, i) => {
+          const k = smooth(k01(t, 3.0 + i * 0.12, 0.4))
+          const len = Math.hypot(e.x - big.x, e.y - big.y)
+          return <line key={`m${i}`} x1={big.x} y1={big.y} x2={e.x} y2={e.y} stroke="#94a3b8" strokeWidth={1.4} strokeDasharray={len} strokeDashoffset={len * (1 - k)} />
+        })}
+        {deals.map((d, i) => {
+          const s = (1 - hide) * backOut(k01(t, 0.5 + i * 0.08, 0.3))
+          return s > 0.01 && <path key={`d${i}`} d={`M${d.x} ${d.y - 6 * s} L${d.x + 6 * s} ${d.y} L${d.x} ${d.y + 6 * s} L${d.x - 6 * s} ${d.y}Z`} fill={col('contract')} opacity={1 - hide} />
+        })}
+        {lit && <circle cx={A.x} cy={A.y} r={22 + 3 * Math.sin((t - 4.1) * 6)} fill="none" stroke="var(--accent)" strokeWidth={2.5} opacity={p(t, 4.1, 0.2)} />}
+        <circle cx={A.x} cy={A.y} r={15 * backOut(k01(t, 0.1, 0.35))} fill={col('authority')} />
+        {comps.map((c, i) => (
+          <circle key={`c${i}`} cx={c.x} cy={c.y} r={c.r * backOut(k01(t, 0.35 + i * 0.1, 0.35))} fill={col('company')}
+            stroke={i === 1 && opened ? '#0f172a' : 'none'} strokeWidth={2} />
+        ))}
+        {more.map((e, i) => <circle key={`x${i}`} cx={e.x} cy={e.y} r={7 * backOut(k01(t, 3.25 + i * 0.12, 0.3))} fill={col('authority')} />)}
+        <text className="gd-node-label" x={A.x} y={A.y + 30} textAnchor="middle" opacity={p(t, 0.4, 0.3)}>Ayto. Móstoles</text>
+        <text className="gd-node-label" x={big.x} y={big.y + 24} textAnchor="middle" opacity={p(t, 0.8, 0.3)}>Limpiezas Norte</text>
+      </svg>
+      <div className="gd-rlegend" style={{ left: 336, top: 52, ...enter(t, 0.2, 0.3, 4) }}>
+        <b>Vista y leyenda</b>
+        {kinds.map(([k, label, n]) => {
+          const off = k === 'contract' && t > 1.5
+          return (
+            <span key={k} className={`gd-rkind${off ? ' off' : ''}`}>
+              {k === 'contract'
+                ? <svg width="10" height="10" viewBox="0 0 16 16"><path d="M8 3 13 8 8 13 3 8Z" fill={col(k)} /></svg>
+                : <i style={{ background: col(k) }} />}
+              {label}<small>{n}</small>
+            </span>
+          )
+        })}
+      </div>
+      <div className="gd-rstatus" style={{ left: 22, top: 230 }}>
+        {t < 1.6 ? '11 nodos' : opened ? '9 nodos' : '6 nodos'}{t > 1.6 && <span style={enter(t, 1.6, 0.25, 2)}> · ocultos: contratos</span>}
+      </div>
+      <Cursor t={t} acts={[[1.5, 372, 134], [2.9, big.x + 3, big.y + 4], [4.1, 60, 18, 'hover']]} />
+    </>
+  )
+}
+
+// ── M8 · La licitación ──────────────────────────────────────────────────────
+// The licitación page (components/licitacion), pared down: its head, then the cursor goes through the tabs —
+// Resumen (object, timeline), Lotes (award criteria and solvency), Documentos (the pliegos), Similares.
+const LTABS = [['Resumen', 28, 66], ['Lotes', 98, 46], ['Documentos', 148, 82], ['Similares', 234, 70]]
+const LTAP = [1.7, 3.1, 4.5]
+function M8({ t }) {
+  const on = LTAP.filter((x) => t >= x).length
+  // The underline slides from one tab to the next.
+  const k = on === 0 ? 0 : smooth(k01(t, LTAP[on - 1], 0.3))
+  const from = LTABS[Math.max(0, on - 1)]
+  const to = LTABS[on]
+  const ux = lerp(from[1], to[1], k)
+  const uw = lerp(from[2], to[2], k)
+  const shown = (i) => (on === i ? enter(t, i === 0 ? 0.5 : LTAP[i - 1] + 0.05, 0.3, 6) : { display: 'none' })
+  return (
+    <>
+      <div className="gd-lic" style={{ left: 12, top: 6, width: 456, height: 248, ...enter(t, 0.05, 0.3, 4) }}>
+        <div className="gd-lic-kick"><span className="gd-badge">Servicios</span><span className="gd-mono">EXP 2026/114</span></div>
+        <div className="gd-lic-title">Limpieza de colegios públicos</div>
+        <div className="gd-lic-mid"><span><small>Órgano de contratación</small><u>Ayuntamiento de Getafe</u></span><b>212.000 €</b></div>
+        <div className="gd-lic-period"><span className="gd-dot" />Abierta <span>2 mar. → 30 mar.</span> <em>(en 12 días)</em></div>
+      </div>
+      <div className="gd-ltabs" style={{ left: 12, top: 104, width: 456 }}>
+        {LTABS.map(([label, x, w], i) => (
+          <span key={label} className={`gd-ltab${i === on ? ' on' : ''}`} style={{ left: x - 12, width: w }}>{label}</span>
+        ))}
+        <i className="gd-luline" style={{ left: ux - 12, width: uw }} />
+      </div>
+      <div className="gd-lpane" style={{ left: 28, top: 142, width: 424, ...shown(0) }}>
+        <div className="gd-lh">Objeto</div>
+        <Bar w={400} /><Bar w={330} style={{ marginTop: 5 }} />
+        <div className="gd-lh" style={{ marginTop: 10 }}>Cronología</div>
+        <div className="gd-tl">
+          {[['Publicada', '2 mar.', 1], ['Fin de ofertas', '30 mar.', 1], ['Adjudicación', '—', 0]].map(([e, d, done], i) => (
+            <span key={e} style={pop(t, 0.8 + i * 0.15)}><i className={done ? 'on' : ''} /><b>{d}</b>{e}</span>
+          ))}
+        </div>
+      </div>
+      <div className="gd-lpane" style={{ left: 28, top: 142, width: 424, ...shown(1) }}>
+        <div className="gd-lh">Lote 1 · Colegios zona norte <span>120.000 €</span></div>
+        <div className="gd-crit">
+          <span style={{ width: `${60 * p(t, 1.95, 0.5)}%`, background: 'var(--accent)' }}>Precio 60</span>
+          <span style={{ width: `${40 * p(t, 2.15, 0.5)}%`, background: '#a5b4fc' }}>Calidad 40</span>
+        </div>
+        <div className="gd-lh" style={{ marginTop: 14 }}>Solvencia</div>
+        <div className="gd-req"><i />Económica: volumen anual ≥ 180.000 €</div>
+        <div className="gd-req"><i />Técnica: 3 servicios similares</div>
+      </div>
+      <div className="gd-lpane gd-docs" style={{ left: 28, top: 142, width: 424, ...shown(2) }}>
+        {[['Pliego administrativo', 'PCAP'], ['Prescripciones técnicas', 'PPT'], ['Anuncio de licitación', 'PDF']].map(([n, tag], i) => (
+          <span key={n} className="gd-doc" style={enter(t, 3.2 + i * 0.12, 0.25, 4)}>
+            <FileText size={16} aria-hidden="true" /><b>{n}</b><small>{tag}</small><ExternalLink size={12} aria-hidden="true" />
+          </span>
+        ))}
+      </div>
+      <div className="gd-lpane" style={{ left: 28, top: 142, width: 424, ...shown(3) }}>
+        {[[92, 300], [88, 260], [85, 320]].map(([sim, w], i) => (
+          <div key={sim} className="gd-sim" style={enter(t, 4.6 + i * 0.12, 0.25, 4)}>
+            <span className="gd-badge ok">En plazo</span><Bar w={w * 0.85} /><b>{sim}%</b>
+          </div>
+        ))}
+      </div>
+      <Cursor t={t} acts={LTAP.map((at, i) => [at, LTABS[i + 1][1] + LTABS[i + 1][2] / 2, 120])} />
+    </>
+  )
+}
+
 export const DEMOS = {
-  M1: { C: M1, T: 6.2, caption: 'Por significado: otras palabras, erratas, otros idiomas', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
-  M2: { C: M2, T: 6.6, caption: 'Exige un criterio, o solo prefiérelo', label: 'En el panel de filtros se pide un presupuesto de más de 100.000 €: quedan 310. Al hacerlo flexible vuelven las 1.240, y las que no lo cumplen bajan en la lista con su puntuación multiplicada por 0,70.' },
-  M3: { C: M3, T: 5.6, caption: 'Dos filtros, una sola lista', label: 'Al añadir un segundo filtro, sus licitaciones se intercalan en la lista con su color; una que cumple los dos lleva ambas marcas.' },
-  M4: { C: M4, T: 6.4, caption: 'Dilo en una frase y el filtro se rellena', label: 'La frase «obras en plazo en Madrid» se convierte en tres criterios, tipo, estado y ubicación, y la lista baja a 312 resultados.' },
-  M5: { C: M5, T: 7.6, caption: 'Lo nuevo y lo que cambia, en tu email', label: 'Se guarda una búsqueda con avisos diarios; el email trae dos licitaciones nuevas y una que ha cambiado de estado: ahora está adjudicada.' },
-  M6: { C: M6, T: 6.4, caption: 'Quién gana con quién, y por cuánto', label: 'Un órgano de contratación y las empresas a las que adjudica, del tamaño de lo adjudicado; al abrir la mayor se ve su ficha y aparecen sus otros órganos.' },
+  M1: { C: M1, T: 6.2, caption: 'Búsqueda', label: 'La búsqueda «mantenimiento de ascensores» encuentra «conservación de aparatos elevadores», un título con la errata «mantenimeinto» y «manteniment dels ascensors», en catalán.' },
+  M2: { C: M2, T: 6.6, caption: 'Filtros flexibles', label: 'Se buscan servicios: en el panel de filtros se marca Tipo · Servicios y quedan 860. Al hacerlo flexible vuelven las 1.240, y las publicadas como obras bajan en la lista, con su puntuación multiplicada por 0,70 y en naranja.' },
+  M3: { C: M3, T: 5.6, caption: 'Varios filtros', label: 'Al añadir un segundo filtro, sus licitaciones se intercalan en la lista con su color; una que cumple los dos lleva ambas marcas.' },
+  M4: { C: M4, T: 6.4, caption: 'Autofiltros', label: 'La frase «obras en plazo en Madrid» se convierte en tres criterios, tipo, estado y ubicación, y la lista baja a 312 resultados.' },
+  M5: { C: M5, T: 7.7, hold: 5.6, caption: 'Alertas', label: 'Se guarda una búsqueda con avisos diarios; el email trae dos licitaciones nuevas y una que ha cambiado de estado: ahora está adjudicada.' },
+  M6: { C: M6, T: 6.4, caption: 'Red', label: 'Un órgano de contratación y las empresas a las que adjudica, del tamaño de lo adjudicado; al abrir la mayor se ve su ficha y aparecen sus otros órganos.' },
+  M7: { C: M7, T: 6.8, caption: 'Filtrar la red', label: 'En la leyenda de la red se pulsa «Contratos» y los contratos desaparecen del mapa. Al abrir una empresa, el historial de arriba suma un paso; al señalar el primero, su órgano se ilumina en la red.' },
+  M8: { C: M8, T: 7.0, caption: 'Licitación', label: 'La página de una licitación: su cabecera con órgano, importe y plazo; luego sus pestañas: el resumen con la cronología, los lotes con sus criterios de adjudicación y solvencia, los pliegos, y las licitaciones similares con su parecido.' },
 }
 
 /** A minidemo filling the width of its box. `paused`: shows the hold frame (the profile's cards until hovered).
@@ -490,7 +648,7 @@ export default function Demo({ id, query, paused = false, at = null }) {
   const box = useRef(null)
   const [bw, setBw] = useState(W)
   const reduce = useReducedMotion()
-  const loop = useLoop(d?.T || 6, (d?.T || 6) - 0.9, !!d && !paused && !reduce && at == null)
+  const loop = useLoop(d?.T || 6, d?.hold ?? (d?.T || 6) - 0.9, !!d && !paused && !reduce && at == null)
   const t = at ?? loop
   useLayoutEffect(() => {
     const el = box.current

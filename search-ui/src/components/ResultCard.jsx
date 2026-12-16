@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { money } from '../format.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
-import { Bookmark, ExternalLink, FileText } from '../icons.js'
+import { Bookmark, ExternalLink, FileText, Network } from '../icons.js'
 import { formatDate, licitacionHref, liveStatus } from './licitacion/facts.js'
 import PliegosModal from './PliegosModal.jsx'
 import { redHref } from '../red/model.js'
@@ -108,9 +108,9 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
       {showGroup && <GroupBands met={metGroups(r._match)} groups={groups} />}
       <div className="card-main">
         {r._similarity != null && <SimilarityBadge value={r._similarity} rank={rank} />}
-        {r._score != null && (r._match
-          ? <span className="score" title="Puntuación combinada">{Math.round(r._score * 100)}%</span>
-          : <span className="score">{Number(r._score).toFixed(3)}</span>)}
+        {r._score != null && (r._match?.penalized?.length
+          ? <span className="score score-pen" title="Puntuación rebajada por criterios flexibles que no cumple">{Math.round(r._score * 100)}%</span>
+          : <span className="score" title="Puntuación">{Math.round(r._score * 100)}%</span>)}
         <div className="badges">
           {r.category && <span className="badge">{r.category}</span>}
           {r.contract_type && <span className="badge">{r.contract_type}</span>}
@@ -146,6 +146,12 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           <a className="relgutter ext" href={r.source_url} target="_blank" rel="noopener noreferrer" title="Abrir el anuncio original en PLACSP">
             <ExternalLink size={20} />
             <span>Original</span>
+          </a>
+        )}
+        {r.syndication_id && (
+          <a className="relgutter red" aria-label="Ver en la red" href={redHref('contract', r.syndication_id)} title="Ver en la red: quién la adjudica, quién la gana y quién licita">
+            <Network size={20} />
+            <span>Red</span>
           </a>
         )}
         <button

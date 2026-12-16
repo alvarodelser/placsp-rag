@@ -152,6 +152,13 @@ button.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--i
 .tv { display: grid; gap: 16px; }
 .tv-head { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px; display: grid; gap: 14px; }
 .tv-head h2 { font-size: 22px; line-height: 1.25; }
+/* With side buttons: the head and a column down its right edge, in one box, as a search result card. */
+.tv-headwrap { display: flex; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.tv-headwrap > .tv-head { flex: 1; min-width: 0; border: none; border-radius: 0; }
+.tv-side { flex: 0 0 72px; }
+.tv-side .relgutter { font-size: 11px; }
+.tsheet a.relgutter { color: var(--muted); text-decoration: none; }
+.tsheet a.relgutter:hover { color: var(--accent); }
 .tv-head .tv-desc { margin: 0; }
 .tv-title { justify-self: start; outline: none; display: grid; gap: 4px; }
 .tv-kicker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
@@ -184,6 +191,15 @@ button.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--i
 /* Tender summary. */
 .tv-sum { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .tv-sum-main { display: grid; gap: 16px; min-width: 0; }
+/* Cronología: a line of steps across the Resumen, as the guide draws it. */
+.tv-chrono { grid-column: 1 / -1; }
+.tl-steps { list-style: none; margin: 6px 0 0; padding: 0; display: flex; justify-content: space-between; position: relative; gap: 8px; }
+.tl-steps::before { content: ''; position: absolute; left: 8%; right: 8%; top: 6px; height: 2px; background: var(--line); }
+.tl-steps li { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.tl-steps i { width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-2); box-sizing: border-box; margin-bottom: 3px; }
+.tl-steps li.done i { background: var(--accent); border-color: var(--accent); }
+.tl-steps b { font-size: 13.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tl-steps li.next b { color: var(--muted); font-weight: 500; }
 .tv-ficha { position: sticky; top: calc(var(--head-h) + 16px); display: grid; gap: 12px; }
 .tv-ficha h3 { margin: 0; }
 .tv-ficha .tv-facts > div { grid-template-columns: 136px minmax(0, 1fr); }
@@ -318,6 +334,10 @@ a.pitem:hover .pitem-name { color: var(--accent); }
   .ptable { display: block; overflow-x: auto; }
 }
 @media (max-width: 640px) {
+  .tl-steps { flex-direction: column; gap: 10px; }
+  .tl-steps::before { left: 6px; right: auto; top: 8px; bottom: 8px; width: 2px; height: auto; }
+  .tl-steps li { flex-direction: row; text-align: left; gap: 10px; }
+  .tl-steps i { margin: 0; flex: none; }
   .tv-head { padding: 16px; }
   .tv-card { padding: 14px; }
   .tv-facts > div, .tv-ficha .tv-facts > div { grid-template-columns: 110px minmax(0, 1fr); }
