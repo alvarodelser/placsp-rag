@@ -320,6 +320,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       ctx.beginPath()
       ctx.moveTo(old.dx, old.dy); ctx.lineTo(old.dx + (young.dx - old.dx) * p, old.dy + (young.dy - old.dy) * p)
       ctx.stroke()
+      if (ls.arrow && p >= 1) arrowHead(ctx, a, b, ctx.lineWidth)   // which way it points: towards the parent
     }
     ctx.setLineDash(NO_DASH)
 
@@ -587,6 +588,18 @@ function pill(ctx, n, x, y, sc, k) {
   ctx.font = `600 ${PILL_FONT * sc}px ${SANS}`; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   ctx.fillText(n.name, x, y + 0.5)
   ctx.textBaseline = 'alphabetic'
+}
+// A small filled arrowhead on the link a -> b, its tip at b's rim, in the link's colour and alpha.
+function arrowHead(ctx, a, b, width) {
+  const dx = b.dx - a.dx, dy = b.dy - a.dy, len = Math.hypot(dx, dy)
+  if (!len) return
+  const ux = dx / len, uy = dy / len, r = (b.r || 6) + width, size = width * 4.5
+  const tx = b.dx - ux * r, ty = b.dy - uy * r
+  ctx.beginPath()
+  ctx.moveTo(tx, ty)
+  ctx.lineTo(tx - ux * size - uy * size * 0.55, ty - uy * size + ux * size * 0.55)
+  ctx.lineTo(tx - ux * size + uy * size * 0.55, ty - uy * size - ux * size * 0.55)
+  ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill()
 }
 // `hex` mixed with white (opaque, so the lines under a capsule do not show through it).
 export function tint(hex, a = 0.12) {

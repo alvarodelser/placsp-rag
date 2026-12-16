@@ -1,11 +1,12 @@
 // search-ui/src/red/Legend.jsx — the network's menu, floating in a corner of the canvas and folding away
-// (remembered in localStorage): what to draw (contracts, or organizations only), then what each mark means.
+// (remembered in localStorage): what to draw (contracts, organizations only, or the registers' structure), then what each mark means.
 // Only the kinds of node on the map are listed (and those hidden); each is also a switch: pressing it hides
 // that kind on the map and in the panel's lists, and pressing it again brings it back. Links carry no
-// colour, only weight and stroke; the organizations view's DEALT link is explained only while it is on.
+// colour, only weight and stroke; the organizations view's DEALT link is explained only while it is on, and
+// the structure view's links (depends on, same entity, same NIF) replace the contract ones while it is.
 import { useState } from 'react'
 import { ChevronDown, ChevronRight } from '../icons.js'
-import { KIND, LINK, OUTCOME, linkStyle } from './model.js'
+import { KIND, LINK, OUTCOME, STRUCTURE, linkStyle } from './model.js'
 
 export default function Legend({ hidden, onToggle, view, onView, counts = {} }) {
   const [open, setOpen] = useState(() => { try { return localStorage.getItem('red.legend') !== 'closed' } catch { return true } })
@@ -22,6 +23,8 @@ export default function Legend({ hidden, onToggle, view, onView, counts = {} }) 
             <div className="rg-view" role="group" aria-label="Qué dibujar">
               <button type="button" aria-pressed={view === 'contracts'} onClick={() => onView('contracts')}>Contratos</button>
               <button type="button" aria-pressed={view === 'orgs'} onClick={() => onView('orgs')}>Solo organizaciones</button>
+              <button type="button" aria-pressed={view === 'structure'} onClick={() => onView('structure')}
+                title="De quién depende cada órgano y quién es quién en los registros públicos (DIR3, INVENTE)">Estructura</button>
             </div>
           )}
           {kinds.length > 0 && (
@@ -40,9 +43,12 @@ export default function Legend({ hidden, onToggle, view, onView, counts = {} }) 
           <ul aria-label="Tipos de enlace">
             {view === 'orgs' && <li><Line style={linkStyle({ rel: 'DEALT', won: 1, contracts: 12 })} />Trataron: más grueso cuantos más contratos</li>}
             {view === 'orgs' && <li><Line style={linkStyle({ rel: 'DEALT', won: 0, contracts: 1 })} />Trataron sin ganar ninguno</li>}
-            <li><Line style={OUTCOME.won} />Ganó</li>
-            <li><Line style={OUTCOME.lost} />Licitó sin ganar</li>
-            <li><Line style={LINK} />Órgano y contrato, contrato y lote</li>
+            {view === 'structure' ? Object.entries(STRUCTURE).map(([k, v]) => <li key={k}><Line style={v} />{v.es}</li>) : <>
+              <li><Line style={OUTCOME.won} />Ganó</li>
+              <li><Line style={OUTCOME.lost} />Licitó sin ganar</li>
+              <li><Line style={LINK} />Órgano y contrato, contrato y lote</li>
+            </>}
+            {view === 'structure' && <li className="rg-legend-note">Fuente: DIR3 e INVENTE</li>}
           </ul>
         </div>
       )}
@@ -71,7 +77,8 @@ export function Glyph({ kind }) {
 export function Line({ style }) {
   return (
     <svg className="line" viewBox="0 0 28 8" aria-hidden="true">
-      <line x1="1" y1="4" x2="27" y2="4" stroke={style.color} strokeWidth={style.width} strokeDasharray={style.dash?.join(' ')} />
+      <line x1="1" y1="4" x2={style.arrow ? 22 : 27} y2="4" stroke={style.color} strokeWidth={style.width} strokeDasharray={style.dash?.join(' ')} />
+      {style.arrow && <path d="M27 4 21 1 21 7Z" fill={style.color} />}
     </svg>
   )
 }

@@ -24,11 +24,22 @@ export const OUTCOME = {
   unknown: { es: 'Resultado desconocido', color: LIGHT, width: W, dash: DASH },
 }
 export const LINK = { color: LIGHT, width: W }   // tendered, has-lot
+// The public registers' links (the «Estructura» view): what ties organizations, not contracts. Darker than a
+// contract's link so they read as structure: «depende de» solid with an arrow towards the parent, «es la
+// misma entidad» (an empresa that is also an órgano) and «mismo NIF» dotted.
+const STRUCT = '#64748b'
+export const STRUCTURE = {
+  PART_OF: { es: 'Depende de', color: STRUCT, width: 1.8, arrow: true },
+  SAME_ENTITY_AS: { es: 'Es la misma entidad', color: STRUCT, width: 1.8, dash: [2, 3] },
+  SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: STRUCT, width: 1.4, dash: [1, 2.5] },
+}
 export const dealtWidth = (contracts) => Math.min(7, W + 0.8 * Math.log2(1 + (contracts || 1)))
 export function linkStyle(e) {
   if (e.rel === 'PARTICIPATED') return OUTCOME[e.outcome] || OUTCOME.unknown
   if (e.rel === 'DEALT') return e.won > 0 ? { color: LIGHT, width: dealtWidth(e.contracts) } : { color: LIGHT, width: dealtWidth(e.contracts), dash: DASH }
   if (e.rel === 'MORE') return { color: LIGHT, width: W, dash: [1.5, 3] }
+  if (STRUCTURE[e.rel]) return STRUCTURE[e.rel]
+  if (e.rel === 'RIVAL') return { color: LIGHT, width: W, dash: [3, 3] }   // profile pages' mini-network: competed in the same lots
   return LINK
 }
 
@@ -44,7 +55,7 @@ export function parseRed(hash) {
   return { kind, id: decodeURIComponent(rest.join('/')), params }
 }
 
-export const redHref = (kind, id) => `#/red/${kind}/${encodeURIComponent(id)}`
+export const redHref = (kind, id, view) => `#/red/${kind}/${encodeURIComponent(id)}${view ? `?view=${view}` : ''}`
 export const nodeId = (kind, key) => `${kind}:${key}`
 export const explorable = (n) => n && ['contract', 'authority', 'company'].includes(n.kind)
 
@@ -99,6 +110,9 @@ export function neighbours(graph, id) {
 export function edgeText(e, from) {
   if (e.rel === 'TENDERED') return from === e.src ? 'Contrato que licitó' : 'Órgano que lo licitó'
   if (e.rel === 'HAS_LOT') return from === e.src ? 'Lote del contrato' : 'Contrato del lote'
+  if (e.rel === 'PART_OF') return from === e.src ? 'Depende de este órgano' : 'Órgano que depende de él'
+  if (e.rel === 'SAME_ENTITY_AS') return from === e.src ? 'También compra como este órgano' : 'También gana contratos como esta empresa'
+  if (e.rel === 'SAME_NIF_AS') return 'El mismo NIF, escrito de otra forma'
   if (e.rel === 'DEALT') {
     const c = e.contracts || 0
     return [`${nf(c)} contrato${c === 1 ? '' : 's'}`, e.won ? `${nf(e.won)} adjudicado${e.won === 1 ? '' : 's'}` : 'ninguno adjudicado',
@@ -139,13 +153,18 @@ export function nodeSummary(n, graph) {
 // from. A `pair` load is an authority's contracts with one company (the filter's company_nifs).
 export const PAGE = 20, FLOWER = 12, CHOOSE = 50
 export const nf = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')   // 1.194, grouped from 4 digits
-const NOUN = { contract: ['contrato', 'contratos'], company: ['empresa', 'empresas'], authority: ['órgano', 'órganos'], bidder: ['licitador', 'licitadores'] }
+const NOUN = { contract: ['contrato', 'contratos'], company: ['empresa', 'empresas'], authority: ['órgano', 'órganos'], bidder: ['licitador', 'licitadores'], org: ['organización', 'organizaciones'] }
 export const noun = (kind, n) => NOUN[kind]?.[n === 1 ? 0 : 1] || kind
 export const metaOf = (d) => d?.meta || d || {}
-export const itemKind = (kind, view) => (view === 'orgs' && kind !== 'contract' ? (kind === 'authority' ? 'company' : 'authority') : 'contract')
+// The structure view lists organizations of both kinds ('org'): the órganos above and below, the empresa it also is.
+export const itemKind = (kind, view) => (kind === 'contract' ? 'contract' : view === 'structure' ? 'org'
+  : view === 'orgs' ? (kind === 'authority' ? 'company' : 'authority') : 'contract')
 
 // What a page lists, in the server's order.
-export const pageItems = (d, of) => (d?.nodes || []).filter((n) => n.id !== d.center && n.kind === of)
+export function pageItems(d, of) {
+  if (of === 'org' && d?.items) { const byId = Object.fromEntries((d.nodes || []).map((n) => [n.id, n])); return d.items.map((id) => byId[id]).filter(Boolean) }
+  return (d?.nodes || []).filter((n) => n.id !== d.center && (of === 'org' ? n.kind === 'authority' || n.kind === 'company' : n.kind === of))
+}
 // One item of a page with what hangs from it: its links and the nodes at their other ends.
 export function itemPart(d, id) {
   const edges = d.edges.filter((e) => e.src === id || e.dst === id)

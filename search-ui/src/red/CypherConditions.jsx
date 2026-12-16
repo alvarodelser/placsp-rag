@@ -18,6 +18,12 @@ function templates(year = new Date().getFullYear()) {
     ['Un solo licitador', 'EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }'],
     ['Lo ganó una UTE', 'EXISTS { MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) WHERE co.is_ute }'],
     ['Más de 5 lotes', 'COUNT { (ct)-[:HAS_LOT]->(:Lot) } > 5'],
+    // From the public registers (DIR3, INVENTE): the kind of órgano, where it hangs, public-sector winners
+    ['Su órgano es de la Administración Local', "EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE a.level = 'Administración Local' }"],
+    ['Su órgano está dentro de la Junta de Andalucía', "EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) WHERE toLower(a.root_name) CONTAINS 'junta de andaluc' }"],
+    ['Lo ganó una entidad del sector público', 'EXISTS { MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) WHERE co.invente IS NOT NULL }'],
+    ['Lo ganó una entidad de su misma administración',
+      'EXISTS { MATCH (a:Authority)-[:TENDERED]->(ct) MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) MATCH (co)-[:SAME_ENTITY_AS]->(x:Authority) WHERE x.root_dir3 = a.root_dir3 }'],
   ]
 }
 

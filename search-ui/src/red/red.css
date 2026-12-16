@@ -307,3 +307,4 @@ button.red-more:hover:not(:disabled) { background: none; color: var(--ink); }
 .red-pop .red-pages .red-actions { margin-top: 4px; }
 .red-pop .red-pages + .red-actions, .red-pop .red-count + .red-actions { margin-top: 10px; }
 .red-line { margin: 0; font-size: 13px; color: #4b5563; font-variant-numeric: tabular-nums; }
+.red-line.red-register { font-size: 12px; color: #64748b; margin-top: 2px; }

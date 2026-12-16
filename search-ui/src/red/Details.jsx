@@ -47,6 +47,19 @@ export function keyFacts(n, d) {
   return parts.filter(Boolean).slice(0, 3).join(' · ')
 }
 
+// What the public registers (DIR3, INVENTE) say of it, in one line: the kind of body and its official
+// name when it differs; an empresa that is a public entity. From the node (the structure view carries it)
+// or the file (`d.register`).
+export function registerLine(n, d) {
+  const r = d?.register || n
+  if (n.kind === 'authority') {
+    const off = r.official_name && r.official_name.toLowerCase() !== (n.name || '').toLowerCase() ? r.official_name : null
+    return [r.entity_type || r.level, off && `«${off}»`].filter(Boolean).join(' · ') || null
+  }
+  if (n.kind === 'company' && r.invente) return 'Entidad del sector público (INVENTE)'
+  return null
+}
+
 const period = (d) => {
   const a = year(d.first), b = year(d.last)
   return a && b ? (a === b ? a : `${a}–${b}`) : a || b

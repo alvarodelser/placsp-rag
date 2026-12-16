@@ -9,7 +9,7 @@ import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed,
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
 import { arrange, tint } from './GraphCanvas.jsx'
-import { keyFacts } from './Details.jsx'
+import { keyFacts, registerLine } from './Details.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
 
@@ -27,6 +27,29 @@ vi.mock('./redApi.js', () => ({
 
 const SOLO = 'EXISTS { MATCH (ct)-[:HAS_LOT]->(l:Lot) WHERE l.n_bids = 1 }'
 const SOLO_F = { cypher: [{ label: 'Un solo licitador', where: SOLO }] }
+
+describe('structure links', () => {
+  it('style, words and the dial of the structure view', () => {
+    expect(linkStyle({ rel: 'PART_OF' })).toMatchObject({ arrow: true })
+    expect(linkStyle({ rel: 'SAME_NIF_AS' }).dash).toBeTruthy()
+    const e = { src: 'authority:a', dst: 'authority:b', rel: 'PART_OF' }
+    expect(edgeText(e, 'authority:a')).toBe('Depende de este órgano')
+    expect(edgeText(e, 'authority:b')).toBe('Órgano que depende de él')
+    expect(itemKind('authority', 'structure')).toBe('org')
+    expect(itemKind('contract', 'structure')).toBe('contract')
+    const d = { center: 'authority:a', items: ['company:c', 'authority:b'],
+      nodes: [{ id: 'authority:a', kind: 'authority' }, { id: 'authority:b', kind: 'authority' }, { id: 'company:c', kind: 'company' }] }
+    expect(pageItems(d, 'org').map((n) => n.id)).toEqual(['company:c', 'authority:b'])     // the server's order
+    expect(pageItems({ ...d, items: undefined }, 'org').map((n) => n.id)).toEqual(['authority:b', 'company:c'])
+  })
+  it('a register line for the popup', () => {
+    expect(registerLine({ kind: 'authority', name: 'Servicio', level: 'Administración Local', official_name: 'Servicio de Obras' }))
+      .toBe('Administración Local · «Servicio de Obras»')
+    expect(registerLine({ kind: 'authority', name: 'X' }, { register: { entity_type: 'Ayuntamiento', official_name: 'x' } })).toBe('Ayuntamiento')
+    expect(registerLine({ kind: 'company', invente: 'E1' })).toBe('Entidad del sector público (INVENTE)')
+    expect(registerLine({ kind: 'company' })).toBeNull()
+  })
+})
 
 describe('routes', () => {
   it('reads and writes #/red/<kind>/<id>', () => {
@@ -645,6 +668,40 @@ describe('RedApp pages, views and kinds', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid y LIMPIEZAS SL' })).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Contratos entre ambos/ })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'contracts', filter: { company_nifs: ['B1'] } }))
+  })
+
+  it('draws the registers\' structure: who depends on whom, the same entity, read in words', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    const au = { id: 'authority:L1', kind: 'authority', key: 'L1', name: 'Ayuntamiento de Madrid', entity_type: 'Ayuntamiento' }
+    const up = { id: 'authority:P1', kind: 'authority', key: 'P1', name: 'Comunidad de Madrid' }
+    const down = { id: 'authority:K1', kind: 'authority', key: 'K1', name: 'Junta de Distrito de Retiro' }
+    const co = { id: 'company:A1', kind: 'company', key: 'A1', name: 'EMPRESA MUNICIPAL SA', invente: 'E1' }
+    neighbourhood.mockImplementation(async (q) => (q.view === 'structure' ? {
+      center: au.id, total: 3, shown: 3, offset: 0, view: 'structure', items: [up.id, down.id, co.id], nodes: [au, up, down, co],
+      edges: [{ src: au.id, dst: up.id, rel: 'PART_OF' }, { src: down.id, dst: au.id, rel: 'PART_OF' }, { src: co.id, dst: au.id, rel: 'SAME_ENTITY_AS' }],
+    } : resp(q)))
+    window.location.hash = redHref('authority', 'L1')
+    const { default: RedApp } = await import('./RedApp.jsx')
+    await act(async () => { render(<RedApp />) })
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Estructura' })) })
+    await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'structure', limit: 200 })))
+    expect(screen.getByText('Depende de')).toBeInTheDocument()                    // the legend explains the new links
+    expect(screen.queryByText('Licitó sin ganar')).toBeNull()
+    await waitFor(() => expect(screen.getByText('Ayuntamiento')).toBeInTheDocument())   // the register line
+    fireEvent.click(screen.getByRole('button', { name: /^Vínculos/ }))
+    expect(screen.getByRole('button', { name: /Comunidad de Madrid\. Depende de este órgano/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Junta de Distrito de Retiro\. Órgano que depende de él/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /EMPRESA MUNICIPAL SA\. También gana contratos como esta empresa/ })).toBeInTheDocument()
+  })
+
+  it('opens in the view its route names', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    window.location.hash = redHref('authority', 'L1', 'structure')
+    const { default: RedApp } = await import('./RedApp.jsx')
+    await act(async () => { render(<RedApp />) })
+    await waitFor(() => expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'structure' })))
+    expect(screen.getByRole('button', { name: 'Estructura' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('shows a cluster in the panel and opens it from there', async () => {

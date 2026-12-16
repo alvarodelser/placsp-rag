@@ -355,3 +355,26 @@ the licitación page's style; every chart switches between importe and nº de co
   them. Loading them as `(Company)-[:MEMBER_OF]->(Company)` is a separate step (out of scope, §1).
 - **GLEIF** (group and parent companies, mostly large firms) is the next part of SP2.
 - **People and administrators** stay out pending the personal-data review (§10.4).
+
+## 13. Where the links show (2026-12-16)
+
+- **API** (`search-api/structure_shape.py`, pure, `test_structure_shape.py`; queries in `graph_api.py`):
+  - `GET /api/graph/structure?kind=authority|company&id=&limit=`: an órgano's register facts, its DIR3 chain
+    (root first, with the graph id of each ancestor that is an órgano), the órganos it depends on and those that
+    depend on it (by contracts, at most `limit`, with the total), and the empresa it also is; for an empresa, the
+    órganos it also is and its NIF twins (`SAME_NIF_AS`, one or two hops).
+  - `GET /api/graph/neighbourhood?view=structure`: the same, drawn: `PART_OF` up the chain and down, `SAME_ENTITY_AS`,
+    `SAME_NIF_AS`, with `items` in dial order (up, down, the rest). No filter and no paging: up to 200 dependants.
+  - `/api/graph/details` carries `register` for órganos and empresas, so the Red's popup shows it in any view.
+- **Red:** a third view, «Estructura», next to Contratos and Solo organizaciones. The register links are darker
+  than contract links: «Depende de» solid with an arrow towards the parent, «Es la misma entidad» and «Mismo NIF»
+  dotted; the legend swaps to them while the view is on. The popup adds a register line (entity type or level, and
+  the official name when it differs; «Entidad del sector público» for INVENTE empresas) and its links read in words.
+- **Filters:** no new fields in the shared filter screen (that would need the search index too). The «Avanzado» tab
+  gets register conditions as templates (administration level, «dentro de» a root administration, public-sector
+  winner, winner of the same administration as the buyer, i.e. likely «encargos a medios propios»), and the sentence
+  box (`nl_filter.py`) knows the new properties and links.
+- **Profile pages:** the other session builds them on `/structure` (spec 2026-12-16-profile-pages-design.md),
+  including the «Red cercana» mini-network, which can read `neighbourhood?view=structure` into `GraphCanvas`.
+- **Not checked yet:** the Cypher ran on a small throwaway graph only; `test_graph_explorer.py` was not run (no
+  FastAPI in the local venv). Time `/structure` on the biggest administrations once the server has the links.

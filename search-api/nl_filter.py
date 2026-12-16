@@ -116,6 +116,14 @@ Grafo (Neo4j):
 - (:Company {{nif, canonical_name, is_ute}}) -[:WON]-> (:Lot) ; (:Company) -[:BID_ON {{outcome}}]-> (:Lot|:Contract)
 - (:Company) -[:WON {{amount}}]-> (:Lot {{lot_key, name, amount, n_bids}}) ; BID_ON lleva {{outcome, price, rank, score}}
 - (:Lot) -[:CLASSIFIED_AS]-> (:Cpv {{code}}) ; (:Contract) -[:LOCATED_IN]-> (:Nuts {{code}})
+- De los registros públicos (DIR3, INVENTE), solo en parte de los nodos: Authority {{official_name, level
+  ("Administración del Estado" | "Administración Autonómica" | "Administración Local" | "Universidades" |
+  "Otras Instituciones"), entity_type ("Ayuntamiento", "Diputación Provincial o Foral", "Comunidad Autónoma",
+  "Ministerio", "Organismo Autónomo", "Universidad", "Entidad de Derecho Público", "Mancomunidad", "Comarca"…),
+  root_dir3, root_name (la administración de la que cuelga: "Junta de Andalucía", "Ayuntamiento de Madrid"…)}}
+  ; Company {{invente}} (no nulo: entidad del sector público)
+- (:Authority) -[:PART_OF]-> (:Authority) depende de ; (:Company) -[:SAME_ENTITY_AS]-> (:Authority) la misma
+  entidad pública como adjudicataria y como órgano ; (:Company) -[:SAME_NIF_AS]-> (:Company) mismo NIF escrito de otra forma
 Las fechas son cadenas "YYYY-MM-DD…"; la fecha de un contrato es coalesce(ct.award_date, ct.publication_date).
 Solo hay contratos ya adjudicados.
 
@@ -147,6 +155,13 @@ Claves del filtro (todas opcionales; usa solo las que la petición pida):
     (a)-[:TENDERED]->(c2:Contract) WHERE coalesce(c2.award_date, c2.publication_date) >= '2025-01-01'
     AND coalesce(c2.award_date, c2.publication_date) < '2026-01-01' }} }}
   · más de 5 lotes: COUNT {{ (ct)-[:HAS_LOT]->(:Lot) }} > 5
+  · de ayuntamientos: EXISTS {{ MATCH (a:Authority)-[:TENDERED]->(ct) WHERE a.entity_type = 'Ayuntamiento' }}
+  · de la administración local: EXISTS {{ MATCH (a:Authority)-[:TENDERED]->(ct) WHERE a.level = 'Administración Local' }}
+  · de órganos de la Junta de Andalucía: EXISTS {{ MATCH (a:Authority)-[:TENDERED]->(ct) WHERE toLower(a.root_name)
+    CONTAINS 'junta de andaluc' }}
+  · ganados por entidades públicas: EXISTS {{ MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) WHERE co.invente IS NOT NULL }}
+  · encargos a entidades de su misma administración (medios propios): EXISTS {{ MATCH (a:Authority)-[:TENDERED]->(ct)
+    MATCH (co:Company)-[:WON]->(:Lot)<-[:HAS_LOT]-(ct) MATCH (co)-[:SAME_ENTITY_AS]->(x:Authority) WHERE x.root_dir3 = a.root_dir3 }}
 Reglas: usa SOLO las claves que la petición pide expresamente; no inventes tipos, procedimientos, órdenes ni
 mínimos que no se mencionen ("sort" solo si se pide un orden o "los que más"). Un nombre propio de órgano va en
 authority_name, de empresa en company_name; un NIF (B12345678) va en company_nifs. Si una clave lo dice, no

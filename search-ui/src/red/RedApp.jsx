@@ -26,8 +26,9 @@ import SearchBar from '../components/SearchBar.jsx'
 import Select from '../components/Select.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
 import Legend, { Glyph, Line } from './Legend.jsx'
-import { keyFacts, useDetails } from './Details.jsx'
+import { keyFacts, registerLine, useDetails } from './Details.jsx'
 import { licitacionHref, lotNumber } from '../components/licitacion/facts.js'
+import { profileHref } from '../components/profile/route.js'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import FilterTally from '../components/FilterTally.jsx'
 import { criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
@@ -51,7 +52,7 @@ export default function RedApp({ host }) {
   const [loads, setLoads] = useState([])          // what was loaded, in order (model.js: a load)
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState(null)            // {type: 'error'|'note', text}
-  const [view, setView] = useState('contracts')   // contracts | orgs
+  const [view, setView] = useState(() => routeView(route) || 'contracts')   // contracts | orgs | structure (the registers' links)
   const [hidden, setHidden] = useState(() => new Set())   // kinds the reader hid
   const [hint, setHint] = useState(null)          // a node the trail points at
   const [linksOpen, setLinksOpen] = useState(false)   // the popup's list of links, open or not (kept across nodes)
@@ -85,7 +86,7 @@ export default function RedApp({ host }) {
 
   // One page of a load's neighbours, as the view draws them (a contract, or a pair, always as contracts).
   const ask = useCallback((l, { offset = 0, limit = PAGE, sort = l.sort } = {}) => neighbourhood({
-    kind: l.kind, id: l.key, limit, offset, sort: sort || 'recent', bidders: l.bidders || 'winners',
+    kind: l.kind, id: l.key, limit: view === 'structure' && l.kind !== 'contract' && !l.pair ? 200 : limit, offset, sort: sort || 'recent', bidders: l.bidders || 'winners',
     view: l.kind === 'contract' || l.pair ? 'contracts' : view,
     filter: l.pair ? { ...filter, company_nifs: [l.pair] } : filter,
   }), [filter, view])
@@ -194,9 +195,15 @@ export default function RedApp({ host }) {
 
   // The route adds its node (a search, a link from a result card, the browser's back button). The filter is
   // the one shared with the search, so it is kept; a node it leaves empty says so (see `load`'s note).
+  // A route that names a view (?view=structure, from a profile page's «Abrir en la red») switches to it first:
+  // what is loaded is redrawn in it, then the node comes in that view (the view effect below loads it).
+  const pendingRoute = useRef(null)
   useEffect(() => {
-    if (route.kind) load({ kind: route.kind, key: route.id })
-  }, [route.kind, route.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!route.kind) return
+    const v = routeView(route)
+    if (v && v !== view) { pendingRoute.current = { kind: route.kind, key: route.id }; setView(v); return }
+    load({ kind: route.kind, key: route.id })
+  }, [route.kind, route.id, route.params.view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Redraw the latest loads (`again`) from scratch, each with as many items as it had; then `after(done)`.
   function redraw(again, after) {
@@ -232,8 +239,11 @@ export default function RedApp({ host }) {
   const firstView = useRef(true)
   useEffect(() => {
     if (firstView.current) { firstView.current = false; return }
-    if (!loads.length) return
-    return redraw(loads.slice(-REPLAY))
+    const next = pendingRoute.current
+    pendingRoute.current = null
+    const add = () => next && load(next, { force: true })
+    if (!loads.length) { add(); return }
+    return redraw(loads.slice(-REPLAY), add)
   }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -399,6 +409,9 @@ export default function RedApp({ host }) {
   )
 }
 
+// The view a route asks for (#/red/<kind>/<id>?view=orgs|structure), or null.
+const routeView = (route) => (['contracts', 'orgs', 'structure'].includes(route.params?.view) ? route.params.view : null)
+
 // A step of the trail in few words: an organization's short name, a contract's expediente.
 function stepName(t, graph) {
   if (t.pair) return t.name
@@ -476,9 +489,11 @@ function NodeCard({ n, graph, loads, loaded, busy, hidden, host, linksOpen, setL
     <Pop label={`${KIND[n.kind].es}: ${n.name}`} kind={KIND[n.kind].es} glyph={<Glyph kind={n.kind} />} close={act.close}>
       <h2 title={n.name}>{n.name}</h2>
       {keyFacts(n, d) && <p className="red-line">{keyFacts(n, d)}</p>}
+      {registerLine(n, d) && <p className="red-line red-register">{registerLine(n, d)}</p>}
       <div className="red-actions">
         {lic && <a className="btn" href={lic}>Ver la licitación <ArrowRight size={14} aria-hidden="true" /></a>}
         {lotLic && <a className="btn" href={lotLic}>Ver el lote <ArrowRight size={14} aria-hidden="true" /></a>}
+        {org && <a className="btn" href={profileHref(n.kind, n.key)}>Ver la ficha <ArrowRight size={14} aria-hidden="true" /></a>}
         {org && host?.showTenders && (
           <button type="button" className="btn" onClick={() => host.showTenders({ kind: n.kind, id: n.key, name: n.name })}>
             <Search size={14} aria-hidden="true" /> Ver sus licitaciones
