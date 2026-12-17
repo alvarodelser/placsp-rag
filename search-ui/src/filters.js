@@ -21,7 +21,7 @@
 
 // Freshness: drop expedientes whose last change in the PLACSP feed is older than this.
 export const DEFAULT_UPDATED_MONTHS = 4
-export const UPDATED_PRESETS = [1, 4, 12, 24, 0]  // 0 = sin límite
+export const UPDATED_PRESETS = [1, 4, 12, 0]  // 0 = sin límite
 
 export const EMPTY_GROUP = {
   cpv: [], nuts: [], status: [], result: [], contract_type: [], procedure: [], authority: [],

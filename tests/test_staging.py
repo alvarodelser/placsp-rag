@@ -202,3 +202,21 @@ def test_live_saves_pages_until_watermark(tmp_path):
     z = f"{d}/zips/propios/live_20261021T000000.zip"
     assert zipfile.ZipFile(z).namelist() == ["page_0000.atom", "page_0001.atom", "page_0002.atom"]
     assert extract.pending(d) == [(z, "propios")]
+
+
+def test_every_awarded_lot_has_a_cpv_when_its_contract_does(staged):
+    """The profile pages' sectors come from the lots' CPVs: a lot without its own takes the contract's."""
+    from tests.conftest import staged_records
+    missing = [(sid, lr.lot_id) for sid, (r, _) in staged_records(staged).items() if r.cpv
+               for lr in r.lot_results if lr.winner_nif and not lr.cpv]
+    assert missing == []
+
+
+def test_cpv_backfill_matches_the_loader(staged):
+    """backfill_cpv writes for the graph already loaded what to_record now gives each awarded lot."""
+    from tests.conftest import staged_records
+    from placsp.staging.backfill_cpv import lot_cpv_rows
+    got = {(r["lot_key"], r["cpv"]) for r in lot_cpv_rows(staged)}
+    want = {(f"{sid}:{lr.lot_id}", c) for sid, (r, _) in staged_records(staged).items()
+            for lr in r.lot_results if lr.winner_nif for c in lr.cpv}
+    assert want and want <= got

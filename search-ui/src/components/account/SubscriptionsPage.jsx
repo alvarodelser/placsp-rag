@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { listSearches, updateSearch, deleteSearch, fetchSearchEmail, sendSearchNow } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bell, Pencil, Trash2, Send, Mail, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
+import { ArrowRight, Bell, Pencil, Trash2, Send, Mail, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
 import FilterTally from '../FilterTally.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
 import EmailFormat, { MailWindow } from './EmailFormat.jsx'
@@ -117,7 +117,9 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
           </form>
         ) : (
           <h3>
-            {sub.name}
+            <button type="button" className="sub-open" onClick={() => onOpen(sub)} title="Abrir en la búsqueda">
+              {sub.name} <ArrowRight size={15} className="sub-open-arrow" aria-hidden="true" />
+            </button>
             <button type="button" className="icon-btn sub-rename-btn" aria-label="Renombrar" title="Renombrar" onClick={() => setRenaming(true)}><Pencil size={14} /></button>
           </h3>
         )}
@@ -131,9 +133,9 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
       {(terms.length > 0 || hasFilters) && (
         <div className="meta sub-tally">
           {terms.length > 0 && (
-            <span className="sub-terms">
+            <button type="button" className="sub-terms" onClick={() => onOpen(sub)} title="Abrir en la búsqueda">
               {terms.map((t, i) => <span className="ss-chip term" key={i}>{TARGET[t.target] || ''}{t.text}</span>)}
-            </span>
+            </button>
           )}
           {hasFilters && <FilterTally state={sub.state.filters} onEdit={() => onOpen(sub)}
             lead={<span className="meta-lead">{terms.length ? ' filtrado por ' : 'Filtrado por '}</span>} />}

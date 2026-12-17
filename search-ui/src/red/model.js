@@ -24,9 +24,9 @@ export const OUTCOME = {
   excluded: { es: 'Excluida', color: LIGHT, width: W, dash: DASH },
   unknown: { es: 'Resultado desconocido', color: LIGHT, width: W, dash: DASH },
 }
-// A public body that both buys and sells: the empresa a bluer green, the órgano a greener blue.
-export const PUBLIC = { company: '#0d9488', authority: '#0284c7' }
-export const nodeColor = (n) => (n?.public && PUBLIC[n.kind]) || KIND[n?.kind]?.color
+// A public body that both buys and sells keeps the colours of both: it is told by the 8 drawn round its
+// órgano and its empresa (GraphCanvas twinGroups), not by a tint.
+export const nodeColor = (n) => KIND[n?.kind]?.color
 
 export const LINK = { color: LIGHT, width: W }   // tendered, has-lot, and the registers' links
 // The public registers' links, in the «Todo» view: drawn as any other link (ORG_LINKS for the others).
@@ -37,20 +37,21 @@ export const STRUCTURE = {
 }
 export const dealtWidth = (contracts) => Math.min(7, W + 0.8 * Math.log2(1 + (contracts || 1)))
 
-// The organizations' views («Organizaciones», «Estructura») have a vocabulary of their own: what two
+// The organizations' view («Organizaciones», which also draws the registers' structure) has its own vocabulary: what two
 // organizations did together is the light grey line, thicker the more contracts (dashed: they only bid);
 // what ties them in the registers is slate: «depende de» with an arrow to the parent, «es la misma entidad» a
 // double line (=), «mismo NIF» a double dotted one; rivals in the same lots, dashed as any bid.
 const SLATE = '#64748b'
 export const ORG_LINKS = {
-  DEALT: { es: 'Contrataron (grosor: nº de contratos)', color: LIGHT, width: W + 1.2 },
+  DEALT: { es: 'Contrataron (grosor: nº contratos)', color: LIGHT, width: W + 1.2 },
   BID: { es: 'Solo licitó, sin ganar', color: LIGHT, width: W, dash: DASH },
   PART_OF: { es: 'Depende de (flecha al superior)', color: SLATE, width: 1.6, arrow: true },
   SAME_ENTITY_AS: { es: 'Es la misma entidad', color: SLATE, width: 1.1, double: true },
   SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: SLATE, width: 1.1, double: true, dash: [2, 2] },
 }
 // Which links each view's legend lists, in order.
-export const VIEW_LINKS = { orgs: ['DEALT', 'BID', 'SAME_ENTITY_AS'], structure: ['PART_OF', 'SAME_ENTITY_AS', 'SAME_NIF_AS'] }
+const ORG_ALL = ['DEALT', 'BID', 'PART_OF', 'SAME_ENTITY_AS', 'SAME_NIF_AS']
+export const VIEW_LINKS = { orgs: ORG_ALL, structure: ORG_ALL }
 
 export function linkStyle(e, view) {
   if (view === 'orgs' || view === 'structure') {

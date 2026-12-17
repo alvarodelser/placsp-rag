@@ -80,3 +80,7 @@ def test_merge_batches_concatenates():
     m = merge_batches([r1, r2])
     assert len(m.won) == 2
     assert {c["nif"] for c in m.companies} == {"B1", "B2"}
+
+def test_lot_without_cpv_takes_the_contracts():
+    rec = _rec(cpv=["85310000"], lot_results=[LotResult(lot_id="0", winner_name="A", winner_nif="B1", amount=1.0)])
+    assert record_to_graph_ops(rec).classified == [{"lot_key": "100:0", "cpv": "85310000"}]

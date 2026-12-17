@@ -289,7 +289,8 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     the dial's order; the filter and paging do not apply (the first `limit` dependants).
     view=orgs (authority, company): no contracts, the counterparts instead (companies of an authority,
     authorities of a company), each joined by one DEALT edge authority -> company with {contracts, won,
-    amount, last}; with bidders=winners only counterparts with a win.
+    amount, last}; with bidders=winners only counterparts with a win. It also carries the registers'
+    structure: the centre's chain, dependants and twins (twin_only), and PART_OF between the órganos drawn.
     sort: recent (latest first), amount (largest first), count (most contracts shared; orgs view only, else
     recent). `filter` (graph_filter) restricts which contracts count.
     meta: total, shown, offset, sort, view, bidders and truncated (more after this page)."""
@@ -325,10 +326,48 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
         raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
     meta["truncated"] = meta["offset"] + meta["shown"] < meta["total"]
     try:
+        if view == "orgs":                            # «Organizaciones» is also the registers' structure
+            _structure_into(g, kind, id)
         _twins(g)
-    except Exception:  # noqa: BLE001 — the twins are an extra: a failure leaves the page as it was
+        if view == "orgs":
+            _part_of_among(g)
+    except Exception:  # noqa: BLE001 — these links are an extra: a failure leaves the page as it was
         pass
     return g.out(center, **meta)
+
+
+STRUCTURE_IN_ORGS = 20       # dependants drawn round the centre in «Organizaciones»
+
+
+def _structure_into(g: shape.Graph, kind: str, id: str) -> None:
+    """The centre's place in the registers (structure_shape.draw) added to the orgs view: the órganos above
+    it, those that depend on it, the empresa or órgano it also is, its NIF twins. What only this brings is
+    marked twin_only (drawn, not an item of the page)."""
+    had = set(g.nodes)
+    try:
+        st = read_structure(kind, id, STRUCTURE_IN_ORGS)
+    except HTTPException:
+        return
+    sshape.draw(g, st)
+    for nid, n in g.nodes.items():
+        if nid not in had:
+            n["twin_only"] = True
+
+
+_PART_OF_AMONG = """
+MATCH (a:Authority)-[p:PART_OF]->(b:Authority)
+WHERE a.id IN $ids AND b.id IN $ids AND a <> b
+RETURN a.id AS src, b.id AS dst, p.via AS via
+"""
+
+
+def _part_of_among(g: shape.Graph) -> None:
+    """«Depende de» between the órganos already drawn, so the orgs view shows who hangs from whom."""
+    ids = [n["key"] for n in g.nodes.values() if n["kind"] == "authority"]
+    if len(ids) < 2:
+        return
+    for r in _read(_PART_OF_AMONG, ids=ids):
+        g.edge(shape.node_id("authority", r["src"]), shape.node_id("authority", r["dst"]), "PART_OF", via=r.get("via"))
 
 
 _TWINS = """

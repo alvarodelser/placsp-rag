@@ -90,6 +90,7 @@ def render(rec: ProcurementRecord) -> tuple[str, dict]:
     props["budget_bucket"]   = _budget_bucket(rec.budget_amount)
     props["pub_month"]       = _month(rec.publication_date)
     props["deadline_month"]  = _month(rec.submission_deadline)
+    props["updated_month"]   = _month(rec.updated)
 
     # drop empty/None scalars (keep required + lists)
     keep_always = {"syndication_id", "category", "content", "status_history", "lots", "cpv", "document_urls"}

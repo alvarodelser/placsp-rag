@@ -128,7 +128,7 @@ export function OrgTree({ id, name, s, tree, busy, onTree, onMore }) {
     <section className="tv-card pf-tree" aria-label="Jerarquía">
       <div className="pf-tree-head">
         <h3>Jerarquía</h3>
-        <a href={`#/red/authority/${encodeURIComponent(id)}?view=structure`}><Waypoints size={14} aria-hidden="true" /> Ver en la red</a>
+        <a href={`#/red/authority/${encodeURIComponent(id)}?view=orgs`}><Waypoints size={14} aria-hidden="true" /> Ver en la red</a>
       </div>
       <ul className="pf-tree-root">
         {parent ? (
@@ -247,7 +247,7 @@ export function NearNet({ p, s }) {
   const open = (n) => { if (n.kind === 'authority' || n.kind === 'company') window.location.hash = profileHref(n.kind, n.key) }
   return (
     <Card className="pf-near" title="Red cercana"
-      aside={<a href={`#/red/company/${encodeURIComponent(p.id)}?view=structure`}><Waypoints size={15} aria-hidden="true" /> Abrir en la red</a>}>
+      aside={<a href={`#/red/company/${encodeURIComponent(p.id)}?view=orgs`}><Waypoints size={15} aria-hidden="true" /> Abrir en la red</a>}>
       <p className="pf-why">
         Sus principales órganos clientes, sus rivales más frecuentes en los mismos lotes y, si es una entidad pública, el órgano que también es. Pulsa un nodo para abrir su ficha.
       </p>

@@ -13,7 +13,7 @@ def _props():
         "adjudicatario_nif", "nuts", "nuts_label", "city", "country", "funding_program",
         "removed_reason"]]
     out += [{"name": n, "dataType": ["text[]"]} for n in ["cpv", "document_urls"]]
-    out += [text(n) for n in ["budget_bucket", "pub_month", "deadline_month"]]
+    out += [text(n) for n in ["budget_bucket", "pub_month", "deadline_month", "updated_month"]]
     out += [num("budget_amount"), num("estimated_value"), num("awarded_amount"),
             {"name": "n_bids", "dataType": ["int"]},
             {"name": "sme_awarded", "dataType": ["boolean"]}]

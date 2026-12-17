@@ -106,7 +106,7 @@ def record_to_graph_ops(rec: ProcurementRecord) -> GraphBatch:
                       "award_date": lr.award_date,
                       "name_norm": normalize_name(lr.winner_name),
                       "name_display": lr.winner_name})
-        for code in lr.cpv:
+        for code in dict.fromkeys(lr.cpv or rec.cpv):   # no lot CPV: the contract's
             if code:
                 b.classified.append({"lot_key": lot_key, "cpv": code})
     return b

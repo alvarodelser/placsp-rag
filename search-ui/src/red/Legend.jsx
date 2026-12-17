@@ -1,27 +1,27 @@
 // search-ui/src/red/Legend.jsx — the network's legend, floating in a corner of the canvas and folding away
-// (remembered in localStorage). Three tabs say what is drawn and guide the reader through the modes:
+// (remembered in localStorage). Two tabs say what is drawn and guide the reader through the modes:
 //   Todo            órganos, contratos, lotes and empresas: who tendered what and who won it
-//   Organizaciones  órganos and empresas only, joined by what they did together
-//   Estructura      who depends on whom, and who is who, in the public registers (DIR3, INVENTE)
+//   Organizaciones  órganos and empresas only: what they did together, and from the public registers
+//                   (DIR3, INVENTE) who depends on whom and who is who
 // Under the tabs: one line on the mode, the kinds of node on the map (each a switch that hides or shows that
 // kind), and the links of that mode. In «Todo» every link looks alike and only a bid is dashed; the views of
 // organizations have their own vocabulary (model.js ORG_LINKS). `compact`: no tabs, no switches (the
 // profile pages' «Red cercana»).
 import { useState } from 'react'
 import { ChevronDown, ChevronUp } from '../icons.js'
-import { KIND, LINK, ORG_LINKS, OUTCOME, PUBLIC, VIEW_LINKS } from './model.js'
+import { KIND, LINK, ORG_LINKS, OUTCOME, VIEW_LINKS } from './model.js'
+import { eightSvg } from './GraphCanvas.jsx'
 
 export const VIEWS = [
   ['contracts', 'Todo', 'Órganos, contratos y empresas: quién licitó qué y quién lo ganó.'],
-  ['orgs', 'Organizaciones', 'Solo órganos y empresas, unidos por los contratos que comparten.'],
-  ['structure', 'Estructura', 'De quién depende cada órgano y quién es quién, según DIR3 e INVENTE.'],
+  ['orgs', 'Organizaciones', 'Órganos y empresas: qué contratos comparten y, según DIR3 e INVENTE, quién depende de quién.'],
 ]
 
 export default function Legend({ hidden = new Set(), onToggle, view = 'contracts', onView, counts = {}, compact = false }) {
   const [open, setOpen] = useState(() => { try { return localStorage.getItem('red.legend') !== 'closed' } catch { return true } })
   const flip = () => { setOpen(!open); try { localStorage.setItem('red.legend', open ? 'closed' : 'open') } catch { /* no storage */ } }
   const kinds = Object.entries(KIND).filter(([k]) => counts[k] || hidden.has(k))
-  const guide = VIEWS.find(([k]) => k === view)?.[2]
+  const guide = VIEWS.find(([k]) => k === (view === 'structure' ? 'orgs' : view))?.[2]
   const links = view === 'contracts'
     ? [[LINK, 'Relación: licitó, ganó, lote de…'], [OUTCOME.lost, 'Licitó sin ganar']]
     : VIEW_LINKS[view].map((k) => [ORG_LINKS[k], ORG_LINKS[k].es])
@@ -31,7 +31,7 @@ export default function Legend({ hidden = new Set(), onToggle, view = 'contracts
         {onView && !compact ? (
           <div className="rg-ltabs" role="tablist" aria-label="Qué dibujar">
             {VIEWS.map(([k, l, title]) => (
-              <button key={k} type="button" role="tab" aria-selected={view === k} title={title}
+              <button key={k} type="button" role="tab" aria-selected={view === k || (k === 'orgs' && view === 'structure')} title={title}
                 onClick={() => { onView(k); if (!open) flip() }}>{l}</button>
             ))}
           </div>
@@ -87,11 +87,13 @@ export function Glyph({ kind }) {
   )
 }
 
-// The two tints of a public body: half empresa, half órgano.
+// A public body: its órgano and its empresa, side by side in one 8.
+const EIGHT = eightSvg(7, 8, 5.6, 15, 8, 5.6)
 export function PublicGlyph() {
   return (
-    <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 2a6 6 0 0 0 0 12Z" fill={PUBLIC.authority} /><path d="M8 2a6 6 0 0 1 0 12Z" fill={PUBLIC.company} />
+    <svg className="glyph wide" viewBox="0 0 22 16" aria-hidden="true">
+      <path d={EIGHT} fill="none" stroke="#475569" strokeWidth="1" />
+      <circle cx="7" cy="8" r="3.4" fill={KIND.authority.color} /><circle cx="15" cy="8" r="3.4" fill={KIND.company.color} />
     </svg>
   )
 }

@@ -94,16 +94,38 @@ export default function ProfilePage({ kind, id, onShowTenders }) {
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
 
-function Head({ kind, kicker, name, facts, actions, crumbs, swap }) {
+// The head, with its actions down the right edge as on the licitación page (TenderHead's side gutter).
+function Head({ kind, kicker, name, facts, crumbs, swap, side }) {
   return (
-    <header className={`pf-head pf-${kind}`}>
-      <div className="pf-kicker"><i aria-hidden="true" />{kicker}</div>
-      {crumbs}
-      <h2>{name}</h2>
-      {facts.filter(Boolean).length > 0 && <div className="pf-facts">{facts.filter(Boolean).map((f, i) => <span key={i}>{f}</span>)}</div>}
-      {swap}
-      <div className="pf-actions">{actions}</div>
-    </header>
+    <div className="tv-headwrap pf-headwrap">
+      <header className={`pf-head pf-${kind}`}>
+        <div className="pf-kicker"><i aria-hidden="true" />{kicker}</div>
+        {crumbs}
+        <h2>{name}</h2>
+        {facts.filter(Boolean).length > 0 && <div className="pf-facts">{facts.filter(Boolean).map((f, i) => <span key={i}>{f}</span>)}</div>}
+        {swap}
+      </header>
+      <div className="card-side tv-side">{side}</div>
+    </div>
+  )
+}
+
+// The gutter's buttons: the Red, an alert, the search. `alert`: what the alert does, on hover.
+function HeadSide({ kind, id, alert, onAlert, onShowTenders, searchTitle }) {
+  return (
+    <>
+      <a className="relgutter" href={redHref(kind, id)} aria-label="Ver en la red" title="Ver en la red: con quién contrata y cómo se relaciona">
+        <Waypoints size={20} aria-hidden="true" /><span>Red</span>
+      </a>
+      <button type="button" className="relgutter" onClick={onAlert} title={alert}>
+        <BellPlus size={20} aria-hidden="true" /><span>Avisarme</span>
+      </button>
+      {onShowTenders && (
+        <button type="button" className="relgutter" onClick={onShowTenders} title={searchTitle}>
+          <Search size={20} aria-hidden="true" /><span>Buscador</span>
+        </button>
+      )}
+    </>
   )
 }
 
@@ -151,10 +173,8 @@ function Authority({ p, s, mode, setMode, scope, setScope, busy, tab, setTab, on
       <Head kind="authority" kicker="Órgano de contratación" name={p.name} crumbs={<Crumbs s={s} />} swap={<TwinSwap kind="authority" s={s} />}
         facts={[<>Id <b className="mono">{p.id}</b></>, !chained && p.org_top_level && p.org_top_level !== p.name && <>Dentro de <b>{p.org_top_level}</b></>,
           ...authorityFacts(s)]}
-        actions={<>
-          <a href={redHref('authority', p.id)}><Waypoints size={15} aria-hidden="true" /> Ver en la red</a>
-          <button type="button" className="linkish" onClick={onAlert}><BellPlus size={15} aria-hidden="true" /> Avisarme de sus licitaciones</button>
-        </>} />
+        side={<HeadSide kind="authority" id={p.id} alert="Avisarme de sus nuevas licitaciones" onAlert={onAlert}
+          onShowTenders={onShowTenders} searchTitle="Sus licitaciones en el buscador" />} />
       <div className="pf-top">
         <Kpis busy={busy} mode={mode} setMode={setMode} items={[
           { label: 'Importe adjudicado', value: eurShort(k.awarded), title: `${Math.round(k.awarded).toLocaleString('es-ES')} €`, measure: 'eur' },
@@ -180,7 +200,7 @@ function AuthoritySummary({ p, mode }) {
   const top3 = shareOfTop(p.companies, 'eur', 3, p.kpis.awarded)
   return (
     <div className="pf-body">
-      <div className="pf-pair">
+      <div className="pf-pair pf-pair-fill">
         <Card className="pf-company" title={<>A quién adjudica <span className="muted">· {nf(p.n_companies)} empresas</span></>}>
           {p.companies.length ? <>
             {p.n_companies > 3 && <p className="pf-why">Las 3 primeras se llevan el <b>{pct(top3)}</b> del importe.</p>}
@@ -188,7 +208,7 @@ function AuthoritySummary({ p, mode }) {
           </> : <p className="muted small">Ningún contrato adjudicado en el grafo.</p>}
         </Card>
         <Card title="Qué compra">
-          <p className="pf-why">Por división CPV (dentro) y grupo (fuera). Pulsa un sector para ver sus grupos. Un contrato con varios CPV cuenta en cada uno; el total del centro lo cuenta una vez.</p>
+          <p className="pf-why">Por código CPV: división en el centro, y hacia fuera grupo, clase y categoría; cada anillo suma lo que tiene fuera. Pulsa un sector para abrirlo; el centro vuelve atrás. Un contrato con varios CPV cuenta en cada uno; el total del centro lo cuenta una vez.</p>
           <Sunburst data={p.cpv} mode={mode} colors={colors} totalLabel={(m) => (m === 'eur' ? 'adjudicados' : 'contratos')} />
         </Card>
       </div>
@@ -304,11 +324,8 @@ function Company({ p, s, mode, setMode, tab, setTab, onAlert, onShowTenders }) {
       <Head kind="company" swap={<TwinSwap kind="company" s={s} />} kicker={p.is_ute ? 'Empresa · UTE' : publicBody(p, s) ? 'Empresa · Entidad pública' : 'Empresa'} name={p.name}
         facts={[<>NIF <b className="mono">{p.id}</b></>, p.aliases?.length > 0 && <>También como «{p.aliases.slice(0, 2).join('», «')}»</>,
           ...companyFacts(s)]}
-        actions={<>
-          <a href={redHref('company', p.id)}><Waypoints size={15} aria-hidden="true" /> Ver en la red</a>
-          <button type="button" className="linkish" onClick={onAlert}><BellPlus size={15} aria-hidden="true" /> Avisarme cuando gane</button>
-          {onShowTenders && <button type="button" className="linkish" onClick={onShowTenders}><Search size={15} aria-hidden="true" /> Sus adjudicaciones en el buscador</button>}
-        </>} />
+        side={<HeadSide kind="company" id={p.id} alert="Avisarme cuando gane un contrato" onAlert={onAlert}
+          onShowTenders={onShowTenders} searchTitle="Sus adjudicaciones en el buscador" />} />
       <Kpis mode={mode} setMode={setMode} items={[
         { label: 'Importe ganado', value: eurShort(k.awarded), title: `${Math.round(k.awarded).toLocaleString('es-ES')} €`, measure: 'eur' },
         { label: 'Contratos ganados', value: nf(k.won), measure: 'n' },
@@ -333,7 +350,7 @@ function CompanySummary({ p, s, mode }) {
   const first = shareOfTop(p.authorities, cli, 1, cli === 'eur' ? p.kpis.awarded : p.kpis.won)
   return (
     <div className="pf-body">
-      <div className="pf-pair">
+      <div className="pf-pair pf-pair-fill">
         <Card className="pf-authority" title={<>De quién depende <span className="muted">· {nf(p.n_authorities)} órganos</span></>}>
           {p.authorities.length ? <>
             {p.n_authorities > 1 && <p className="pf-why">Su primer cliente le da el <b>{pct(first)}</b> {cli === 'eur' ? 'del importe' : 'de los contratos'}.</p>}
@@ -342,7 +359,7 @@ function CompanySummary({ p, s, mode }) {
         </Card>
         <Card title="Qué vende">
           <p className="pf-why">
-            Lo que gana, por división CPV (dentro) y grupo (fuera). Pulsa un sector para ver sus grupos.
+            Lo que gana, por código CPV: división en el centro, y hacia fuera grupo, clase y categoría. Pulsa un sector para abrirlo; el centro vuelve atrás.
             {p.bid_data && ' Al lado, cuántos de los contratos en los que participó en ese sector ganó.'}
           </p>
           <Sunburst data={p.cpv} mode={mode} colors={colors} totalLabel={(m) => (m === 'eur' ? 'ganados' : 'contratos')}

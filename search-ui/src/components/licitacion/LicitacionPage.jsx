@@ -8,7 +8,7 @@
 //               the search's result cards with how alike each is, in a list that scrolls and loads on.
 // Only what the platform and the graph publish: nothing that needs the documents to be read by AI.
 // The documents are shown as the Plataforma serves them, in a frame; we keep no copy.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getLicitacion, getSimilar } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
 import { money } from '../../format.js'
@@ -22,7 +22,7 @@ import TenderHead, { daysLeft } from '../tender/Head.jsx'
 import Criteria, { sortCriteria } from '../tender/Criteria.jsx'
 import OriginalPane, { extOf } from '../tender/OriginalPane.jsx'
 import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, TabPanel, Tabs } from '../tender/ui.jsx'
-import { CpvCodes, CpvList, Money, dmy, nutsLabel, tenderState } from '../tender/codes.jsx'
+import { CpvCodes, Money, dmy, nutsLabel, tenderState } from '../tender/codes.jsx'
 import '../tender/tender.css'
 import { docName, lotNumber, statusLabel } from './facts.js'
 import { flyToProfile } from '../../flyToProfile.js'
@@ -182,7 +182,7 @@ function Summary({ doc, pliego, award, lots, docs, onLots }) {
           <p className="tv-desc">{!text ? 'Sin descripción.' : long && !more ? `${text.slice(0, DESC_CUT).trimEnd()}…` : text}
             {long && <> <button type="button" className="linkish small" onClick={() => setMore(!more)}>{more ? 'Ver menos' : 'Ver todo'}</button></>}</p>
           <Facts rows={[
-            ['CPV', (doc.cpv || []).length > 0 && <CpvList codes={doc.cpv} />],
+            ['CPV', (doc.cpv || []).length > 0 && <CpvCodes codes={doc.cpv} />],
             ['Lugar', place],
             ['Duración', pliego?.plazo_ejecucion],
           ]} />
@@ -195,7 +195,6 @@ function Summary({ doc, pliego, award, lots, docs, onLots }) {
         <Facts rows={[
           ['Expediente', doc.expediente],
           ['Tipo de contrato', doc.contract_type],
-          ['CPV', (doc.cpv || []).length > 0 && <CpvCodes codes={doc.cpv} />],
           ['Procedimiento', doc.procedure],
           ['Anuncio', doc.notice_type],
           ['Regulación armonizada', pliego?.regulacion_armonizada == null ? null : pliego.regulacion_armonizada ? 'Sí' : 'No'],
@@ -262,15 +261,19 @@ function Conditions({ c }) {
 }
 
 // Publication, each change of state, the deadline and the award, in order and once each, as a line of steps
-// (as the guide draws it). The line is drawn in blue as far as today and in grey beyond: the stretch today
-// falls in fills in proportion to the time gone, with a dot for today. Above each stretch, how long it lasts
-// (or, in the current one, how long is left). The dates read «12 mar», the year only on the first and where
-// it changes; the whole date on hover. An award not yet made is the last, hollow step, with no date, and the
-// stretch towards it dashed. Just below the tabs, across the Resumen.
+// (as the guide draws it). The steps stand apart in proportion to the time between them, within a floor (so
+// the labels never meet) and a ceiling (so one long wait does not squash the rest); how long each stretch
+// lasts sits above it (in the one we are in, how long is left). One line runs under the dots, grey, dashed
+// towards an award with no date yet; over it a blue one runs in from the left, once, as far as today, and
+// each dot fills with a pop as the blue reaches it. The dates read «12 mar», the year only on the first and
+// where it changes; the whole date on hover. Just below the tabs, across the Resumen.
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 const MES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const DAY = 864e5
 const dayOf = (d) => Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`)
+// How wide a stretch is against the others: the square root of its days, between 1.5 (a day) and 8 (two
+// months and more); a stretch to a step with no date, 3.
+const stretchWeight = (a, b) => (b == null ? 3 : Math.min(8, Math.max(1.5, Math.sqrt(Math.max(0, b - a) / DAY))))
 
 // A length of time in days, as one reads it: «12 días», «3 meses», «2 años»; nothing within the day.
 function spanEs(days) {
@@ -282,7 +285,64 @@ function spanEs(days) {
   return `${String(Math.round((d / 365.25) * 2) / 2).replace('.', ',')} años`
 }
 
+// Lays the grey line, the dashed bit and the blue one over the dots where the browser put them (across, or
+// down on a phone), and runs the blue in. `reach`: the last step behind us and how far (0–1) into the next.
+function useChronoLine(ref, reach, lastDated, sig) {
+  useLayoutEffect(() => {
+    const box = ref.current
+    if (!box) return undefined
+    const dots = [...box.querySelectorAll('.tl-steps > li:not(.tl-gap) > i')]
+    const [track, wait, fill] = ['.tl-track', '.tl-wait', '.tl-fill'].map((q) => box.querySelector(q))
+    const measure = () => {
+      const o = box.getBoundingClientRect()
+      const c = dots.map((d) => { const r = d.getBoundingClientRect(); return [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top] })
+      const down = c.length > 1 && Math.abs(c[1][1] - c[0][1]) > Math.abs(c[1][0] - c[0][0])
+      const at = c.map((p) => (down ? p[1] - c[0][1] : p[0] - c[0][0]))
+      const put = (el, from, to) => Object.assign(el.style, down
+        ? { left: `${c[0][0] - 1}px`, top: `${c[0][1] + from}px`, width: '2px', height: `${Math.max(0, to - from)}px` }
+        : { top: `${c[0][1] - 1}px`, left: `${c[0][0] + from}px`, height: '2px', width: `${Math.max(0, to - from)}px` })
+      const { k, p } = reach
+      const end = k < 0 ? 0 : k + 1 < at.length && p > 0 ? at[k] + (at[k + 1] - at[k]) * p : at[k]
+      put(track, 0, at[Math.max(0, lastDated)])
+      put(wait, at[Math.max(0, lastDated)], at[at.length - 1])
+      return { at, end, put }
+    }
+    const show = (g, x) => {
+      g.put(fill, 0, x)
+      dots.forEach((d, i) => d.classList.toggle('hit', i <= reach.k && g.at[i] <= x + 0.5))
+    }
+    let raf = 0
+    const still = typeof requestAnimationFrame !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const g0 = measure()
+    if (still || g0.end <= 0) show(g0, g0.end)
+    else {
+      // Ease out, quick at first; about 1.6 ms a pixel, between 0.45 and 1.1 s.
+      const dur = Math.min(1100, Math.max(450, g0.end * 1.6))
+      let t0 = null
+      show(g0, 0)
+      const step = (t) => {
+        t0 ??= t
+        const u = Math.min(1, (t - t0) / dur)
+        show(g0, g0.end * (1 - (1 - u) ** 3))
+        if (u < 1) raf = requestAnimationFrame(step)
+      }
+      raf = requestAnimationFrame(step)
+    }
+    // A new width (a phone turned, a window resized): the lines where the dots now are, at once.
+    let first = true
+    const ro = typeof ResizeObserver === 'function' && new ResizeObserver(() => {
+      if (first) { first = false; return }
+      cancelAnimationFrame(raf)
+      const g = measure()
+      show(g, g.end)
+    })
+    if (ro) ro.observe(box)
+    return () => { cancelAnimationFrame(raf); if (ro) ro.disconnect() }
+  }, [sig]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 function Chronology({ doc, lots }) {
+  const ref = useRef(null)
   const now = dayOf(new Date().toISOString())
   const awarded = doc.award_date || lots.map((l) => l.award_date).filter(Boolean).sort()[0]
   const events = [
@@ -297,45 +357,55 @@ function Chronology({ doc, lots }) {
   // Still open to offers, or awaiting the award: the award is the step to come.
   const closed = /adjudic|formaliz|resuel|anulad|desist|renunc|desiert/i.test(`${doc.status_label || ''} ${doc.result_label || ''}`)
   if (!awarded && !closed && xs.length) xs.push({ t: null, label: 'Adjudicación' })
+
+  // How far today has got: the last step behind us (k) and how far into the next (p).
+  const k = xs.reduce((m, x, i) => (x.t != null && x.t <= now ? i : m), -1)
+  const nx = xs[k + 1]
+  const p = k < 0 || !nx || nx.t == null ? 0 : nx.t === xs[k].t ? 1 : Math.min(1, (now - xs[k].t) / (nx.t - xs[k].t))
+  const lastDated = xs.length && xs[xs.length - 1].t == null ? xs.length - 2 : xs.length - 1
+  useChronoLine(ref, { k, p }, lastDated, `${xs.map((x) => x.t).join(',')}|${now}`)
   if (!xs.length) return null
 
-  // The stretch from step i to the next: how much of it is behind us (p, 0–1) and what to say above it.
-  const stretch = (a, b) => {
-    if (b == null) return { p: 0, wait: true, say: a <= now ? `${spanEs((now - a) / DAY) || 'hoy'} en espera` : '' }
-    const p = b === a ? (now >= a ? 1 : 0) : Math.min(1, Math.max(0, (now - a) / (b - a)))
-    if (p > 0 && p < 1) return { p, today: true, say: `quedan ${spanEs((b - now) / DAY)}` }
-    return { p, say: spanEs((b - a) / DAY) }
+  // What to say above the stretch from step i to the next.
+  const say = (i) => {
+    const a = xs[i].t, b = xs[i + 1].t
+    if (b == null) return a <= now ? `${spanEs((now - a) / DAY) || 'hoy'} en espera` : ''
+    if (a <= now && now < b) return `quedan ${spanEs((b - now) / DAY)}`
+    return spanEs((b - a) / DAY)
   }
+  const n = xs.length
+  const cols = n > 1 ? xs.slice(1).map((x, i) => `minmax(96px, ${stretchWeight(xs[i].t, x.t).toFixed(2)}fr)`).join(' ') : '0px'
   let year = null
   return (
     <section className="tv-card tv-chrono">
       <h3>Cronología</h3>
-      <ol className="tl-steps">
-        {xs.map((x, i) => {
-          const dt = x.t != null && new Date(x.t)
-          const y = dt && dt.getUTCFullYear()
-          const showYear = dt && y !== year
-          if (dt) year = y
-          const s = i < xs.length - 1 && stretch(x.t, xs[i + 1].t)
-          const done = x.t != null && x.t <= now
-          return (
-            <li key={i} className={done ? 'done' : 'next'} title={done ? undefined : 'Todavía no'}>
-              <i aria-hidden="true" />
-              {dt
-                ? <b><time dateTime={dt.toISOString().slice(0, 10)} title={`${dt.getUTCDate()} de ${MES_LARGO[dt.getUTCMonth()]} de ${y}`}>
-                    {dt.getUTCDate()} {MES[dt.getUTCMonth()]}{showYear && <small> {y}</small>}</time></b>
-                : <b>—</b>}
-              <span>{x.label}</span>
-              {s && (
-                <span className={`tl-seg${s.wait ? ' wait' : ''}${s.today ? ' now' : ''}`} style={{ '--p': `${(s.p * 100).toFixed(1)}%`, '--at': `${(s.p * 100).toFixed(1)}%`, '--i': i }} aria-hidden="true">
-                  {s.today && <em title="Hoy" />}
-                  {s.say && <small>{s.say}</small>}
-                </span>
-              )}
-            </li>
-          )
-        })}
-      </ol>
+      <div className="tl-box" ref={ref}>
+        <span className="tl-track" aria-hidden="true" /><span className="tl-wait" aria-hidden="true" /><span className="tl-fill" aria-hidden="true" />
+        <ol className="tl-steps" style={{ gridTemplateColumns: cols }}>
+          {xs.map((x, i) => {
+            const dt = x.t != null && new Date(x.t)
+            const y = dt && dt.getUTCFullYear()
+            const showYear = dt && y !== year
+            if (dt) year = y
+            const done = x.t != null && x.t <= now
+            const gap = i < n - 1 && say(i)
+            return [
+              <li key={i} className={done ? 'done' : 'next'} title={done ? undefined : 'Todavía no'} style={{ gridColumn: Math.max(1, Math.min(i + 1, n - 1)) }}>
+                <i aria-hidden="true" />
+                {dt
+                  ? <b><time dateTime={dt.toISOString().slice(0, 10)} title={`${dt.getUTCDate()} de ${MES_LARGO[dt.getUTCMonth()]} de ${y}`}>
+                      {dt.getUTCDate()} {MES[dt.getUTCMonth()]}{showYear && <small> {y}</small>}</time></b>
+                  : <b>—</b>}
+                <span>{x.label}</span>
+              </li>,
+              i < n - 1 && (
+                <li key={`g${i}`} className={`tl-gap${xs[i].t <= now && now < (xs[i + 1].t ?? -Infinity) ? ' now' : ''}`} aria-hidden="true"
+                  style={{ gridColumn: i + 1, '--w': stretchWeight(xs[i].t, xs[i + 1].t) }}>{gap}</li>
+              ),
+            ]
+          })}
+        </ol>
+      </div>
     </section>
   )
 }
@@ -358,7 +428,7 @@ function Lots({ lots, pliego, first }) {
         <h3>{one ? 'Lote único' : `Lote ${l.number}`}{name && !/^lote\s*\d*$/i.test(name.trim()) && <span className="muted"> · {name}</span>}</h3>
         <Facts rows={[
           ['Importe', l.amount != null && <Money rows={[['Presupuesto base sin IVA', l.amount]]} />],
-          ['CPV', (l.cpv || []).length > 0 && <CpvList codes={l.cpv} />],
+          ['CPV', (l.cpv || []).length > 0 && <CpvCodes codes={l.cpv} />],
           ['Adjudicataria', (l.winners || []).length > 0 && l.winners.map((w) => <Winner key={w.nif || w.name} w={w} />)],
           ['Ofertas recibidas', l.n_bids],
           ['Ofertas', l.lower != null && l.higher != null && l.lower !== l.higher && `de ${money(l.lower)} a ${money(l.higher)}`],

@@ -230,9 +230,10 @@ export const getEmailSettings = () => call('GET', '/api/users/me/emails')
 export const updateEmailSettings = (patch) => call('PATCH', '/api/users/me/emails', patch)
 export const sendSavedAlertNow = () => call('POST', '/api/users/me/saved-alert/send')
 
-/** An email as it looks with these preferences: {html, sample} (sample: its content is an example). */
-export async function fetchEmailPreview(kind, prefs) {
-  const q = buildQuery({ kind, prefs: prefs ? JSON.stringify(prefs) : undefined })
+/** An email as it looks with these preferences (and, for the saved alert, these alert settings):
+ *  {html, sample, subject} (sample: its content is an example). */
+export async function fetchEmailPreview(kind, prefs, alert) {
+  const q = buildQuery({ kind, prefs: prefs ? JSON.stringify(prefs) : undefined, alert: alert ? JSON.stringify(alert) : undefined })
   const r = await fetch(`${BASE}/api/users/me/emails/preview?${q}`, { credentials: 'include' })
   if (!r.ok) throw new Error(r.statusText || 'preview failed')
   const subject = r.headers.get('X-Email-Subject')

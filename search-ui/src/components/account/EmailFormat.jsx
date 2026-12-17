@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getEmailSettings, updateEmailSettings, fetchEmailPreview } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
+import { AlertFields, announceAlert, pickAlert } from './SavedAlert.jsx'
 import { LoaderCircle, Check, ChevronRight, Mail, Archive, Trash2, Reply, Forward, Star, Inbox } from '../../icons.js'
 
 const LAYOUTS = [['compact', 'Compacto'], ['detailed', 'Detallado']]
@@ -73,17 +74,17 @@ const KIND_NOTE = {
   saved: 'Los cambios de tus licitaciones guardadas y los cierres próximos.',
 }
 
-function Preview({ kind, prefs }) {
+function Preview({ kind, prefs, alert }) {
   const [state, setState] = useState({ loading: true })
   useEffect(() => {
     let alive = true
     const t = setTimeout(() => {
-      fetchEmailPreview(kind, prefs)
+      fetchEmailPreview(kind, prefs, kind === 'saved' ? alert : undefined)
         .then((d) => alive && setState(d))
         .catch((e) => alive && setState({ error: e.message }))
     }, 200)
     return () => { alive = false; clearTimeout(t) }
-  }, [kind, prefs])
+  }, [kind, prefs, alert])
   return (
     <section className="em-preview" aria-label="Vista previa del email">
       <div className="em-preview-cap"><Mail size={14} /> Así se verá el email{state.sample && <span className="muted"> · con licitaciones de ejemplo</span>}</div>
@@ -99,16 +100,27 @@ const isLinked = (hash) => /[?&]formato\b|^#\/cuenta\/emails/.test(hash)
 /** *only*: show just that kind's format (Licitaciones guardadas: 'saved'); else a switch between both. */
 export default function EmailFormat({ only }) {
   const [prefs, setPrefs] = useState(null)
+  const [alert, setAlert] = useState(null)
   const [error, setError] = useState(null)
   const [saved, setSaved] = useState(false)
   const timer = useRef(null)
+  const alertTimer = useRef(null)
+  const alertPatch = useRef({})
   const root = useRef(null)
   const [linked, setLinked] = useState(() => isLinked(window.location.hash))
   const [open, setOpen] = useState(linked)
   const [kindPick, setKind] = useState(() => linkedKind(window.location.hash))
   const kind = only || kindPick
 
-  useEffect(() => { getEmailSettings().then((d) => setPrefs(d.prefs)).catch((e) => setError(e.message)) }, [])
+  useEffect(() => {
+    getEmailSettings().then((d) => { setPrefs(d.prefs); setAlert(pickAlert(d.saved_alert)) }).catch((e) => setError(e.message))
+  }, [])
+  useEffect(() => {
+    // The card on Licitaciones guardadas switched the alert on or off.
+    const on = (e) => setAlert((a) => (a ? { ...a, ...pickAlert({ ...a, ...e.detail }) } : a))
+    window.addEventListener('saved-alert', on)
+    return () => window.removeEventListener('saved-alert', on)
+  }, [])
   useEffect(() => {
     // A «Formato» link to the page already shown: open and scroll here again.
     const onHash = () => {
@@ -131,6 +143,18 @@ export default function EmailFormat({ only }) {
       updateEmailSettings({ prefs: next }).then(() => setSaved(true)).catch((e) => setError(e.message))
     }, 300)
   }
+  function changeAlert(patch) {
+    setAlert((a) => ({ ...a, ...patch })); setSaved(false); setError(null)
+    alertPatch.current = { ...alertPatch.current, ...patch }
+    clearTimeout(alertTimer.current)
+    alertTimer.current = setTimeout(() => {
+      const body = alertPatch.current
+      alertPatch.current = {}
+      updateEmailSettings({ saved_alert: body })
+        .then((d) => { setSaved(true); announceAlert(d.saved_alert) })
+        .catch((e) => setError(e.message))
+    }, 300)
+  }
   // The format being edited: the subscriptions' one, or the saved alert's (the subscriptions' when never set).
   const p = prefs && (kind === 'saved' ? { ...prefs, ...prefs.saved } : prefs)
   const toggleField = (f) => change({ fields: p.fields.includes(f) ? p.fields.filter((x) => x !== f) : [...p.fields, f] })
@@ -140,7 +164,7 @@ export default function EmailFormat({ only }) {
       <div className="em-format-head">
         <button type="button" className="em-format-toggle" aria-expanded={open} aria-controls="formato-body" onClick={() => setOpen(!open)}>
           <ChevronRight size={16} className="em-chev" />
-          <span className="em-format-title">{only === 'saved' ? 'Formato de los avisos' : 'Formato de los emails'}</span>
+          <span className="em-format-title">{only === 'saved' ? 'Avisos y formato' : 'Formato de los emails'}</span>
         </button>
         {saved && <span className="ok-msg"><Check size={14} /> Guardado</span>}
       </div>
@@ -154,7 +178,11 @@ export default function EmailFormat({ only }) {
               <Segmented label="Emails de" options={KINDS} value={kind} onChange={setKind} />
             </div>
           )}
-          <p className="em-kind-note muted">{KIND_NOTE[kind]}</p>
+          {!only && <p className="em-kind-note muted">{KIND_NOTE[kind]}</p>}
+          {kind === 'saved' && alert && <>
+            <AlertFields value={alert} onChange={changeAlert} />
+            <div className="em-sep" role="separator" />
+          </>}
           <div className="em-row">
             <span className="em-label">Formato</span>
             <Segmented label="Formato" options={LAYOUTS} value={p.layout} onChange={(layout) => change({ layout })} />
@@ -180,7 +208,7 @@ export default function EmailFormat({ only }) {
           )}
         </section>
 
-        <Preview kind={kind} prefs={prefs} />
+        <Preview kind={kind} prefs={prefs} alert={alert} />
       </>}
       </div>}
     </div>

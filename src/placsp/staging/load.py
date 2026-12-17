@@ -130,7 +130,9 @@ def to_record(t: dict, rows: dict, L: Labels) -> ProcurementRecord:
             n_bids=int(r["bids_received"]) if r["bids_received"] is not None else None,
             n_sme_bids=int(r["sme_bids"]) if r["sme_bids"] is not None else None,
             lower_tender_amount=r["lowest_bid"], higher_tender_amount=r["highest_bid"],
-            name=meta.get("name"), cpv=list(meta.get("cpv") or [])))
+            # A lot without its own CPV (a single-lot contract always) takes the contract's: else the graph's
+            # lot has no CLASSIFIED_AS and the profile pages see no sector.
+            name=meta.get("name"), cpv=list(meta.get("cpv") or t["cpv"] or [])))
     return rec
 
 

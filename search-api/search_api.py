@@ -767,22 +767,33 @@ def facets_procedure(flat: dict = Depends(flat_filters)):
 
 @app.get("/api/facets/updated")
 def facets_updated(flat: dict = Depends(flat_filters)):
-    """How many documents each freshness limit of 1 to 24 months keeps (counts of updated >= cutoff),
-    with the rest of the condición applied: the presets read them, and their differences draw the
-    tab's monthly plot. `updated_from` itself is ignored: this is its own tab."""
+    """The Última actualización tab, with the rest of the condición applied (`updated_from` itself is
+    ignored: this is its own tab). `months`: how many each preset keeps (updated >= the same day N months
+    ago), exact. `series`: expedientes per month of last update over the last UPDATED_SPAN months, from
+    one groupBy on the pre-bucketed `updated_month` (as the Presentación plot does); `older`: the rest,
+    set aside from the plot. Two concurrent requests."""
     from datetime import date
     base = {**flat, "updated_from": None}
     today = date.today()
-    cutoffs = {f"m{n}": _months_ago(today, n).isoformat() for n in range(1, UPDATED_SPAN + 1)}
-    fields = [fac.agg_total(CLASS, filt.build_where(**base), alias="all")]
-    fields += [fac.agg_total(CLASS, filt.build_where(**{**base, "updated_from": d}), alias=a)
+    cutoffs = {f"m{n}": _months_ago(today, n).isoformat() for n in UPDATED_PRESETS}
+    totals = [fac.agg_total(CLASS, filt.build_where(**base), alias="all")]
+    totals += [fac.agg_total(CLASS, filt.build_where(**{**base, "updated_from": d}), alias=a)
                for a, d in cutoffs.items()]
-    agg = (_aggregate(fields).get("data") or {}).get("Aggregate") or {}
+    window = [_months_ago(today, n).strftime("%Y-%m") for n in range(UPDATED_SPAN - 1, -1, -1)]
+    in_window = filt.build_where(**{**base, "updated_from": f"{window[0]}-01"})   # ≤ UPDATED_SPAN groups
+    res = _aggregate_parallel([totals, [fac.agg_dist_groupby(CLASS, in_window, "updated_month", "updated_month")]])
+    agg = (res.get("data") or {}).get("Aggregate") or {}
     count = lambda a: ((agg.get(a) or [{}])[0].get("meta") or {}).get("count", 0)
-    return {"all": count("all"), "months": {a[1:]: count(a) for a in cutoffs}}
+    by_month = {(g.get("groupedBy") or {}).get("value"): (g.get("meta") or {}).get("count", 0)
+                for g in agg.get("updated_month") or []}
+    series = [{"month": m, "count": by_month.get(m, 0)} for m in window]
+    total = count("all")
+    return {"all": total, "months": {a[1:]: count(a) for a in cutoffs},
+            "series": series, "older": max(0, total - sum(x["count"] for x in series))}
 
 
-UPDATED_SPAN = 24   # months the Última actualización plot covers; the presets (1, 4, 12, 24) fall inside
+UPDATED_PRESETS = (1, 4, 12)
+UPDATED_SPAN = 18   # months the Última actualización plot covers; older expedientes are set aside
 
 
 def _months_ago(d, n: int):
@@ -1450,9 +1461,30 @@ def _example_items(today: date) -> list[dict]:
     ]
 
 
+def _sample_saved(items: list[dict], alert: dict, today: date) -> dict:
+    """An example saved alert over *items*: one change of the first kind the alert reports, and a
+    close to remind of when it reminds."""
+    day = lambda n: date.fromordinal(today.toordinal() + n).isoformat()
+    h = items[0]
+    def ex(field, before, after):
+        return {"field": field, "label": digest.FIELD_LABEL[field],
+                "before": digest._show(field, before), "after": digest._show(field, after)}
+    examples = {
+        "status": ex("status_label", h.get("status_label") or "En plazo", "Adjudicada"),
+        "deadline": ex("submission_deadline", h.get("submission_deadline") or day(5), day(15)),
+        "award": ex("adjudicatario", None, "Servicios Integrales de Ejemplo, S.L."),
+        "amount": ex("budget_amount", h.get("budget_amount") or 248000, round((h.get("budget_amount") or 248000) * 1.08)),
+    }
+    kinds = [c for c in users.ALERT_CHANGES if c in (alert.get("changes") or [])]
+    changed = [{**h, "changes": [examples[kinds[0]]]}] if kinds else []
+    days = alert.get("remind_days") or 0
+    closing = [{**x, "submission_deadline": day(min(days, 2))} for x in items[1:2]] if days else []
+    return {"changed": changed, "closing": closing}
+
+
 @app.get("/api/users/me/emails/preview", response_class=HTMLResponse)
 def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), prefs: str | None = Query(None),
-                     current: dict = Depends(auth.get_current_user)):
+                     alert: str | None = Query(None), current: dict = Depends(auth.get_current_user)):
     """How the user's emails look with these preferences (the stored ones, changed by *prefs*):
     a subscription email over sample licitaciones, or the saved alert (its real changes, else an
     example). Nothing is sent or recorded. X-Email-Sample says when the content is an example."""
@@ -1478,16 +1510,20 @@ def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), pr
             found = {"items": items, "total": len(items), "new_total": len(items), "since": since}
             subject, _, html_doc = digest.render(sub, found, app_url, "", now, p)
         else:
-            alert = users.get_saved_alert(conn, uid)
+            stored = users.get_saved_alert(conn, uid)
+            try:  # the settings being edited, not yet saved
+                edit = users.check_saved_alert(json.loads(alert)) if alert else {}
+            except (ValueError, TypeError) as e:
+                raise HTTPException(422, str(e))
+            if "changes_json" in edit:
+                edit["changes"] = json.loads(edit.pop("changes_json"))
+            alert = {**stored, **edit, "user_id": uid}
             found = digest.collect_saved(conn, alert, _by_id, now) if users.count_saved(conn, uid) else {"changed": [], "closing": []}
             if found["changed"] or found["closing"]:
                 sample = False
             else:
-                items = _sample_items(conn, uid, today)[:3]
-                found = {"changed": [{**items[0], "changes": [{"field": "status_label", "label": "Estado", "before": items[0].get("status_label") or "En plazo",
-                                                               "after": "Adjudicada"}]}],
-                         "closing": [{**h, "submission_deadline": date.fromordinal(today.toordinal() + 2).isoformat()} for h in items[1:2]]}
-            subject, _, html_doc = digest.render_saved({**alert, "user_id": uid}, found, app_url, api_url if not sample else "", now, p)
+                found = _sample_saved(_sample_items(conn, uid, today)[:3], alert, today)
+            subject, _, html_doc = digest.render_saved(alert, found, app_url, api_url if not sample else "", now, p)
     finally:
         conn.close()
     return HTMLResponse(html_doc, headers={"X-Email-Sample": "1" if sample else "0", "Cache-Control": "no-store",

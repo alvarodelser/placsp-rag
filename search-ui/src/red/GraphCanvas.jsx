@@ -59,7 +59,7 @@ const radius = (n) => (n.kind === 'contract' ? 3 + Math.min(6, Math.max(0, (Math
   : n.kind === 'lot' ? 3.5 : n.kind === 'more' ? PILL_H / 2 : 5 + 2 * Math.log2(1 + n.deg))
 const raf = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0)
 
-export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, onClear, path, hint, api, tools, children, popup, height = 600, label, view }) {
+export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onVisit, onEdge, onClear, path, hint, api, tools, children, popup, height = 600, label, view }) {
   const canvas = useRef(null)
   const menu = useRef(null)
   const pop = useRef(null)
@@ -73,7 +73,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   st.current.path = path || NO_PATH
   st.current.hint = hint
 
-  const { nodes, links, job, grown } = useMemo(() => {
+  const { nodes, links, job, groups, grown } = useMemo(() => {
     const s = st.current
     const prev = Object.fromEntries(s.nodes.map((n) => [n.id, n]))
     const nodes = graph.nodes.map((n) => {
@@ -88,6 +88,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       .map((e) => ({ ...e, source: byId[e.src], target: byId[e.dst], key: pairKey(e.src, e.dst), ls: linkStyle(e, view), _v: view }))
     for (const l of links) { byId[l.src].deg++; byId[l.dst].deg++ }
     for (const n of nodes) { n.r = radius(n); if (n.kind === 'more') n.w = pillWidth(n.name) }
+    const groups = twinGroups(nodes, links, byId, graph.center)
     const placed = nodes.filter((n) => n.x != null)
     const c = byId[graph.center]
     if (c && c.x == null) {                    // a node come from a search: beside what is there, or at the middle
@@ -102,7 +103,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const around = links.filter((l) => l.src === c.id || l.dst === c.id).map((l) => (l.src === c.id ? l.dst : l.src)).sort()
       const sig = `${items.join(',')}#${around.join(',')}`
       if (s.sig.get(c.id) !== sig) {
-        const fixed = new Set([...s.path.nodes, ...s.path.expanded])
+        const fixed = new Set([...s.path.nodes, ...s.path.expanded, ...nodes.filter((n) => n._sec).map((n) => n.id)])
         fixed.delete(c.id)
         job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id) })
         s.sig.set(c.id, sig); s.dial.set(c.id, { start: job.start, span: job.span })
@@ -133,7 +134,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (a.kind === 'contract') b.tenders++
       if (l.outcome === 'won') a.won++
     }
-    return { nodes, links, job, grown: placed.length > 0 }
+    return { nodes, links, job, groups, grown: placed.length > 0 }
   }, [graph]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -150,14 +151,16 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const to = [...(s.adj[n.id] || [])].map((id) => byId[id]).find(Boolean) || byId[graph.center] || n
       s.ghosts.push({ n, t0: now, tx: to.x, ty: to.y, links: s.links.filter((l) => l.source === n || l.target === n) })
     }
-    s.nodes = nodes; s.links = links; s.center = graph.center
+    s.nodes = nodes; s.links = links; s.center = graph.center; s.groups = groups
     s.byId = byId
     s.adj = {}
     for (const l of links) { (s.adj[l.src] ||= new Set()).add(l.dst); (s.adj[l.dst] ||= new Set()).add(l.src) }
     s.order = [...nodes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (a.name || '').localeCompare(b.name || ''))
     // Each node is held at its place; the simulation only keeps them from overlapping (and lets a drag move one).
-    const sim = forceSimulation(nodes)
-      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 3 : n.r * 1.3 + 4)).strength(0.8))
+    // A twin drawn beside its partner (`_sec`) is not simulated: it goes where its partner goes, and the
+    // partner keeps room for both.
+    const sim = forceSimulation(nodes.filter((n) => !n._sec))
+      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 3 : n.r * 1.3 + 4 + (n._span || 0))).strength(0.8))
       .force('x', forceX((n) => n.tx ?? n.x ?? 0).strength(0.45))
       .force('y', forceY((n) => n.ty ?? n.y ?? 0).strength(0.45))
       .alpha(0.35).alphaDecay(0.08)
@@ -311,6 +314,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (s.drag === n && s.moved) n.sc *= 1.1
       if (!more && moving(n, now)) more = true
     }
+    for (const g of s.groups || []) for (const n of g.order) placeTwin(n, s.byId[n._sec], s)
     place()
 
     // What went: its links and itself, shrinking toward where it hung.
@@ -333,6 +337,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
 
     for (const l of s.links) {
       if (l._v !== s.view) { l.ls = linkStyle(l, s.view); l._v = s.view }
+      if (l.twin) continue                        // the 8 round the pair says it
       const a = l.source, b = l.target, ls = l.ls
       // a new link grows from its older end to its newer one
       const young = (b._b ?? -1) >= (a._b ?? -1) ? b : a, old = young === a ? b : a
@@ -360,6 +365,14 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (ls.arrow && p >= 1) arrowHead(ctx, a, b, ctx.lineWidth)   // which way it points: towards the parent
     }
     ctx.setLineDash(NO_DASH)
+
+    // An órgano and the empresa it also is: one smooth 8 round the two dots.
+    for (const g of s.groups || []) {
+      const ns = [g.root, ...g.order]
+      ctx.globalAlpha = ns.some((n) => lit(n.id)) ? 1 : ns.some((n) => path.nodes.has(n.id)) ? DIM_PATH : DIM
+      eight(ctx, g, s, k)
+    }
+    ctx.globalAlpha = 1
 
     for (const n of s.nodes) {
       if (n.sc <= 0 || n.dx == null) continue
@@ -409,9 +422,12 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
     ctx.lineJoin = 'round'
-    const taken = []
+    const taken = [], groupNamed = new Set()
     let shown = 0
     for (const n of inView.sort((a, b) => rank(b) - rank(a))) {
+      // a pair (an 8) takes one name, under the pair, from whichever of the two ranks first
+      const grp = n._sec ? n._root : n._span ? n.id : null
+      if (grp && groupNamed.has(grp)) continue
       const keep = sticky(n), named = keep || n.id === s.selected || n.id === focus?.id
       if (!keep && shown >= budget) break
       if (!keep && (!isNear(n.id) || !lit(n.id))) continue
@@ -429,20 +445,26 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         sub = close ? detail(n) : ''
       }
       if (!txt) continue
-      const y = n.dy + n.r * 1.25 + 12 / k
+      let lx = n.dx, y = n.dy + n.r * 1.25 + 12 / k
+      if (grp) {
+        const g = s.groups.find((x) => x.root.id === grp), ms = g ? [g.root, ...g.order] : [n]
+        lx = ms.reduce((a, m) => a + m.dx, 0) / ms.length
+        y = Math.max(...ms.map((m) => m.dy + m.r * m.sc + TWIN_PAD)) + 12 / k
+      }
       const font = `${keep ? 600 : 400} ${11 / k}px ${SANS}`
       const subFont = subMono ? `500 ${9.5 / k}px ${MONO}` : `${10 / k}px ${SANS}`
       ctx.font = font
       let w = ctx.measureText(txt).width
       if (sub) { ctx.font = subFont; w = Math.max(w, ctx.measureText(sub).width) }
-      const box = [n.dx - w / 2, y - 10 / k, n.dx + w / 2, y + (sub ? 14 : 2) / k]
+      const box = [lx - w / 2, y - 10 / k, lx + w / 2, y + (sub ? 14 : 2) / k]
       if (taken.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue
       taken.push(box)
+      if (grp) groupNamed.add(grp)
       // a kept name of something not linked to what is pointed at steps back, but stays
       ctx.globalAlpha = keep && !lit(n.id) ? 0.45 : 1
       ctx.font = font
-      halo(ctx, txt, n.dx, y, n.kind === 'contract' ? KIND.contract.color : INK, k)
-      if (sub) { ctx.font = subFont; halo(ctx, sub, n.dx, y + 12 / k, '#5b6474', k) }
+      halo(ctx, txt, lx, y, n.kind === 'contract' ? KIND.contract.color : INK, k)
+      if (sub) { ctx.font = subFont; halo(ctx, sub, lx, y + 12 / k, '#5b6474', k) }
       if (!keep) shown++
     }
     ctx.globalAlpha = 1
@@ -527,7 +549,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current
     let best = null, bd = Infinity
     for (const l of s.links) {
-      if (!any && l.rel !== 'DEALT') continue
+      if ((!any && l.rel !== 'DEALT') || l.twin) continue
       if (l.source.x == null || l.target.x == null) continue
       const d = segDist(x, y, l.source, l.target)
       if (d < (l.ls.width * LINE) / Math.sqrt(s.k) / 2 + 4 / s.k && d < bd) { best = l; bd = d }
@@ -546,8 +568,11 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current, hit = at(e)
     s.moved = false
     if (hit.node) {
-      s.drag = hit.node; hit.node.fx = hit.node.x; hit.node.fy = hit.node.y
-      s.from = { x: hit.node.x, y: hit.node.y }; s.follow = followers(hit.node)
+      // a twin moves its pair: what is dragged is the partner the simulation holds
+      const g = hit.node._sec ? s.byId[hit.node._root] || hit.node : hit.node
+      s.drag = hit.node; s.grab = g; s.grabOff = { x: hit.node.x - g.x, y: hit.node.y - g.y }
+      g.fx = g.x; g.fy = g.y
+      s.from = { x: g.x, y: g.y }; s.follow = followers(g)
       hit.node._pd = performance.now(); hit.node._pu = null; frame()
       if (!reduced()) s.sim.alphaTarget(0.2).restart()
     } else {
@@ -559,12 +584,13 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current
     if (tip.current && (s.drag || s.pan)) tip.current.hidden = true
     if (s.drag) {
-      const p = at(e); s.drag.fx = p.x; s.drag.fy = p.y; s.moved = true; s.touched = true
+      const g = s.grab, p = at(e), px = p.x - s.grabOff.x, py = p.y - s.grabOff.y
+      g.fx = px; g.fy = py; s.moved = true; s.touched = true
       // what hangs from it comes along, its other neighbours a little, on springs
-      const dx = p.x - s.from.x, dy = p.y - s.from.y
+      const dx = px - s.from.x, dy = py - s.from.y
       for (const f of s.follow) { f.n.tx = f.x + f.w * dx; f.n.ty = f.y + f.w * dy }
       if (s.follow.length) { s.sim.force('x').x((n) => n.tx ?? n.x ?? 0); s.sim.force('y').y((n) => n.ty ?? n.y ?? 0) }
-      if (reduced()) { s.drag.x = p.x; s.drag.y = p.y; for (const f of s.follow) { f.n.x = f.n.tx; f.n.y = f.n.ty } draw() }
+      if (reduced()) { g.x = px; g.y = py; for (const f of s.follow) { f.n.x = f.n.tx; f.n.y = f.n.ty } draw() }
       return
     }
     if (s.pan) { s.x = e.clientX - s.pan.x; s.y = e.clientY - s.pan.y; s.moved = true; s.touched = true; draw(); return }
@@ -590,7 +616,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   function followers(n) {
     const s = st.current, out = []
     for (const m of s.nodes) {
-      if (m === n || m.x == null || s.path.expanded.has(m.id)) continue
+      if (m === n || m.x == null || m._sec || s.path.expanded.has(m.id)) continue
       const near = s.adj[n.id]?.has(m.id)
       const w = s.owner.get(m.id) === n.id || (near && (s.adj[m.id]?.size ?? 0) <= 1) ? 0.92 : near ? 0.33 : 0
       if (w) out.push({ n: m, w, x: m.tx ?? m.x, y: m.ty ?? m.y })
@@ -606,14 +632,15 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     if (s.drag) {
       s.drag._pu = performance.now(); frame()
       if (!s.moved) onOpen?.(s.drag)                 // a click on a node: select it and load its neighbours
+      const g = s.grab
       if (s.moved) {                                 // where it is dropped becomes its place
-        s.drag.tx = s.drag.fx ?? s.drag.x; s.drag.ty = s.drag.fy ?? s.drag.y
+        g.tx = g.fx ?? g.x; g.ty = g.fy ?? g.y
         s.sim.force('x').x((n) => n.tx ?? n.x ?? 0); s.sim.force('y').y((n) => n.ty ?? n.y ?? 0)
       }
-      if (!reduced()) { s.drag.fx = null; s.drag.fy = null }
+      if (!reduced()) { g.fx = null; g.fy = null }
       s.sim.alphaTarget(0)
     }
-    s.drag = null; s.pan = null; s.edgeHit = null; s.follow = []
+    s.drag = null; s.grab = null; s.pan = null; s.edgeHit = null; s.follow = []
   }
   function zoom(f, mx, my) {
     const s = st.current, c = canvas.current
@@ -650,6 +677,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       <canvas ref={canvas} className="rg-canvas" style={{ height }} tabIndex={0} role="application"
         aria-roledescription="grafo" aria-label={label} aria-describedby="rg-keys"
         onMouseDown={down} onMouseMove={move} onMouseUp={up}
+        onDoubleClick={(e) => { const n = at(e).node; if (n) onVisit?.(n) }}
         onMouseLeave={() => { up(); setHover(null); if (tip.current) tip.current.hidden = true }}
         onKeyDown={keys} />
       <div className="rg-tip" ref={tip} role="tooltip" hidden />
@@ -670,6 +698,118 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       </p>
     </div>
   )
+}
+
+// ── Twins ───────────────────────────────────────────────────────────────────
+// An órgano and the empresa it also is (SAME_ENTITY_AS; one NIF may be several órganos) are drawn as one
+// body: the dots side by side, close, inside one smooth outline, an 8. Each keeps its own colour and its
+// own links (the empresa's won licitaciones come from the empresa). The group's root is simulated and laid
+// out like any node (the centre, if it is one of them); the others (`_sec`: who they sit beside) follow it.
+const TWIN_GAP = 3, TWIN_PAD = 4, TWIN_INK = '#475569'
+
+export function twinGroups(nodes, links, byId, center) {
+  const adj = new Map()
+  for (const n of nodes) { n._sec = null; n._root = null; n._span = 0 }
+  for (const l of links) {
+    l.twin = false
+    if (l.rel !== 'SAME_ENTITY_AS') continue
+    l.twin = true
+    for (const [a, b] of [[l.src, l.dst], [l.dst, l.src]]) (adj.get(a) || adj.set(a, []).get(a)).push(b)
+  }
+  const seen = new Set(), groups = []
+  for (const id of adj.keys()) {
+    if (seen.has(id)) continue
+    const comp = [], q = [id]
+    seen.add(id)
+    while (q.length) { const x = q.shift(); comp.push(x); for (const y of adj.get(x)) if (!seen.has(y)) { seen.add(y); q.push(y) } }
+    const ns = comp.map((x) => byId[x])
+    const root = ns.find((n) => n.id === center) || ns.find((n) => !n.twin_only && n.x != null)
+      || ns.find((n) => !n.twin_only) || ns.find((n) => n.x != null) || ns[0]
+    const order = [], done = new Set([root.id]), bfs = [root]
+    while (bfs.length) {
+      const p = bfs.shift()
+      for (const y of adj.get(p.id)) {
+        if (done.has(y)) continue
+        done.add(y)
+        const n = byId[y]
+        n._sec = p.id; n._root = root.id
+        order.push(n); bfs.push(n)
+      }
+    }
+    root._span = order.reduce((a, n) => a + 2 * n.r + TWIN_GAP, 0)
+    groups.push({ root, order })
+  }
+  return groups
+}
+
+// Where a twin sits: beside who it hangs from, along the dial (across the line from the centre of the
+// network), the rest of a larger group fanned round. Its angle is kept once chosen.
+function placeTwin(n, p, s) {
+  if (!p || p.x == null) return
+  if (n._ga == null) {
+    const sibs = s.nodes.filter((m) => m._sec === p.id), i = sibs.indexOf(n), k = sibs.length
+    const c = s.byId[s.center], gp = p._sec && s.byId[p._sec]
+    if (gp) n._ga = Math.atan2(p.y - gp.y, p.x - gp.x) + (i - (k - 1) / 2) * 0.9
+    else n._ga = (c && c !== p && c.x != null ? Math.atan2(p.y - c.y, p.x - c.x) + Math.PI / 2 : 0) + (i * TAU) / k
+  }
+  const d = p.r + n.r + TWIN_GAP, cx = Math.cos(n._ga) * d, cy = Math.sin(n._ga) * d
+  n.x = n.tx = p.x + cx; n.y = n.ty = p.y + cy; n.vx = 0; n.vy = 0
+  n.dx = p.dx + cx * p.sc; n.dy = p.dy + cy * p.sc
+}
+
+/** The outline of two overlapping circles joined smoothly (a metaball): the points and handles of its waist. */
+export function eightGeom(x1, y1, R1, x2, y2, R2, v = 0.5, handle = 2.4) {
+  const d = Math.hypot(x2 - x1, y2 - y1)
+  if (d <= Math.abs(R1 - R2) || d >= R1 + R2 * 2.5) return null
+  const u1 = d < R1 + R2 ? Math.acos((R1 * R1 + d * d - R2 * R2) / (2 * R1 * d)) : 0
+  const u2 = d < R1 + R2 ? Math.acos((R2 * R2 + d * d - R1 * R1) / (2 * R2 * d)) : 0
+  const t = Math.atan2(y2 - y1, x2 - x1), spread = Math.acos(Math.max(-1, Math.min(1, (R1 - R2) / d)))
+  const a1 = t + u1 + (spread - u1) * v, a2 = t - u1 - (spread - u1) * v
+  const a3 = t + Math.PI - u2 - (Math.PI - u2 - spread) * v, a4 = t - Math.PI + u2 + (Math.PI - u2 - spread) * v
+  const pt = (x, y, a, r) => [x + Math.cos(a) * r, y + Math.sin(a) * r]
+  const p1 = pt(x1, y1, a1, R1), p2 = pt(x1, y1, a2, R1), p3 = pt(x2, y2, a3, R2), p4 = pt(x2, y2, a4, R2)
+  const dd = Math.min(v * handle, Math.hypot(p1[0] - p3[0], p1[1] - p3[1]) / (R1 + R2)) * Math.min(1, (d * 2) / (R1 + R2))
+  const h1 = pt(...p1, a1 - Math.PI / 2, R1 * dd), h2 = pt(...p2, a2 + Math.PI / 2, R1 * dd)
+  const h3 = pt(...p3, a3 + Math.PI / 2, R2 * dd), h4 = pt(...p4, a4 - Math.PI / 2, R2 * dd)
+  return { x1, y1, R1, x2, y2, R2, a1, a2, a3, a4, p1, p2, p3, p4, h1, h2, h3, h4 }
+}
+function eightPath(ctx, g) {
+  ctx.moveTo(...g.p1)
+  ctx.bezierCurveTo(...g.h1, ...g.h3, ...g.p3)
+  ctx.arc(g.x2, g.y2, g.R2, g.a3, g.a4, true)
+  ctx.bezierCurveTo(...g.h4, ...g.h2, ...g.p2)
+  ctx.arc(g.x1, g.y1, g.R1, g.a2, g.a1, true)
+  ctx.closePath()
+}
+/** The same outline as an SVG path (the legend's glyph). */
+export function eightSvg(x1, y1, R1, x2, y2, R2) {
+  const g = eightGeom(x1, y1, R1, x2, y2, R2), f = (p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`
+  return `M${f(g.p1)}C${f(g.h1)} ${f(g.h3)} ${f(g.p3)}A${R2} ${R2} 0 1 0 ${f(g.p4)}C${f(g.h4)} ${f(g.h2)} ${f(g.p2)}A${R1} ${R1} 0 1 0 ${f(g.p1)}Z`
+}
+// The group's outline: one 8 per pair; a larger group is their union's outer edge (drawn on a layer of its
+// own, each 8 stroked twice as wide, then their insides cut out, so only the outside half of the line stays).
+function eight(ctx, grp, s, k) {
+  const pairs = grp.order.map((n) => [s.byId[n._sec], n]).filter(([a, b]) => a?.dx != null && b?.dx != null && a.sc > 0 && b.sc > 0)
+    .map(([a, b]) => eightGeom(a.dx, a.dy, a.r * a.sc + TWIN_PAD, b.dx, b.dy, b.r * b.sc + TWIN_PAD)).filter(Boolean)
+  if (!pairs.length) return
+  const lw = Math.max(1 / k, 1.3 / Math.sqrt(k))
+  if (pairs.length === 1) {
+    ctx.beginPath(); eightPath(ctx, pairs[0]); ctx.lineWidth = lw; ctx.strokeStyle = TWIN_INK; ctx.stroke()
+    return
+  }
+  const main = ctx.canvas
+  const off = (s.layer ||= document.createElement('canvas'))
+  if (off.width !== main.width || off.height !== main.height) { off.width = main.width; off.height = main.height }
+  const o = off.getContext('2d')
+  if (!o) return
+  o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, off.width, off.height)
+  o.setTransform(ctx.getTransform())
+  o.lineWidth = 2 * lw; o.strokeStyle = TWIN_INK
+  for (const g of pairs) { o.beginPath(); eightPath(o, g); o.stroke() }
+  o.globalCompositeOperation = 'destination-out'
+  for (const g of pairs) { o.beginPath(); eightPath(o, g); o.fill() }
+  o.globalCompositeOperation = 'source-over'
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(off, 0, 0); ctx.restore()
 }
 
 function outline(ctx, n, x, y, r) {

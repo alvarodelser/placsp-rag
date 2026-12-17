@@ -91,6 +91,7 @@ button.rg-kind:hover:not(:disabled) { background: #f3f4f6; }
 .rg-legend-hint { margin: 0; font-size: 11.5px; color: var(--muted); }
 .rg-legend.compact { width: 230px; }
 .red .glyph-more { width: 20px; }
+.red .glyph.wide { width: 18px; }
 .red-status { margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: #4b5563; font-variant-numeric: tabular-nums; }
 .rg-tools button { background: #fff; color: #1f2937; border: 1px solid #d1d5db; padding: 4px 10px; font-size: 13px; font-weight: 600; min-width: 32px; }
 .rg-tools button:hover:not(:disabled) { background: #f3f4f6; }
@@ -153,14 +154,15 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 .red-pages-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .red-count { margin: 6px 0 0; font-size: 12.5px; color: #374151; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .red-pages-row .red-count { margin: 0; }
-.red-sort { font-size: 12.5px; color: #374151; display: inline-flex; align-items: center; gap: 6px; }
-.red-sort select { padding: 2px 6px; font-size: 12.5px; }
-.red-choose { list-style: none; margin: 8px 0 0; padding: 0; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-.red-choose li { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 9px; }
-.red-choose li + li { border-top: 1px solid #f1f2f4; }
-.red-choose-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.red-choose .red-item-name { font-size: 13px; }
-.red-go:disabled { color: #16a34a; opacity: 1; }
+.red-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.red-list button { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 12px); padding: 4px 6px; margin: 0 -6px; border: 0; border-radius: 6px;
+  background: none; text-align: left; font-size: 13px; color: var(--ink); }
+.red-list button:hover { background: #f3f4f6; }
+.red-list .red-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.red-list .rf-meta { flex-shrink: 0; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
+.red-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 0; border: 0; background: none;
+  color: var(--accent-ink); font-size: 12.5px; font-weight: 600; }
+.red-more:hover:not(:disabled) { text-decoration: underline; }
 .red-done { font-size: 12.5px; color: #166534; align-self: center; }
 .red .err { margin: 0 0 12px; }
 .red > main > .red-note { margin: 0 0 12px; border: 1px solid #fde68a; border-radius: 8px; }
@@ -314,8 +316,6 @@ button.red-x:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
 .rg-tip[hidden] { display: none; }
 
 /* «Ver como órgano / empresa»: the other side of a public body, hard to miss */
-.red-twin { display: flex; align-items: center; gap: 8px; width: 100%; margin: 8px 0 2px; padding: 8px 10px;
-  border: 1.5px solid var(--twin, #0d9488); border-radius: 8px; background: color-mix(in srgb, var(--twin, #0d9488) 9%, #fff);
-  color: var(--twin, #0d9488); font: inherit; font-weight: 600; font-size: 13px; text-align: left; cursor: pointer; }
-.red-twin:hover { background: color-mix(in srgb, var(--twin, #0d9488) 16%, #fff); }
-.red-twin span { color: #0f172a; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.red-twin { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; padding: 0; border: 0; background: none;
+  color: var(--twin, #0d9488); font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; }
+.red-twin:hover:not(:disabled) { text-decoration: underline; }

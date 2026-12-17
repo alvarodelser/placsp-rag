@@ -122,6 +122,9 @@ describe('SubscriptionsPage', () => {
     expect(screen.getByText(/novedades desde el/).textContent).toMatch(/^2 novedades/)
     fireEvent.click(screen.getByRole('button', { name: /Abrir en la búsqueda/ }))
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }))
+    open.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Obras Madrid' }))
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }))
   })
 })
 
@@ -162,8 +165,8 @@ describe('Saved alert', () => {
     const sw = await screen.findByRole('switch', { name: 'Avisos por email' })
     expect(sw).not.toBeChecked()
     fireEvent.click(sw)
-    await screen.findByText('Cada lunes a las 08:00')
-    expect(JSON.parse(f.mock.calls.find(([, i]) => i?.method === 'PATCH')[1].body)).toEqual({ saved_alert: { frequency: 'weekly' } })
+    await screen.findByText('Resumen cada día a las 08:00')
+    expect(JSON.parse(f.mock.calls.find(([, i]) => i?.method === 'PATCH')[1].body)).toEqual({ saved_alert: { frequency: 'daily' } })
     expect(screen.getByText('Cualquier cambio')).toBeInTheDocument()
   })
 })
@@ -210,10 +213,31 @@ describe('EmailFormat of the saved alert', () => {
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('kind=saved'))).toBe(true))
   })
 
+  it('sets when the alert goes, what it tells and the close reminder, and previews them', async () => {
+    const f = mockFetch((key, init) => {
+      if (key === 'GET /api/users/me/emails') return { ...SETTINGS, saved_alert: { ...ALERT, frequency: 'daily' } }
+      if (key === 'PATCH /api/users/me/emails') return { ...SETTINGS, saved_alert: { ...ALERT, ...JSON.parse(init.body).saved_alert } }
+      if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
+      return {}
+    })
+    render(<EmailFormat only="saved" />)
+    fireEvent.click(screen.getByRole('button', { name: /Avisos y formato/ }))
+    expect(await screen.findByRole('radio', { name: 'Cualquier cambio' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getAllByRole('button', { name: 'Importe' })).toHaveLength(1) // only the email's facts
+    fireEvent.click(screen.getByRole('radio', { name: 'Al momento' }))
+    expect(screen.queryByRole('button', { name: 'Hora' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Solo algunos' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Importe' })[0]) // the alert's, above the facts
+    await screen.findByText('Guardado', {}, { timeout: 2000 })
+    const body = JSON.parse(f.mock.calls.filter(([, i]) => i?.method === 'PATCH').at(-1)[1].body)
+    expect(body).toEqual({ saved_alert: { frequency: 'instant', changes: ['status', 'deadline', 'award'] } })
+    await waitFor(() => expect(f.mock.calls.some(([u]) => decodeURIComponent(String(u)).includes('"frequency":"instant"'))).toBe(true))
+  })
+
   it('shows only the alert in Licitaciones guardadas', async () => {
     mockFetch((key) => (key === 'GET /api/users/me/emails' ? SETTINGS : key === 'GET /api/users/me/emails/preview' ? '<p>email</p>' : {}))
     render(<EmailFormat only="saved" />)
-    fireEvent.click(screen.getByRole('button', { name: /Formato de los avisos/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Avisos y formato/ }))
     await screen.findByRole('radio', { name: 'PLACSP' })
     expect(screen.queryByRole('radio', { name: 'Búsquedas guardadas' })).not.toBeInTheDocument()
   })

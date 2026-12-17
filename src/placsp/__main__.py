@@ -88,6 +88,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name in ("init-schema", "init-graph", "backfill", "daily", "reconcile"):
         sub.add_parser(name)
+    sub.add_parser("backfill-updated-month",
+                   help="one-off: set updated_month on the objects loaded before it existed")
     stage = sub.add_parser("stage", help="run one staging step (or all of the backfill ones)")
     stage.add_argument("step", choices=["live", "download", "registers", "extract", "build", "load", "enrich", "bids",
                                                "backlog", "all"])
@@ -119,6 +121,13 @@ def main(argv=None):
         for name, d in ((cfg.weaviate_class, CLASS_DEF), ("Placsp_pliego_criteria", PLIEGO_CRITERIA_CLASS_DEF)):
             created = ensure_class(cfg.weaviate_url, cfg.weaviate_api_key, name, class_def=d, timeout=cfg.request_timeout)
             print(name, "created" if created else "exists")
+        return
+    if args.cmd == "backfill-updated-month":
+        from placsp.storage.weaviate_schema import CLASS_DEF
+        from placsp.storage.month_backfill import backfill_updated_month
+        ensure_class(cfg.weaviate_url, cfg.weaviate_api_key, cfg.weaviate_class, class_def=CLASS_DEF,
+                     timeout=cfg.request_timeout)
+        print(backfill_updated_month(cfg.weaviate_url, cfg.weaviate_api_key, cfg.weaviate_class))
         return
     if args.cmd == "init-graph":
         gs = _graph_sink(cfg)

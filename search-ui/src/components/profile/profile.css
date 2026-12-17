@@ -1,8 +1,8 @@
 /* search-ui/src/components/profile/profile.css — an órgano's or an empresa's page, inside .tsheet (tender.css
    gives the tokens, cards, tabs and switches). The page background is tinted by kind, faintly: blue for an
-   órgano, green for an empresa (the Red's colours); the picked tab and segment, bars and kickers use the same. */
-main.tsheet.pf-page-authority { background: #f6f8fc; --hl: #2563eb; }
-main.tsheet.pf-page-company { background: #f6faf7; --hl: #15803d; }   /* a shade darker than --co: white text on it */
+   órgano, green for an empresa (the Red's colours); bars and kickers use the same. */
+main.tsheet.pf-page-authority, body:has(main.tsheet.pf-page-authority) { background: #f6f8fc; }
+main.tsheet.pf-page-company, body:has(main.tsheet.pf-page-company) { background: #f6faf7; }
 .pf { --co: #16a34a; --co-ink: #14603c; --co-line: #b7e3c6; --co-soft: #f6fcf8; --co-track: #e3f2e8;
       --au: #2563eb; --au-ink: #1e40af; --au-line: #bfd2f8; --au-soft: #f6f9ff; --au-track: #e3ebfb;
       --bar: var(--accent); --track: var(--accent-soft); }
@@ -17,8 +17,10 @@ main.tsheet.pf-page-company { background: #f6faf7; --hl: #15803d; }   /* a shade
 .pf-head h2 { font-size: 22px; }
 .pf-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; color: var(--ink-2); }
 .pf-facts b { font-weight: 600; }
-.pf-actions { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; }
-.pf-actions > a, .pf-actions > button { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-height: 32px; }
+/* In the licitación page's frame: the head, and its actions down the right edge (tender.css .tv-side) */
+.pf-headwrap > .pf-head { flex: 1; min-width: 0; border: none; border-radius: 0; }
+.pf-headwrap .relgutter:not(:last-child) { border-bottom: 1.5px solid var(--line); }
+.pf-headwrap button.relgutter { color: var(--muted); }
 
 /* KPIs, and beside them an órgano's «Jerarquía» */
 .pf-top { display: grid; gap: 12px 16px; align-items: start; }
@@ -32,19 +34,25 @@ main.tsheet.pf-page-company { background: #f6faf7; --hl: #15803d; }   /* a shade
 /* The two tiles that are also the page's measure: pressed, a bar in the page's colour along the bottom. */
 .pf .pf-kpi-m { position: relative; text-align: left; color: var(--ink); background: #fff; border: 1px solid var(--line);
   border-radius: var(--radius); padding: 12px 16px; font: inherit; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
-.pf .pf-kpi-m::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--hl);
+.pf .pf-kpi-m::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--ink);
   transform: scaleX(0); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
-.pf .pf-kpi-m[aria-pressed="true"] { border-color: color-mix(in srgb, var(--hl) 45%, var(--line)); }
+.pf .pf-kpi-m[aria-pressed="true"] { border-color: color-mix(in srgb, var(--ink) 45%, var(--line)); }
 .pf .pf-kpi-m[aria-pressed="true"]::after { transform: scaleX(1); }
-.pf .pf-kpi-m[aria-pressed="true"] span { color: var(--hl); font-weight: 600; }
-.pf button.pf-kpi-m:hover:not(:disabled) { background: #fff; border-color: color-mix(in srgb, var(--hl) 45%, var(--line)); }
+.pf .pf-kpi-m[aria-pressed="true"] span { color: var(--ink); font-weight: 600; }
+.pf button.pf-kpi-m:hover:not(:disabled) { background: #fff; border-color: color-mix(in srgb, var(--ink) 45%, var(--line)); }
 .pf .pf-kpi-m[aria-pressed="false"] b { color: var(--ink-2); }
 .pf-measure { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
 .pf-measure b { color: var(--ink-2); font-weight: 600; }
 
-/* Layout */
+/* Layout: the page takes the screen's width (not the app's 980 px column); the cards of a row are as tall
+   as each other, and beside a chart (pf-pair-fill) a list grows to the chart's height. */
+.tsheet .wrap.pf { max-width: 1760px; padding: 0 clamp(14px, 2.5vw, 32px); }
 .pf-body { display: grid; gap: 16px; }
-.pf-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: start; }
+.pf-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: stretch; }
+.pf-pair > .tv-card { display: flex; flex-direction: column; }
+@media (min-width: 960px) {
+  .pf-pair-fill > .tv-card > .pf-scroll { flex: 1 1 0; height: 0; min-height: 260px; max-height: none; }
+}
 .pf .tv-card-head { align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .pf .tv-card-head h3 { margin: 0; }
 .pf-why { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); line-height: 1.45; }

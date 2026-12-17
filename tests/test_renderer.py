@@ -46,3 +46,7 @@ def test_encargos_a_medios_propios_read_as_resuelta_not_en_plazo(staged):
     recs = [r for r, _ in staged_records(staged).values() if r.category == "propios"]
     assert recs and all(r.status_code == r.status_label == "RES" for r in recs)  # fixtures carry no status labels
     assert all("EN PLAZO" not in render(r)[0] for r in recs)
+
+def test_updated_month_is_the_bucket_of_the_last_update():
+    rec = ProcurementRecord(syndication_id="1", category="placsp_mayores", updated="2026-06-19T21:50:27+02:00")
+    assert render(rec)[1]["updated_month"] == "2026-06"

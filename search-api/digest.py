@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 
 TZ = ZoneInfo("Europe/Madrid")
 WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-FREQ_LABEL = {"off": "Sin emails", "daily": "Diaria", "weekly": "Semanal", "monthly": "Mensual"}
+FREQ_LABEL = {"off": "Sin emails", "instant": "Al momento", "daily": "Diaria", "weekly": "Semanal", "monthly": "Mensual"}
 # How far back the first digest looks, when there is no previous run.
 FIRST_WINDOW = {"daily": 1, "weekly": 7, "monthly": 31}
 # How many candidates a run asks the search for, before dropping those already sent.
@@ -58,6 +58,8 @@ def last_slot(sub: dict, now: datetime) -> datetime | None:
     freq = sub["frequency"]
     if freq == "off":
         return None
+    if freq == "instant":  # saved alerts only: due at every pass
+        return now.astimezone(timezone.utc)
     local = now.astimezone(TZ)
     at = local.replace(hour=sub["hour"], minute=0, second=0, microsecond=0)
     if freq == "daily":
@@ -79,7 +81,7 @@ def last_slot(sub: dict, now: datetime) -> datetime | None:
 def next_slot(sub: dict, now: datetime) -> datetime | None:
     """The next scheduled moment after *now* (UTC), for the UI. Slots are at least a day
     apart, so the first day ahead whose latest slot is past *now* holds the next one."""
-    if sub["frequency"] == "off":
+    if sub["frequency"] in ("off", "instant"):
         return None
     for d in range(1, 33):
         slot = last_slot(sub, now + timedelta(days=d))
@@ -172,6 +174,8 @@ def _day(iso: str | None) -> str:
 def schedule_text(sub: dict) -> str:
     h = f"{sub['hour']:02d}:00"
     f = sub["frequency"]
+    if f == "instant":
+        return "en cuanto cambian"
     if f == "daily":
         return f"cada día a las {h}"
     if f == "weekly":

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: ./scripts/placsp <command> [args]
-#   commands: init-schema, init-graph, backfill, daily, reconcile, stage <step>
+#   commands: init-schema, init-graph, backfill, daily, reconcile, stage <step>, backfill-updated-month
 #
 # Auto-creates the virtualenv and installs the package on first run.
 # Sources .env from the repo root if WEAVIATE_API_KEY is not already set.

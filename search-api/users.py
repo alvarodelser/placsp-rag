@@ -766,6 +766,9 @@ def set_email_prefs(conn: sqlite3.Connection, user_id: str, patch: dict) -> dict
 # ── Saved alerts ───────────────────────────────────────────────────────────
 
 ALERT_CHANGES = ("status", "deadline", "award", "amount")
+# "instant": an email at the first scheduler pass that finds a change (or a close to remind of);
+# "daily"/"weekly": the changes gathered into one email at the hour (and weekday) set.
+ALERT_FREQUENCIES = ("off", "instant", "daily", "weekly")
 ALERT_SETTINGS = ("frequency", "weekday", "month_day", "hour", "changes", "remind_days")
 
 
@@ -785,8 +788,14 @@ def get_saved_alert(conn: sqlite3.Connection, user_id: str) -> dict:
             "last_sent_at": None, "last_run_at": None}
 
 
-def set_saved_alert(conn: sqlite3.Connection, user_id: str, settings: dict) -> dict:
-    out = check_search_settings({k: v for k, v in settings.items() if k in ("frequency", "weekday", "month_day", "hour")})
+def check_saved_alert(settings: dict) -> dict:
+    """The valid columns of *settings* for saved_alerts; raises ValueError."""
+    sched = {k: v for k, v in settings.items() if k in ("weekday", "month_day", "hour")}
+    out = check_search_settings(sched)
+    if "frequency" in settings:
+        if settings["frequency"] not in ALERT_FREQUENCIES:
+            raise ValueError(f"frequency must be one of {ALERT_FREQUENCIES}")
+        out["frequency"] = settings["frequency"]
     if "changes" in settings:
         ch = settings["changes"]
         if not isinstance(ch, list) or any(c not in ALERT_CHANGES for c in ch):
@@ -797,6 +806,11 @@ def set_saved_alert(conn: sqlite3.Connection, user_id: str, settings: dict) -> d
         if not 0 <= v <= 30:
             raise ValueError("remind_days must be in 0..30")
         out["remind_days"] = v
+    return out
+
+
+def set_saved_alert(conn: sqlite3.Connection, user_id: str, settings: dict) -> dict:
+    out = check_saved_alert(settings)
     now = _now()
     conn.execute("INSERT OR IGNORE INTO saved_alerts (user_id, created_at, updated_at) VALUES (?, ?, ?)",
                  (user_id, now, now))

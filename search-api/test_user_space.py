@@ -355,6 +355,16 @@ def test_saved_alert_has_its_own_format(env):
     assert r.status_code == 200 and "contrataciondelestado.es" in r.text
 
 
+def test_saved_preview_follows_the_alert_being_edited(env):
+    client, _, _ = env
+    r = client.get("/api/users/me/emails/preview", params={"kind": "saved", "alert": json.dumps({"changes": ["award"], "remind_days": 0})})
+    assert r.status_code == 200 and "Servicios Integrales de Ejemplo" in r.text and "Adjudicada" not in r.text
+    assert unquote(r.headers["x-email-subject"]).startswith("Cambios en")
+    r = client.get("/api/users/me/emails/preview", params={"kind": "saved", "alert": json.dumps({"frequency": "instant"})})
+    assert "en cuanto cambian" in r.text
+    assert client.get("/api/users/me/emails/preview", params={"kind": "saved", "alert": json.dumps({"changes": ["x"]})}).status_code == 422
+
+
 def test_saved_format_falls_back_to_the_subscriptions_one():
     p = users.email_prefs_of(json.dumps({"layout": "detailed", "links": "placsp", "fields": ["type"], "criteria": True}))
     assert p["saved"] == {"layout": "detailed", "links": "placsp", "fields": ["type"]}
@@ -443,6 +453,24 @@ def test_saved_alert_reports_each_change_and_reminder_once(saved):
     # the saved list shows the fresh state
     assert users.list_saved(conn, uid)[-1]["snapshot"]["status_label"] in ("Resuelta", "En plazo")
     assert {i["item_id"]: i["snapshot"]["status_label"] for i in users.list_saved(conn, uid)}["a"] == "Resuelta"
+
+
+def test_instant_saved_alert_sends_at_the_next_pass(saved):
+    conn, uid = saved
+    users.set_saved_alert(conn, uid, {"frequency": "instant", "remind_days": 0})
+    docs = {"a": {"title": "Limpieza", "status_label": "Resuelta", "submission_deadline": "2026-12-30"},
+            "b": {"title": "Obras", "status_label": "En plazo", "submission_deadline": "2026-12-04"}}
+    fetch = lambda ids: {i: {**docs[i], "_id": i} for i in ids if i in docs}
+    sent = []
+    send = lambda to, subject, text, html, headers=None: sent.append(text)
+    search = lambda **kw: {"results": []}
+    out = digest.run_due(conn, search, send, utc("2026-12-02T15:05:00"), fetch_fn=fetch)
+    assert {"saved_alert": uid, "sent": True, "changes": 1} in out and "en cuanto cambian" in sent[0]
+    out = digest.run_due(conn, search, send, utc("2026-12-02T15:10:00"), fetch_fn=fetch)
+    assert {"saved_alert": uid, "sent": False, "changes": 0} in out and len(sent) == 1
+    assert digest.next_slot(users.get_saved_alert(conn, uid), utc("2026-12-02T15:10:00")) is None
+    with pytest.raises(ValueError):
+        users.set_saved_alert(conn, uid, {"frequency": "monthly"})
 
 
 def test_saved_alert_off_or_notifications_off_sends_nothing(saved):

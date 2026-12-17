@@ -65,7 +65,7 @@ describe('LicitacionPage', () => {
     expect(screen.getByText('3 empresas participaron')).toBeInTheDocument()
     expect(screen.getByText('Pendiente de adjudicacion')).toBeInTheDocument()
     // the timeline's steps: done, then the award still to come
-    const steps = screen.getByRole('heading', { name: 'Cronología' }).nextElementSibling.querySelectorAll('li')
+    const steps = screen.getByRole('heading', { name: 'Cronología' }).nextElementSibling.querySelectorAll('li:not(.tl-gap)')
     expect([...steps].map((li) => li.className)).toEqual(['done', 'next'])
     expect(steps[1]).toHaveTextContent('—Adjudicación')
     // nothing that needs the documents read by AI
