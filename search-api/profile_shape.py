@@ -39,9 +39,13 @@ def sunburst(items: list[dict]) -> dict:
     {id, eur, cpv: [codes]} (or a lot: anything counted once). A sector's n is how many items touch it and
     its eur their amount, each item once per sector; the totals count each item once, so the sectors may add
     up to more than the total. Items without a CPV are counted in the totals only.
-    {total: {n, eur}, divisions: [{code, n, eur, groups: [{code, n, eur}]}]}, largest (by n) first."""
+    `leaves` are the 5-digit prefixes, counted the same way: the chart sizes these and sums them up its
+    rings (2 → 3 → 4 → 5 digits), so each ring adds up to its parent.
+    {total: {n, eur}, divisions: [{code, n, eur, groups: [{code, n, eur}]}], leaves: [{code, n, eur}]},
+    largest (by n) first."""
     div_ids: dict[str, dict] = defaultdict(dict)
     grp_ids: dict[str, dict] = defaultdict(dict)
+    leaf_ids: dict[str, dict] = defaultdict(dict)
     seen: dict = {}
     for it in items:
         seen[it["id"]] = _num(it.get("eur"))
@@ -49,13 +53,16 @@ def sunburst(items: list[dict]) -> dict:
         for c in codes:
             div_ids[c[:2]][it["id"]] = _num(it.get("eur"))
             grp_ids[c[:3]][it["id"]] = _num(it.get("eur"))
+            leaf_ids[c[:5].ljust(5, "0")][it["id"]] = _num(it.get("eur"))
     divisions = []
     for d, ids in div_ids.items():
         groups = [{"code": g, "n": len(gi), "eur": sum(gi.values())} for g, gi in grp_ids.items() if g[:2] == d]
         groups.sort(key=lambda x: (-x["n"], -x["eur"], x["code"]))
         divisions.append({"code": d, "n": len(ids), "eur": sum(ids.values()), "groups": groups})
     divisions.sort(key=lambda x: (-x["n"], -x["eur"], x["code"]))
-    return {"total": {"n": len(seen), "eur": sum(seen.values())}, "divisions": divisions}
+    leaves = [{"code": c, "n": len(ids), "eur": sum(ids.values())} for c, ids in leaf_ids.items()]
+    leaves.sort(key=lambda x: (-x["n"], -x["eur"], x["code"]))
+    return {"total": {"n": len(seen), "eur": sum(seen.values())}, "divisions": divisions, "leaves": leaves}
 
 
 def _lots(rows: list[dict]) -> dict:

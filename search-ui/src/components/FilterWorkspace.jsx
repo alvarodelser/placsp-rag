@@ -204,7 +204,29 @@ function freshPresetLabel(m) {
   return `Últimos ${freshnessLabel(m)}`
 }
 
+// The Última actualización timeline: the last UPDATED_SPAN months, today on the right. The handle is the
+// limit: r = UPDATED_SPAN + 1 − months, so the far left (r = 0, before the plot's first month) is «Sin límite».
+const UPDATED_SPAN = 24
+const FRESH_TICKS = [
+  { pos: 1 / (UPDATED_SPAN + 1),  label: 'hace 2 años' },
+  { pos: 13 / (UPDATED_SPAN + 1), label: 'hace 1 año' },
+  { pos: 21 / (UPDATED_SPAN + 1), label: '4 meses' },
+  { pos: 1, label: 'hoy' },
+]
+const freshToR = (m) => (m > 0 ? UPDATED_SPAN + 1 - Math.min(m, UPDATED_SPAN) : 0)
+const rToFresh = (r) => (r <= 0 ? 0 : UPDATED_SPAN + 1 - Math.min(r, UPDATED_SPAN))
+
+/** Expedientes per month of last update, oldest first: those older than the plot, then month by month. */
+function freshDensity(counts) {
+  const c = (n) => (n ? counts?.months?.[n] ?? 0 : 0)
+  if (!counts) return []
+  const out = [Math.max(0, (counts.all ?? 0) - c(UPDATED_SPAN))]
+  for (let n = UPDATED_SPAN; n >= 1; n--) out.push(Math.max(0, c(n) - c(n - 1)))
+  return out
+}
+
 function Freshness({ months, onChange, counts, loading }) {
+  const kept = months ? counts?.months?.[months] : counts?.all
   return (
     <div className="fresh">
       <h3>Última actualización en PLACSP</h3>
@@ -213,6 +235,17 @@ function Freshness({ months, onChange, counts, loading }) {
         nuestra ingesta) es más antigua que este límite: los que nadie ha tocado en mucho tiempo suelen estar
         abandonados o cerrados. Por defecto, 4 meses. Es una condición de este filtro.
       </p>
+      <DensitySlider single
+        min={0} max={UPDATED_SPAN + 1} low={freshToR(months)} high={UPDATED_SPAN + 1} step={1}
+        density={freshDensity(counts)}
+        toValue={(p, a, b) => Math.round(a + Math.max(0, Math.min(1, p)) * (b - a))}
+        format={(r) => `${freshPresetLabel(rToFresh(r))}${kept != null ? ` · ${fmtTotal(kept)}` : ''}`}
+        ticks={FRESH_TICKS}
+        loading={loading}
+        onChange={({ low }) => {
+          const m = rToFresh(Math.min(Math.round(low), UPDATED_SPAN))
+          if (m !== months) onChange(m)
+        }} />
       <div className={`presets${loading ? ' dist-loading' : ''}`}>
         {UPDATED_PRESETS.map((m) => {
           const n = m ? counts?.months?.[m] : counts?.all
@@ -225,12 +258,6 @@ function Freshness({ months, onChange, counts, loading }) {
           )
         })}
       </div>
-      <label className="fresh-custom">
-        Otro límite:
-        <input type="number" min={0} max={240} value={months}
-          onChange={(e) => onChange(Math.max(0, Math.min(240, Number(e.target.value) || 0)))} />
-        meses (0 = sin límite)
-      </label>
     </div>
   )
 }

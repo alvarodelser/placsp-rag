@@ -11,7 +11,7 @@ describe('ProcedureAxis', () => {
     }
   })
 
-  it('shows the concurrence axis hint', () => {
+  it('labels both ends of the concurrence axis', () => {
     render(<ProcedureAxis groups={PROC_GROUPS} value={[]} counts={{}} onChange={() => {}} />)
     expect(screen.getByText(/concurrencia/i)).toBeInTheDocument()
     expect(screen.getByText(/directo/i)).toBeInTheDocument()

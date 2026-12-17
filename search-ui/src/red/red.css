@@ -11,25 +11,36 @@
 .red-head h1 { display: flex; align-items: center; gap: 8px; }
 .red-back { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-ink); font-size: 14px; text-decoration: none; font-weight: 500; }
 .red-back:hover { text-decoration: underline; }
-.red-trail { display: flex; align-items: center; min-width: 0; }
-/* The trail: one line that scrolls sideways, the current step bold and kept in view. */
-/* No scrollbar to look at: the ends fade where there is more, the wheel or a swipe scrolls it sideways. */
-.red-trail ol { list-style: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 0; padding: 2px 0; margin: 10px 0 0; font-size: 13px;
-  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; min-width: 0; max-width: 100%; scroll-behavior: smooth;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l, 0px), #000 calc(100% - var(--fade-r, 0px)), transparent 100%);
-          mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l, 0px), #000 calc(100% - var(--fade-r, 0px)), transparent 100%); }
-.red-trail ol::-webkit-scrollbar { display: none; }
-.red-trail ol.more-l { --fade-l: 28px; }
-.red-trail ol.more-r { --fade-r: 28px; }
-.red-trail li { display: flex; align-items: center; flex: none; }
-.red-trail li + li::before { content: "›"; margin: 0 4px; color: #9ca3af; font-size: 14px; }
-.red-trail button { background: none; border: 1px solid transparent; padding: 3px 8px; border-radius: 999px; color: #374151; font-weight: 500; font-size: 13px;
-  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; line-height: 1.3; }
-.red-trail button:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
-.red-trail button.on { color: var(--ink); font-weight: 700; background: #fff; border-color: #d1d5db; }
-.red-trail a { color: var(--accent-ink); text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
-.red-trail a:hover { text-decoration: underline; }
-.red-trail [aria-current] { font-weight: 600; }
+.red-hist-btn.on { border-color: var(--ink); }
+.red-hist-btn .filtros-badge { background: #e5e7eb; color: var(--ink); }
+
+/* The history: a sidebar beside the map (it pushes the map, never covers it), the steps in order on a thread,
+   the one at the centre marked. Opens snappily; each step slides in a beat after the one before. */
+.red-body { display: flex; align-items: stretch; min-width: 0; }
+.red-map { flex: 1 1 auto; min-width: 0; }
+.red-hist { flex: none; width: 0; overflow: hidden; display: flex; flex-direction: column; background: #fff; border-right: 1px solid transparent;
+  height: calc(100vh - 250px); min-height: 420px; transition: width .24s cubic-bezier(.2, .9, .25, 1.06), border-color .24s; }
+.red-hist.open { width: 272px; border-right-color: var(--line); }
+.red-hist-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 6px 14px; min-width: 272px; }
+.red-hist-head h2 { margin: 0; font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: #374151; display: flex; gap: 6px; align-items: baseline; }
+.red-hist ol { list-style: none; margin: 0; padding: 2px 8px 8px; overflow-y: auto; flex: 1; min-width: 272px; position: relative; }
+.red-hist li { position: relative; }
+/* the thread: a line through the steps' marks */
+.red-hist li + li::before { content: ""; position: absolute; left: 14px; top: -6px; height: 14px; width: 1.5px; background: #e5e7eb; }
+.red-hist.open li { animation: hist-in .26s cubic-bezier(.2, .9, .25, 1.15) both; animation-delay: calc(min(var(--i), 12) * 18ms); }
+@keyframes hist-in { from { opacity: 0; transform: translateX(-10px); } }
+.red-hist button { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 8px; align-items: center; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 8px; padding: 6px 8px 6px 9px; color: #374151; font-size: 13px; line-height: 1.3; }
+.red-hist button:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
+.red-hist .kind-mark { justify-self: center; }
+.red-hist-name { font-weight: 550; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.red-hist .kind-mark { align-self: start; margin-top: 5px; }
+.red-hist-sub { grid-column: 2; font-size: 11.5px; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.red-hist li.on button { background: #fff; border-color: #d1d5db; color: var(--ink); box-shadow: 0 1px 3px rgba(22,26,35,.07); }
+.red-hist li.on .red-hist-name { font-weight: 700; }
+.red-hist-foot { margin: 0; padding: 6px 14px 8px; font-size: 11.5px; color: #6b7280; border-top: 1px solid var(--line); min-width: 272px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .red-hist.open { width: 220px; } }
+@media (prefers-reduced-motion: reduce) { .red-hist { transition: none; } .red-hist.open li { animation: none; } }
 
 .red main { padding: 16px 20px 48px; }
 .red-loading { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 80px 0; color: #374151; }
@@ -54,27 +65,31 @@ button.linkish:hover:not(:disabled) { background: none; }
 .rg-tools { display: flex; gap: 6px; }
 /* The canvas's toolbar: what to draw. */
 .rg-bar { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.rg-view { display: inline-flex; background: #fff; border: 1px solid #d1d5db; border-radius: 9px; padding: 2px; box-shadow: 0 1px 2px rgba(15,23,42,.06); }
-.rg-view button { background: none; border: 0; padding: 4px 11px; border-radius: 7px; font-size: 12.5px; font-weight: 600; color: #4b5563; }
-.rg-view button:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
-.rg-view button[aria-pressed="true"], .rg-view button[aria-pressed="true"]:hover:not(:disabled) { background: var(--ink); color: #fff; }
-.rg-legend .rg-view { box-shadow: none; align-self: flex-start; }
-.rg-legend .rg-view button { padding: 3px 9px; font-size: 12px; }
-.rg-kind .n { margin-left: 2px; font-size: 11.5px; }
-/* The floating legend: folds to its title; a node kind is a switch that hides it. */
-.rg-legend { background: rgba(255,255,255,.96); border: 1px solid #d1d5db; border-radius: 10px; box-shadow: 0 2px 10px rgba(15,23,42,.08);
-  font-size: 12px; color: #1f2937; max-width: 270px; }
-.rg-legend-head { display: flex; align-items: center; gap: 4px; width: 100%; background: none; border: 0; padding: 5px 9px; font-size: 12px; font-weight: 650; color: #374151; }
-button.rg-legend-head:hover:not(:disabled) { background: none; color: var(--ink); }
-.rg-legend-body { padding: 0 9px 8px; display: flex; flex-direction: column; gap: 6px; }
-.rg-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.rg-legend li { display: flex; align-items: center; gap: 7px; }
-.rg-legend ul + ul { border-top: 1px solid var(--line); padding-top: 6px; }
-.rg-kind { display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 2px 5px; margin-left: -5px; border-radius: 6px; font-size: 12px; font-weight: 500; color: #1f2937; }
+/* The legend (Legend.jsx): a quiet card. Three underlined tabs for the modes, as the app's tabs, in ink. */
+.rg-legend { background: rgba(255,255,255,.97); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 2px 10px rgba(22,26,35,.07);
+  width: 268px; max-width: calc(100vw - 40px); }
+.rg-legend-top { display: flex; align-items: flex-end; gap: 4px; padding: 0 4px 0 6px; }
+.rg-legend.open .rg-legend-top { border-bottom: 1px solid var(--line); }
+.rg-ltabs { display: flex; gap: 0; flex: 1; min-width: 0; }
+.rg-ltabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  padding: 8px 7px 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; transition: color .15s, border-color .2s; }
+.rg-ltabs button:hover:not(:disabled) { background: none; color: var(--ink); }
+.rg-ltabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.rg-legend-title { flex: 1; padding: 7px 4px 6px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.rg-legend-fold { align-self: center; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border: 0; border-radius: 6px; color: var(--muted); }
+button.rg-legend-fold:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
+.rg-legend-body { padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 8px; }
+.rg-guide { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink); }
+.rg-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.rg-legend li { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #374151; }
+.rg-links { padding-top: 7px; border-top: 1px solid var(--line); }
+.rg-kind { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 2px 5px; margin-left: -5px; border-radius: 6px; font-size: 12px; font-weight: 500; color: #1f2937; }
 button.rg-kind:hover:not(:disabled) { background: #f3f4f6; }
 .rg-kind[aria-pressed="false"] { color: #9ca3af; text-decoration: line-through; }
 .rg-kind[aria-pressed="false"] .glyph { opacity: .35; }
-.rg-legend-note { color: #4b5563; }
+.rg-kind .n { margin-left: 2px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rg-legend-hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+.rg-legend.compact { width: 230px; }
 .red .glyph-more { width: 20px; }
 .red-status { margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); font-size: 12px; color: #4b5563; font-variant-numeric: tabular-nums; }
 .rg-tools button { background: #fff; color: #1f2937; border: 1px solid #d1d5db; padding: 4px 10px; font-size: 13px; font-weight: 600; min-width: 32px; }
@@ -92,15 +107,7 @@ button.rg-kind:hover:not(:disabled) { background: #f3f4f6; }
   background: var(--accent); color: #fff; border: 1.5px solid var(--accent); text-decoration: none; }
 .red .btn.ghost { background: #fff; color: var(--accent-ink); border-color: #c7cbe6; }
 .red button.btn.ghost:hover:not(:disabled) { background: var(--accent-soft); }
-.red-group h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 16px 6px; font-size: 13px; color: #1f2937; position: sticky; top: 0; background: #fff; }
-.red-group ul { list-style: none; margin: 0; padding: 0 8px 10px; }
-.red-group li { display: flex; align-items: stretch; border-radius: 8px; }
-.red-group li:hover { background: #f5f6fa; }
-.red-item { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: inherit; padding: 6px 8px; font-weight: 400; display: flex; flex-direction: column; gap: 2px; }
-button.red-item:hover:not(:disabled) { background: none; }
 .red-item-name { font-size: 13.5px; overflow-wrap: anywhere; }
-.red-item-edge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #4b5563; }
-.red-item-edge.o-won { color: #166534; font-weight: 600; }
 .red-go { display: flex; align-items: center; padding: 0 8px; color: var(--accent-ink); border-radius: 8px; background: none; border: 0; }
 button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 .red-go:hover { background: var(--accent-soft); }
@@ -154,8 +161,6 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 .red-choose-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .red-choose .red-item-name { font-size: 13px; }
 .red-go:disabled { color: #16a34a; opacity: 1; }
-.red-go-text { font-size: 12px; font-weight: 600; }
-.red-hidden { margin: 0; padding: 0 16px 10px; font-size: 12.5px; color: #4b5563; }
 .red-done { font-size: 12.5px; color: #166534; align-self: center; }
 .red .err { margin: 0 0 12px; }
 .red > main > .red-note { margin: 0 0 12px; border: 1px solid #fde68a; border-radius: 8px; }
@@ -165,8 +170,6 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 .osearch-scopes button { background: none; border: none; color: var(--muted); font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 4px; display: inline-flex; gap: 5px; align-items: center; animation: os-in .24s ease both; }
 .osearch-scopes .osearch-scope { color: var(--k, var(--muted)); font-weight: 600; }
 .osearch-scopes .osearch-scope svg { color: var(--k); }
-.osearch-scopes .osearch-scope.both { color: var(--muted); gap: 3px; }
-.osearch-scopes .osearch-scope.both > span { margin-left: 2px; }
 .osearch-scopes button:hover:not(:disabled) { background: var(--chip); }
 @keyframes os-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .osearch-scopes button { animation: none; } }
@@ -175,9 +178,8 @@ form.osearch-bar { position: relative; }
 .osearch *:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 form.osearch-bar input:focus-visible { outline: none; }
 
-/* The buscador's header holds the network's tools and trail while it shows the network (App). */
+/* The buscador's header holds the network's tools while it shows the network (App). */
 .ss-tools { display: contents; }
-header .red-trail ol { margin-top: 8px; }
 
 /* The network's filters: the search's FilterWorkspace (mode "graph") with these additions. */
 .ws-title { margin: 0; font-size: 15px; font-weight: 650; }
@@ -277,7 +279,12 @@ button.orglist-row:hover:not(:disabled), .orglist-row.on { background: var(--acc
 .rd-cpv code { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; color: #4b5563; }
 
 /* The detail popup: beside the selected node on the map, following it (GraphCanvas places it every frame). */
-.rg-pop { position: absolute; left: 0; top: 0; z-index: 5; width: 320px; max-width: calc(100% - 20px); will-change: transform; }
+.rg-pop { position: absolute; left: 0; top: 0; z-index: 5; width: 320px; max-width: calc(100% - 20px); will-change: transform;
+  transition: transform 240ms cubic-bezier(.34,1.4,.64,1); }
+.rg-pop[data-spot$="r"] .red-pop { transform-origin: right top; }
+.rg-pop[data-spot^="b"] .red-pop { transform-origin: left bottom; }
+.rg-pop[data-spot="br"] .red-pop { transform-origin: right bottom; }
+@media (prefers-reduced-motion: reduce) { .rg-pop { transition: none; } }
 .red-pop { background: #fff; border: 1px solid #d6dae3; border-radius: 12px; box-shadow: 0 10px 28px rgba(15,23,42,.16), 0 2px 6px rgba(15,23,42,.08);
   padding: 10px 14px 10px; max-height: calc(100vh - 290px); overflow: auto; animation: red-pop-in 170ms cubic-bezier(.34,1.56,.64,1); transform-origin: left top; }
 .red-pop:focus { outline: none; }
@@ -291,20 +298,24 @@ button.red-x:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
 .red-pop .sub { margin: 6px 0 0; color: #4b5563; font-size: 13px; }
 .red-pop .red-actions { margin-top: 10px; }
 .red-pop .red-pages { margin-top: 8px; }
-.red-pop-foot { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #eef0f4; font-size: 12.5px; }
-.red-more { background: none; border: 0; padding: 0; color: #374151; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-button.red-more:hover:not(:disabled) { background: none; color: var(--ink); }
-.red-more svg { transition: transform 160ms cubic-bezier(.34,1.56,.64,1); }
-.red-more[aria-expanded="true"] svg { transform: rotate(180deg); }
 .red-perma { margin-left: auto; color: var(--accent-ink); font-weight: 600; text-decoration: none; }
 .red-perma:hover { text-decoration: underline; }
 .red-pop .red-done { color: #166534; font-weight: 600; }
-.red-links { margin: 4px -8px 0; }
-.red-links .red-group h3 { padding: 8px 8px 4px; }
-.red-links .red-group ul { padding: 0 0 6px; }
-.red-pop-foot > * { white-space: nowrap; }
 .red-pop .red-pages { margin-top: 8px; padding: 6px 0 0; background: none; border: 0; border-top: 1px solid #eef0f4; border-radius: 0; }
 .red-pop .red-pages .red-actions { margin-top: 4px; }
 .red-pop .red-pages + .red-actions, .red-pop .red-count + .red-actions { margin-top: 10px; }
 .red-line { margin: 0; font-size: 13px; color: #4b5563; font-variant-numeric: tabular-nums; }
 .red-line.red-register { font-size: 12px; color: #64748b; margin-top: 2px; }
+
+/* Pointing at a link: what kind of link it is */
+.rg-tip { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; max-width: 260px;
+  padding: 5px 9px; border-radius: 6px; background: #fff; color: #334155; font-size: 12px; line-height: 1.35;
+  border: 1px solid #e5e7eb; box-shadow: 0 12px 32px -10px rgba(15, 23, 42, .22), 0 0 0 1px rgba(15, 23, 42, .04); }
+.rg-tip[hidden] { display: none; }
+
+/* «Ver como órgano / empresa»: the other side of a public body, hard to miss */
+.red-twin { display: flex; align-items: center; gap: 8px; width: 100%; margin: 8px 0 2px; padding: 8px 10px;
+  border: 1.5px solid var(--twin, #0d9488); border-radius: 8px; background: color-mix(in srgb, var(--twin, #0d9488) 9%, #fff);
+  color: var(--twin, #0d9488); font: inherit; font-weight: 600; font-size: 13px; text-align: left; cursor: pointer; }
+.red-twin:hover { background: color-mix(in srgb, var(--twin, #0d9488) 16%, #fff); }
+.red-twin span { color: #0f172a; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

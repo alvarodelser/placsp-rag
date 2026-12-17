@@ -98,7 +98,7 @@ describe('the welcome tour', () => {
     expect(await screen.findByText(/Más de 200 licitaciones encajan con «obras»/)).toBeInTheDocument()
   })
 
-  it('walks results → filtros → guardar without forcing anything, and ends on one next step', async () => {
+  it('walks results → filtros → guardar without forcing anything, and ends with a clear «Terminar»', async () => {
     render(<GuideProvider><Host /><Starter id="primeros-pasos" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start primeros-pasos'))
     await screen.findByText('Búsqueda de contratos')
@@ -115,9 +115,11 @@ describe('the welcome tour', () => {
     act(() => setApp((c) => ({ ...c, savedCount: 1 })))
     expect(await screen.findByText('Ya tienes lo básico')).toBeInTheDocument()
     expect(screen.getByText(/Tienes licitaciones guardadas/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Recibir avisos de «obras»' })).toBeInTheDocument()
-    expect(document.querySelectorAll('.gt-final .gd')).toHaveLength(1)
-    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    // Nothing is pushed: no save-search prompt, no demo; the next tutorials as a quiet list, «Terminar» in blue.
+    expect(screen.queryByRole('button', { name: /Recibir avisos/ })).toBeNull()
+    expect(document.querySelectorAll('.gt-final .gd')).toHaveLength(0)
+    expect(screen.getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.getByRole('button', { name: 'Terminar' })).toHaveClass('gt-primary')
     expect(api.putGuide).toHaveBeenCalledWith(expect.objectContaining({ done: { 'primeros-pasos': expect.any(String) } }))
   })
 
@@ -229,7 +231,8 @@ describe('Filtrar la red', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
     expect(await screen.findByRole('heading', { name: /Paso 4 de 4\s*Historial/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }))
-    expect(await screen.findByRole('button', { name: 'Siguiente: Página de una licitación' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Siguiente\s*Página de una licitación/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Terminar' })).toHaveClass('gt-primary')
     el.remove(); body.remove()
   })
 
@@ -238,9 +241,9 @@ describe('Filtrar la red', () => {
     const el = box('<section class="red-graph"></section>')
     render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start red'))
-    act(() => { box('<nav class="red-trail"><ol><li>x</li></ol></nav>') })
+    act(() => { box('<aside class="red-hist"><ol><li>x</li></ol></aside>') })
     fireEvent.click(await screen.findByRole('button', { name: 'Finalizar' }))
-    expect(await screen.findByRole('button', { name: 'Siguiente: Filtrar la red' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Siguiente\s*Filtrar la red/ })).toBeInTheDocument()
     el.remove()
   })
 })

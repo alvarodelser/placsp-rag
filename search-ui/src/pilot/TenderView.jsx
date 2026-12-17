@@ -9,13 +9,12 @@ import { money } from '../format.js'
 import { Trophy } from '../icons.js'
 import { DocCard, ErrorNote, ExtLink, Facts, Loading, Seg, Tabs, Timeline } from '../components/tender/ui.jsx'
 import TenderHead, { daysLeft } from '../components/tender/Head.jsx'
-import Criteria, { sortCriteria } from '../components/tender/Criteria.jsx'
-import { CpvCodes, CpvList, Money, fmtDuration, fmtNum, nutsLabel, placeName } from '../components/tender/codes.jsx'
+import { sortCriteria } from '../components/tender/Criteria.jsx'
+import ScoredCriteria from '../components/tender/ScoredCriteria.jsx'
+import { CpvCodes, CpvList, Money, fmtDuration, nutsLabel, placeName } from '../components/tender/codes.jsx'
 import AskView from './AskView.jsx'
 import DocHover from './DocHover.jsx'
 import SourceHover from './SourceHover.jsx'
-import FormulaView, { Tex, freeSymbols, parseModel, startValues } from './FormulaView.jsx'
-import { evaluate, guessModel, symbolTex } from './formula.js'
 import { go, replace, TENDER_TABS } from './route.js'
 import { useNavName } from './Nav.jsx'
 
@@ -203,88 +202,15 @@ function Lots({ t }) {
 }
 
 // The shared criteria table, with what only the pilot has: where each criterion was found (on hover
-// over its name), its formula (from the pipeline, or found in its text) opened under it, and the
-// calculator, which holds the values of every formula (the same ones an opened formula shows) and an
-// estimate for each judged one.
+// over its name), and its formula from the pipeline; the formula view and calculator are shared.
 function LotCriteria({ lot }) {
   const cs = useMemo(() => sortCriteria(lot.award_criteria || []).map((c) => ({
     ...c,
     note: c.formula && !c.formula_model ? c.formula : null,
     warn: c.conflicts ? `Discrepancia: ${Object.entries(c.conflicts).map(([key, vs]) => `${key} ${vs.map((v) => v.value).join(' / ')}`).join('; ')}` : null,
+    formulaText: [c.detail?.formula, c.formula].filter(Boolean).join('\n'),
   })), [lot])
-  const [open, setOpen] = useState(null)
-  const [calc, setCalc] = useState(false)
-  const models = useMemo(() => cs.map((c) => {
-    const model = c.formula_model || guessModel([c.detail?.formula, c.formula].filter(Boolean).join('\n'))
-    const parsed = model && parseModel(model)
-    return model && !parsed.error ? { model, parsed } : model ? { model } : null
-  }), [cs])
-  const [vals, setVals] = useState({})
-  const valuesOf = (k) => vals[k] || (models[k]?.parsed ? startValues(models[k].model, models[k].parsed, cs[k].points) : {})
-  const setValuesOf = (k) => (v) => setVals((x) => ({ ...x, [k]: v }))
-  const total = cs.reduce((n, c) => n + (c.points || 0), 0)
-  return (
-    <Criteria cs={cs}
-      headExtra={<button type="button" className="linkish small" onClick={() => setCalc(!calc)}>{calc ? 'Cerrar calculadora' : 'Calcular una puntuación'}</button>}
-      before={calc && <Calculator cs={cs} models={models} valuesOf={valuesOf} setValuesOf={setValuesOf} total={total} />}
-      wrapName={(c, name) => (c.id ? <SourceHover id={c.id} block>{name}</SourceHover> : name)}
-      action={(c, k) => models[k]?.model && (
-        <button type="button" className="linkish small" onClick={() => setOpen(open === k ? null : k)}>{open === k ? 'Ocultar' : 'Ver fórmula'}</button>
-      )}
-      below={(c, k) => open === k && models[k]?.model && (
-        <FormulaView model={models[k].model} points={c.points} values={models[k]?.parsed ? valuesOf(k) : undefined} onValues={setValuesOf(k)} />
-      )} />
-  )
-}
-
-// One row per criterion: the symbols of its formula that the text leaves open (what the bidder
-// offers, the other offers), or for a judged one the points expected; its score capped to
-// [0, points]; the total at the foot.
-function Calculator({ cs, models, valuesOf, setValuesOf, total }) {
-  let sum = 0, missing = 0
-  const rows = cs.map((c, k) => {
-    const m = models[k]
-    const vs = valuesOf(k)
-    let score = null, open = []
-    if (m?.parsed) {
-      open = freeSymbols(m.model, m.parsed).filter((v) => v.kind !== 'constant' && v.kind !== 'output' && !(v.value != null && v.kind === 'parameter'))
-      try { score = evaluate(m.parsed.ast, vs) } catch { score = null }
-    } else score = vs.estimate ?? null
-    if (score != null && Number.isFinite(score)) score = Math.max(0, c.points ? Math.min(c.points, score) : score)
-    else score = null
-    if (score == null) missing++
-    else sum += score
-    return { c, k, m, vs, score, open }
-  })
-  const set = (k, vs, sym) => (e) => setValuesOf(k)({ ...vs, [sym]: e.target.value === '' ? null : Number(e.target.value) })
-  return (
-    <div className="cr-calc">
-      {rows.map(({ c, k, m, vs, score, open }) => (
-        <div key={k} className="cr-calc-row">
-          <div className="cr-calc-name">{c.name}</div>
-          <div className="cr-calc-in">
-            {m?.parsed ? open.map((v) => (
-              <label key={v.symbol} title={v.meaning || v.symbol}>
-                <Tex>{symbolTex(v.symbol)}</Tex>
-                <span className="cr-calc-mean">{v.meaning || ''}{v.unit ? ` (${v.unit})` : ''}</span>
-                <input type="number" step="any" className="fx-in" value={vs[v.symbol] ?? ''} min={v.min ?? undefined} max={v.max ?? undefined} onChange={set(k, vs, v.symbol)} />
-              </label>
-            )) : (
-              <label><span className="cr-calc-mean muted">{c.subtype === 'JUDGEMENT' ? 'Puntos que esperas del comité' : 'Puntos estimados (sin fórmula leída)'}</span>
-                <input type="number" step="any" className="fx-in" value={vs.estimate ?? ''} min={0} max={c.points ?? undefined} onChange={set(k, vs, 'estimate')} />
-              </label>
-            )}
-          </div>
-          <b className="cr-calc-score">{score != null ? fmtNum(score) : '—'}<span className="muted"> / {c.points != null ? fmtNum(c.points) : '—'}</span></b>
-        </div>
-      ))}
-      <div className="cr-calc-row cr-calc-total">
-        <div className="cr-calc-name">Total{missing ? <span className="muted small"> · faltan {missing} {missing === 1 ? 'criterio' : 'criterios'}</span> : null}</div>
-        <div />
-        <b className="cr-calc-score">{fmtNum(sum)}<span className="muted"> / {fmtNum(total)}</span></b>
-      </div>
-    </div>
-  )
+  return <ScoredCriteria cs={cs} wrapName={(c, name) => (c.id ? <SourceHover id={c.id} block>{name}</SourceHover> : name)} />
 }
 
 // Requirement types, in the order they are listed: the refinement's (entities.py REFINE_SCHEMAS)

@@ -9,6 +9,7 @@
   --ink: #0f172a; --ink-2: #334155; --muted: #64748b; --faint: #94a3b8;
   --line: #e5e7eb; --line-2: #d1d5db; --bg: #f7f8fa; --subtle: #f3f4f6; --surface: #fff;
   --accent: #4338ca; --accent-ink: #3730a3; --accent-soft: #eef2ff;
+  --hl: var(--ink);                                                 /* the picked tab's underline, the picked segment */
   --mark: #fdf0c4; --mark-strong: #f8dc85; --ev: #b45309;          /* evidence: words found in a document */
   --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --idle: #94a3b8;
   --chip: var(--subtle);
@@ -115,16 +116,26 @@ button.linkchip:hover:not(:disabled) { background: var(--accent-soft); color: va
 button.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--ink); }
 
 /* Tabs (underlined) and the segmented control (pick one of a few). */
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); align-items: flex-end; overflow-x: auto; scrollbar-width: none; }
-.tabs > button { background: none; color: var(--muted); border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 9px 12px; margin-bottom: -1px; font-weight: 500; font-size: 13.5px; white-space: nowrap; }
+.tabs { position: relative; display: flex; gap: 2px; border-bottom: 1px solid var(--line); align-items: flex-end; overflow-x: auto; scrollbar-width: none; }
+.tabs > button { background: none; color: var(--muted); border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 9px 12px; margin-bottom: -1px; font-weight: 500; font-size: 13.5px; white-space: nowrap; transition: color .15s; }
 .tabs > button:hover:not(:disabled) { background: none; color: var(--ink); }
-.tabs > button.on { color: var(--ink); border-bottom-color: var(--ink); }
+.tabs > button.on { color: var(--ink); }
+/* The underline: one bar that slides, overshooting a touch, to the tab picked (Tabs in ui.jsx places it). */
+.tabs-ink { position: absolute; left: 0; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--hl); pointer-events: none;
+  transition: transform .32s cubic-bezier(.34, 1.4, .64, 1), width .32s cubic-bezier(.34, 1.4, .64, 1), background .2s; }
+/* What a tab shows comes in from the side of the tab picked (TabPanel); on first load it just appears. */
+.tab-panel { display: grid; gap: 16px; min-width: 0; }
+.tab-panel.from-right { animation: tab-in-r .28s cubic-bezier(.22, 1.2, .36, 1); }
+.tab-panel.from-left { animation: tab-in-l .28s cubic-bezier(.22, 1.2, .36, 1); }
+@keyframes tab-in-r { from { opacity: 0; transform: translateX(18px); } }
+@keyframes tab-in-l { from { opacity: 0; transform: translateX(-18px); } }
+@media (prefers-reduced-motion: reduce) { .tabs-ink { transition: none; } .tab-panel.from-right, .tab-panel.from-left { animation: none; } }
 .tabs-extra { margin-left: auto; padding: 9px 2px; font-size: 13px; white-space: nowrap; display: inline-flex; gap: 16px; align-items: center; }
 :is(.pilot, .tsheet) .seg { padding: 0; box-shadow: none; display: inline-flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
 :is(.pilot, .tsheet) .seg > button { background: #fff; color: var(--muted); border: none; border-right: 1px solid var(--line-2); border-radius: 0; padding: 5px 12px; font-size: 12.5px; font-weight: 500; }
 :is(.pilot, .tsheet) .seg > button:last-child { border-right: none; }
 :is(.pilot, .tsheet) .seg > button:hover:not(:disabled):not(.on) { background: var(--subtle); color: var(--ink); }
-:is(.pilot, .tsheet) .seg > button.on { background: var(--ink); color: #fff; }
+:is(.pilot, .tsheet) .seg > button.on { background: var(--hl); color: #fff; }
 
 /* Facts: label / value rows. */
 .tv-facts, .np-props { margin: 0; display: grid; gap: 7px; font-size: 13px; }
@@ -139,13 +150,14 @@ button.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--i
 .ptable tbody tr:last-child td { border-bottom: none; }
 
 /* Popover: hover cards (document, source, figures) share one surface. */
-.dh-card, .hp-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+.dh-card, .hp-card, .tip-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
 .tip { cursor: help; outline: none; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
-.tip-card { position: fixed; z-index: 60; background: var(--ink); color: #fff; font-size: 12px; font-weight: 400; line-height: 1.45;
-  padding: 6px 9px; border-radius: var(--radius-sm); box-shadow: var(--shadow-pop); pointer-events: none; white-space: normal; text-transform: none; letter-spacing: 0; }
+.tip-card { position: fixed; z-index: 60; color: var(--ink-2); font-size: 12.5px; font-weight: 400; line-height: 1.45;
+  padding: 7px 10px; border-radius: var(--radius-sm); animation: tip-in .12s ease-out; pointer-events: none; white-space: normal; text-transform: none; letter-spacing: 0; }
 .tip-rows { display: grid; gap: 3px; }
 .tip-rows span { display: flex; justify-content: space-between; gap: 14px; }
-.tip-rows b { font-variant-numeric: tabular-nums; }
+.tip-rows b { font-variant-numeric: tabular-nums; color: var(--ink); }
+@keyframes tip-in { from { opacity: 0; transform: translateY(-3px); } }
 /* ── 4. The tender ───────────────────────────────────────────────────────── */
 
 /* Page head: tender, company, document. */
@@ -191,15 +203,29 @@ button.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--i
 /* Tender summary. */
 .tv-sum { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .tv-sum-main { display: grid; gap: 16px; min-width: 0; }
-/* Cronología: a line of steps across the Resumen, as the guide draws it. */
-.tv-chrono { grid-column: 1 / -1; }
-.tl-steps { list-style: none; margin: 6px 0 0; padding: 0; display: flex; justify-content: space-between; position: relative; gap: 8px; }
-.tl-steps::before { content: ''; position: absolute; left: 8%; right: 8%; top: 6px; height: 2px; background: var(--line); }
+/* Cronología: a line of steps across the Resumen, as the guide draws it. Each step carries the stretch of line
+   to the next one: blue as far as today (--p), grey beyond, dashed towards a step with no date yet; how long
+   the stretch lasts sits above it. The fill runs in, one stretch after the other. */
+/* --p is registered so the fill can animate; not inherited, so the pin reads its own --at. */
+@property --p { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.tl-steps { list-style: none; margin: 6px 0 0; padding: 18px 0 0; display: flex; justify-content: space-between; position: relative; gap: 8px; }
 .tl-steps li { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px; font-size: 12.5px; color: var(--muted); }
-.tl-steps i { width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-2); box-sizing: border-box; margin-bottom: 3px; }
+.tl-steps i { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-2); box-sizing: border-box; margin-bottom: 3px; transition: background .2s, border-color .2s; }
 .tl-steps li.done i { background: var(--accent); border-color: var(--accent); }
-.tl-steps b { font-size: 13.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tl-steps b { font-size: 13.5px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-steps b small { font-size: 11.5px; font-weight: 500; color: var(--muted); }
 .tl-steps li.next b { color: var(--muted); font-weight: 500; }
+.tl-seg { position: absolute; top: 6px; left: calc(50% + 11px); width: calc(100% + 8px - 22px); height: 2px; border-radius: 1px;
+  background: linear-gradient(to right, var(--accent) var(--p), var(--line) var(--p));
+  animation: tl-fill .5s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i) * 110ms); }
+.tl-seg.wait { background: repeating-linear-gradient(to right, var(--line-2) 0 4px, transparent 4px 8px); animation: none; }
+.tl-seg > small { position: absolute; left: 50%; bottom: 7px; transform: translateX(-50%); white-space: nowrap; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tl-seg.now > small { color: var(--accent-ink); font-weight: 500; }
+.tl-seg > em { position: absolute; left: var(--at); top: 50%; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  transform: translate(-50%, -50%); animation: tl-pin .35s cubic-bezier(.3, 1.6, .5, 1) both; animation-delay: calc(var(--i) * 110ms + .4s); }
+@keyframes tl-fill { from { --p: 0%; } }
+@keyframes tl-pin { from { transform: translate(-50%, -50%) scale(0); } }
+@media (prefers-reduced-motion: reduce) { .tl-seg, .tl-seg > em { animation: none; } }
 .tv-ficha { position: sticky; top: calc(var(--head-h) + 16px); display: grid; gap: 12px; }
 .tv-ficha h3 { margin: 0; }
 .tv-ficha .tv-facts > div { grid-template-columns: 136px minmax(0, 1fr); }
@@ -270,7 +296,7 @@ button.tl-doc:hover:not(:disabled) { color: var(--accent); text-decoration: none
 .tv-card.doc.is-link:hover { border-color: var(--line-2); }
 .tv-card.doc.is-link:hover .doc-title .linkish { color: var(--accent); }
 .cpv-codes { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-.tip-card .muted { color: var(--faint); }
+.tip-card .muted { color: var(--muted); }
 
 /* List item: a tender (or an organization) in a list, a card you open. */
 .pitem { width: 100%; align-content: start; text-align: left; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; font-weight: 400; font-size: 13px; display: grid; gap: 3px; }
@@ -309,6 +335,23 @@ button.pitem:hover:not(:disabled) { background: #fff; border-color: var(--line-2
 /* A document card whose title opens the original. */
 :is(.pilot, .tsheet) a.doc-link { color: var(--ink); }
 .tv-card.doc.is-link:hover a.doc-link { color: var(--accent); }
+.tv-card.doc.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.tv-card.doc.on .doc-title .linkish { color: var(--accent); }
+
+/* The licitación's documents: the list, and beside it the one picked as the Plataforma serves it. */
+.lic-docs { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.lic-docs > .docs { max-height: calc(100vh - 220px); overflow-y: auto; padding: 2px; }
+.lic-docs .doc { padding: 12px 14px; }
+.lic-viewer { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 220px); min-height: 480px; }
+.lic-viewer-head { display: flex; align-items: center; gap: 8px 12px; font-size: 13px; min-width: 0; }
+.lic-viewer-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.lic-viewer > .op-frame, .lic-viewer > .op-empty { flex: 1; min-height: 0; }
+.lic-viewer > p { margin: 0; }
+@media (max-width: 860px) {
+  .lic-docs { grid-template-columns: 1fr; }
+  .lic-docs > .docs { max-height: none; }
+  .lic-viewer { position: static; height: 75vh; }
+}
 
 /* Similar tenders: the search's result cards in one column that scrolls on its own, below the head; the
    next ones load at its end. */
@@ -324,6 +367,7 @@ button.pitem:hover:not(:disabled) { background: #fff; border-color: var(--line-2
 :is(.pilot, .tsheet) a.pitem:hover { border-color: var(--line-2); text-decoration: none; }
 a.pitem:hover .pitem-name { color: var(--accent); }
 .tsheet { --head-h: 76px; }
+main.tsheet.lic-page { background: #f4f5f7; --hl: #475569; }   /* the licitación page: a faint grey, slate highlights */
 
 /* Small screens. */
 @media (max-width: 900px) {
@@ -334,13 +378,52 @@ a.pitem:hover .pitem-name { color: var(--accent); }
   .ptable { display: block; overflow-x: auto; }
 }
 @media (max-width: 640px) {
-  .tl-steps { flex-direction: column; gap: 10px; }
-  .tl-steps::before { left: 6px; right: auto; top: 8px; bottom: 8px; width: 2px; height: auto; }
+  .tl-steps { flex-direction: column; gap: 22px; padding-top: 0; }
   .tl-steps li { flex-direction: row; text-align: left; gap: 10px; }
   .tl-steps i { margin: 0; flex: none; }
+  .tl-seg { left: 6px; top: calc(50% + 11px); width: 2px; height: calc(100% + 22px - 22px); background: linear-gradient(to bottom, var(--accent) var(--p), var(--line) var(--p)); }
+  .tl-seg.wait { background: repeating-linear-gradient(to bottom, var(--line-2) 0 4px, transparent 4px 8px); }
+  .tl-seg > small { left: 16px; bottom: auto; top: 50%; transform: translateY(-50%); }
+  .tl-seg > em { left: 50%; top: var(--at); }
   .tv-head { padding: 16px; }
   .tv-card { padding: 14px; }
   .tv-facts > div, .tv-ficha .tv-facts > div { grid-template-columns: 110px minmax(0, 1fr); }
   .timeline li { grid-template-columns: 82px minmax(0, 1fr); }
   .tl-doc { flex-wrap: wrap; }
 }
+
+/* Formula (FormulaView): a criterion's formula, its symbols and its curve; the pilot and the licitación page. */
+.fx, .fx-tiers { display: grid; gap: 10px; }
+.fx-tiers { max-width: 560px; }
+.fx-math { background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 14px; overflow-x: auto; font-size: 15px; }
+.fx-in { width: 110px; padding: 3px 7px; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.fx2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 18px; align-items: start; }
+.fx2-syms { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.fx2-syms li { display: grid; grid-template-columns: 64px minmax(0, 1fr) 110px; gap: 8px; align-items: center; padding: 4px 8px; border-radius: var(--radius-xs); font-size: 12.5px; cursor: pointer; }
+.fx2-syms li:hover { background: var(--subtle); }
+.fx2-syms li.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.fx2-syms li.fx2-out { cursor: default; background: #fff; border: 1px solid var(--line); }
+.fx2-syms .fx-in { width: 100%; }
+.fx2-val { text-align: right; font-variant-numeric: tabular-nums; }
+.fx2-mean { min-width: 0; }
+.fx2-notes { margin-top: 10px; display: grid; gap: 6px; justify-items: start; }
+.fx2-notes > ul, .fx2-notes > details { justify-self: stretch; }
+.fx2-right .fx-svg { max-width: 420px; margin: 0; }
+.fx-tiers-head { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+.fx-tiers-head .fx-in { width: 96px; }
+.fx-tiers-table td { font-size: 12.5px; }
+.fx-tiers-table tr.on td { background: var(--accent-soft); font-weight: 600; }
+.fx-src { margin-top: 6px; white-space: pre-wrap; }
+.fx-svg { width: 100%; max-width: 720px; height: auto; display: block; }
+.fx-grid { stroke: var(--subtle); }
+.fx-axis { stroke: var(--line-2); }
+.fx-max { stroke: var(--faint); stroke-dasharray: 4 3; }
+.fx-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.fx-dot { fill: var(--ink); stroke: #fff; stroke-width: 2; }
+.fx-tick { font-size: 10.5px; fill: var(--muted); }
+.fx-label { font-size: 11.5px; fill: var(--ink-2); }
+@media (max-width: 900px) { .fx2 { grid-template-columns: 1fr; } }
+
+/* Original pane (OriginalPane): a document where it was published, in a frame. */
+.op-frame { width: 100%; height: 100%; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.op-empty { height: 100%; display: grid; place-content: center; text-align: center; gap: 6px; background: #fff; border: 1px dashed var(--line-2); border-radius: var(--radius); color: var(--muted); font-size: 13px; padding: 20px; }

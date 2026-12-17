@@ -552,8 +552,8 @@ def saved_subject(found: dict) -> str:
 
 def render_saved(alert: dict, found: dict, app_url: str = "", api_url: str = "",
                  now: datetime | None = None, prefs: dict | None = None) -> tuple[str, str, str]:
-    """(subject, plain text, html) of a saved alert."""
-    prefs = {**users.DEFAULT_EMAIL_PREFS, **(prefs or alert.get("prefs") or {})}
+    """(subject, plain text, html) of a saved alert, in the alert's own format (prefs["saved"])."""
+    prefs = {**users.saved_email_prefs(users.DEFAULT_EMAIL_PREFS), **users.saved_email_prefs(prefs or alert.get("prefs") or {})}
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
     subject = saved_subject(found)

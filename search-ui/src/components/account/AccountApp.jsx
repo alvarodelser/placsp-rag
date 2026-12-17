@@ -1,4 +1,4 @@
-// The user space (#/cuenta/<tab>): Mi perfil, Búsquedas guardadas y suscripciones, Licitaciones guardadas, Guía y tutoriales.
+// The user space (#/cuenta/<tab>): Mi perfil, Alertas, Licitaciones guardadas, Guía y tutoriales.
 import { useAuth } from '../../AuthContext.jsx'
 import { UserRound, Bell, Bookmark, ArrowLeft, LogOut, CircleHelp } from '../../icons.js'
 import AppHeader from '../AppHeader.jsx'
@@ -14,7 +14,7 @@ export default function AccountApp({ tab, onOpenSearch }) {
   const { logout } = useAuth()
   return (
     <>
-      <AppHeader page={tab === 'guardadas' ? 'guardadas' : undefined} />
+      <AppHeader />
       <main>
         <div className="wrap acc-layout">
           <nav className="acc-nav" aria-label="Tu espacio">

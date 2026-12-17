@@ -33,6 +33,9 @@ def test_sunburst_centre_is_distinct_while_sectors_overlap():
     assert (divs["90"]["n"], divs["90"]["eur"]) == (1, 150.0)
     assert {g["code"]: g["n"] for g in divs["90"]["groups"]} == {"909": 1, "905": 1}
     assert (divs["45"]["n"], divs["45"]["eur"]) == (1, 300.0)
+    # the chart's leaves: 5-digit prefixes, which it sums up to the divisions
+    assert {l["code"]: (l["n"], l["eur"]) for l in cpv["leaves"]} == {
+        "90910": (1, 150.0), "90500": (1, 150.0), "45200": (1, 300.0)}
 
 
 def test_how_it_awards_keeps_each_indicator_apart():

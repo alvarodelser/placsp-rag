@@ -51,9 +51,12 @@ export function typeInto(target, text) {
   return true
 }
 
-/** Brings the element into view when it is not, without moving the page when it already is. */
+/** Brings the element into view when it is not, without moving the page when it already is. Never for what
+ * lives in a panel or modal over the page (it is on screen already: scrolling would move the page behind), nor
+ * for a container taller than the window (the reader scrolls it themselves). */
 export function reveal(el) {
-  if (!el) return
+  if (!el || el.closest('.ws-overlay, .modal')) return
   const r = el.getBoundingClientRect()
+  if (r.height > window.innerHeight * 0.8) return
   if (r.top < 60 || r.bottom > window.innerHeight - 40) el.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
 }

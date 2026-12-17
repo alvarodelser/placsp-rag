@@ -2,18 +2,21 @@
 // profile pages, from /api/graph/structure (search-api/structure_shape.py), plus the small network around
 // the page's node:
 //   Crumbs        an órgano's chain of units, root first; those that are órganos in the graph link to them
+//   OrgTree       «Jerarquía», beside an órgano's KPIs: the órgano it depends on, it, its dependents, as a
+//                 tree; its switch sums the dependents into the page's figures
 //   Dependencias  an órgano's tab: whom it depends on, who depends on it, the empresa it also is
 //   PublicEntity  an empresa that is a public body: its INVENTE type, the órgano it also is, its NIF twins
 //   Encargos      of what such an empresa wins, the encargos a medios propios, by administration
-//   NearNet       «Red cercana»: a read-only Red canvas with the nearest órganos and empresas
+//   NearNet       an empresa's «Red cercana»: a read-only Red canvas with the nearest órganos and empresas
 // The registers are optional: with no answer (404, or nothing registered) each piece draws nothing.
 import { useEffect, useMemo, useState } from 'react'
 import GraphCanvas from '../../red/GraphCanvas.jsx'
+import Legend from '../../red/Legend.jsx'
 import { nodeId } from '../../red/model.js'
 import '../../red/red.css'
-import { Network } from '../../icons.js'
-import { Card, Seg } from '../tender/ui.jsx'
-import { MODES, RankList, ShareRows, eurShort, fmtValue, nf, pct } from './charts.jsx'
+import { ArrowLeftRight, Waypoints } from '../../icons.js'
+import { Card } from '../tender/ui.jsx'
+import { RankList, ShareRows, eurShort, fmtValue, nf, pct } from './charts.jsx'
 import { getRivals, getStructure } from './profileApi.js'
 import { profileHref } from './route.js'
 
@@ -54,8 +57,6 @@ export function authorityFacts(s) {
   const reg = s.register || {}
   return [
     LEVEL(reg) && <>DIR3 <b className="mono">{reg.dir3}</b> · {LEVEL(reg)}</>,
-    s.same_entity?.length > 0 && <>También gana contratos como {s.same_entity.slice(0, 2).map((c, i) => (
-      <span key={c.nif}>{i > 0 && ', '}<a href={profileHref('company', c.nif)}>{c.name}</a></span>))}</>,
   ]
 }
 
@@ -65,11 +66,88 @@ export function companyFacts(s) {
   const reg = s.register || {}
   return [
     reg.invente && <span className="pf-pub">Entidad pública{reg.invente_type ? ` · ${reg.invente_type}` : ''}</span>,
-    s.same_entity?.length > 0 && <>También compra como {s.same_entity.slice(0, 2).map((a, i) => (
-      <span key={a.id}>{i > 0 && ', '}<a href={profileHref('authority', a.id)}>{a.name}</a></span>))}</>,
     s.same_nif?.length > 0 && <>Mismo NIF escrito de otra forma: {s.same_nif.slice(0, 3).map((t, i) => (
       <span key={t.nif}>{i > 0 && ', '}<a href={profileHref('company', t.nif)} className="mono">{t.nif}</a></span>))}</>,
   ]
+}
+
+/** The head's swap to the other side of a public body: «Ver como empresa» on an órgano, «Ver como órgano»
+ * on an empresa (SAME_ENTITY_AS), one link each, in the other side's colour. */
+export function TwinSwap({ kind, s }) {
+  const twins = (s?.same_entity || []).slice(0, 3)
+  if (!twins.length) return null
+  const other = kind === 'authority' ? 'company' : 'authority'
+  return (
+    <div className="pf-twins">
+      {twins.map((t) => {
+        const id = other === 'company' ? t.nif : t.id
+        return (
+          <a key={id} className={`pf-twin pf-twin-${other}`} href={profileHref(other, id)}>
+            <ArrowLeftRight size={16} aria-hidden="true" />
+            <b>{other === 'company' ? 'Ver como empresa' : 'Ver como órgano'}</b>
+            <span>{t.name}</span>
+            <em>{other === 'company' ? 'La misma entidad también gana contratos' : 'La misma entidad también compra'}</em>
+          </a>
+        )
+      })}
+    </div>
+  )
+}
+
+const TREE_KIDS = 5
+
+/**
+ * «Jerarquía»: where an órgano sits, as a small tree — the órgano it depends on, then it, then its first
+ * dependents by contracts (the rest in the Dependencias tab, `onMore`). Its switch (`tree`, `onTree`) sums
+ * the dependents into the page's figures, and the branch it sums is boxed. Nothing when it has neither.
+ */
+export function OrgTree({ id, name, s, tree, busy, onTree, onMore }) {
+  const parent = (s?.parents?.length ? s.parents : (s?.ancestors || []).filter((a) => a.id && a.id !== id).slice(-1))[0]
+  const total = s?.children_total || 0
+  if (!parent && !total) return null
+  const kids = (s.children || []).slice(0, TREE_KIDS)
+  const rest = total - kids.length
+  const self = (
+    <li className={`pf-tn pf-tn-self${tree ? ' sum' : ''}`}>
+      <div className="pf-tn-row"><i aria-hidden="true" /><b title={name}>{name}</b><small>este órgano</small></div>
+      {total > 0 && (
+        <ul aria-label="Dependen de él">
+          {kids.map((c) => (
+            <li key={c.id} className="pf-tn">
+              <div className="pf-tn-row"><i aria-hidden="true" /><a href={profileHref('authority', c.id)} title={c.name}>{c.name || c.id}</a>
+                {c.contracts > 0 && <small title="Contratos adjudicados">{nf(c.contracts)}</small>}</div>
+            </li>
+          ))}
+          {rest > 0 && <li className="pf-tn pf-tn-more"><div className="pf-tn-row"><i aria-hidden="true" />
+            <button type="button" className="linkish" onClick={onMore}>y {nf(rest)} más</button></div></li>}
+        </ul>
+      )}
+    </li>
+  )
+  return (
+    <section className="tv-card pf-tree" aria-label="Jerarquía">
+      <div className="pf-tree-head">
+        <h3>Jerarquía</h3>
+        <a href={`#/red/authority/${encodeURIComponent(id)}?view=structure`}><Waypoints size={14} aria-hidden="true" /> Ver en la red</a>
+      </div>
+      <ul className="pf-tree-root">
+        {parent ? (
+          <li className="pf-tn pf-tn-up">
+            <div className="pf-tn-row"><i aria-hidden="true" />{parent.id
+              ? <a href={profileHref('authority', parent.id)} title={parent.name}>{parent.name || parent.id}</a>
+              : <span>{parent.name}</span>}</div>
+            <ul>{self}</ul>
+          </li>
+        ) : self}
+      </ul>
+      {total > 0 && (
+        <label className="pf-tree-sum">
+          <input type="checkbox" role="switch" className="switch sm" checked={tree} disabled={busy} onChange={(e) => onTree(e.target.checked)} />
+          <span>Sumar {total === 1 ? 'su dependiente' : `sus ${nf(total)} dependientes`} a las cifras</span>
+        </label>
+      )}
+    </section>
+  )
 }
 
 /** How many órganos the Dependencias tab lists, 0 when it has nothing to show. */
@@ -89,7 +167,7 @@ export function Dependencias({ s }) {
         <Card className="pf-authority" title={<>Dependen de él <span className="muted">· {nf(s.children_total)} órganos</span></>}>
           {s.children?.length
             ? <>
-              <p className="pf-why">Por contratos adjudicados en el grafo. «Con sus dependientes», arriba, suma los suyos a los de este órgano.</p>
+              <p className="pf-why">Por contratos adjudicados en el grafo. «Sumar sus dependientes», en Jerarquía, suma los suyos a los de este órgano.</p>
               <div className="pf-scroll"><RankList rows={rows(s.children)} mode="n" kind="authority" /></div>
               {s.children_total > s.children.length && <p className="muted small">Y {nf(s.children_total - s.children.length)} más.</p>}
             </>
@@ -102,8 +180,7 @@ export function Dependencias({ s }) {
 }
 
 /** Of what a public body wins, the encargos a medios propios, by administration. `e`: profile.encargos. */
-export function Encargos({ e }) {
-  const [mode, setMode] = useState('eur')
+export function Encargos({ e, mode }) {
   if (!e) {
     return (
       <Card className="pf-company" title="Encargos a medios propios">
@@ -113,8 +190,7 @@ export function Encargos({ e }) {
   }
   const share = mode === 'eur' ? e.share_eur : e.share_n
   return (
-    <Card className="pf-company" title={<>Encargos a medios propios <span className="muted">· {nf(e.n)}</span></>}
-      aside={<Seg label="Encargos" value={mode} onChange={setMode} items={MODES} />}>
+    <Card className="pf-company" title={<>Encargos a medios propios <span className="muted">· {nf(e.n)}</span></>}>
       <p className="pf-why">
         El <b>{pct(share)}</b> {mode === 'eur' ? `del importe que gana (${eurShort(e.eur)})` : 'de sus contratos ganados'} son encargos
         de la administración de la que depende, sin licitación. Por administración:
@@ -127,14 +203,14 @@ export function Encargos({ e }) {
 
 // ── Red cercana ─────────────────────────────────────────────────────────────
 
-const TOP = { children: 6, companies: 5, authorities: 5, rivals: 3 }
+const TOP = { authorities: 5, rivals: 3 }
 
 /**
- * The network around the page's node, in the Red's shape ({center, nodes, edges} and the dial's order).
- * Órgano: whom it depends on, its main dependents, its top empresas (DEALT, by importe), the empresa it also
- * is. Empresa: its top órganos, the órgano it also is, its NIF twins, its first rivals by shared lots.
+ * The network around an empresa, in the Red's shape ({center, nodes, edges} and the dial's order): its top
+ * órganos, the órgano it also is, its NIF twins, its first rivals by shared lots. (An órgano shows its
+ * hierarchy instead: OrgTree.)
  */
-export function nearGraph(kind, p, s, rivals) {
+export function nearGraph(p, s, rivals) {
   const nodes = new Map()
   const edges = []
   const items = []
@@ -147,45 +223,38 @@ export function nearGraph(kind, p, s, rivals) {
     edges.push({ src, dst, rel, ...extra })
     for (const x of [src, dst]) if (x !== center && !items.includes(x)) items.push(x)
   }
-  const center = node(kind, p.id, p.name)
-  if (kind === 'authority') {
-    const parents = s?.parents?.length ? s.parents : (s?.ancestors || []).filter((a) => a.id && a.id !== p.id).slice(-1)
-    for (const a of parents) link(center, node('authority', a.id, a.name), 'PART_OF')
-    for (const c of (s?.children || []).slice(0, TOP.children)) link(node('authority', c.id, c.name), center, 'PART_OF')
-    for (const c of (s?.same_entity || []).slice(0, 2)) link(node('company', c.nif, c.name), center, 'SAME_ENTITY_AS')
-    for (const c of p.companies.slice(0, TOP.companies)) link(center, node('company', c.id, c.name), 'DEALT', { contracts: c.n, won: c.n })
-  } else {
-    for (const a of (s?.same_entity || []).slice(0, 2)) link(center, node('authority', a.id, a.name), 'SAME_ENTITY_AS')
-    for (const t of (s?.same_nif || []).slice(0, 3)) link(center, node('company', t.nif, t.name), 'SAME_NIF_AS')
-    for (const a of p.authorities.slice(0, TOP.authorities)) link(node('authority', a.id, a.name), center, 'DEALT', { contracts: a.n, won: a.n })
-    for (const r of (rivals || []).slice(0, TOP.rivals)) link(center, node('company', r.id, r.name), 'RIVAL')
-  }
+  const center = node('company', p.id, p.name, { public: !!(s?.same_entity?.length || s?.register?.invente) || undefined })
+  for (const a of (s?.same_entity || []).slice(0, 2)) link(center, node('authority', a.id, a.name, { public: true }), 'SAME_ENTITY_AS')
+  for (const t of (s?.same_nif || []).slice(0, 3)) link(center, node('company', t.nif, t.name), 'SAME_NIF_AS')
+  for (const a of p.authorities.slice(0, TOP.authorities)) link(node('authority', a.id, a.name), center, 'DEALT', { contracts: a.n, won: a.n })
+  for (const r of (rivals || []).slice(0, TOP.rivals)) link(center, node('company', r.id, r.name), 'RIVAL')
   return { graph: { center, nodes: [...nodes.values()], edges }, layout: { center, items } }
 }
 
 /** «Red cercana»: the canvas, read-only; a node opens its own page, the link the full Red. */
-export function NearNet({ kind, p, s }) {
+const kindCounts = (g) => g.nodes.reduce((c, n) => { c[n.kind] = (c[n.kind] || 0) + 1; if (n.public) c.public = (c.public || 0) + 1; return c }, {})
+
+export function NearNet({ p, s }) {
   const [rivals, setRivals] = useState(null)
   const [sel, setSel] = useState(null)   // arrows go through the nodes; a click or Enter opens one's page
   useEffect(() => {
-    if (kind !== 'company') return undefined
     const ctrl = new AbortController()
     getRivals(p.id, 'bids', ctrl.signal).then((d) => setRivals(d.rivals || [])).catch(() => setRivals([]))
     return () => ctrl.abort()
-  }, [kind, p.id])
-  const { graph, layout } = useMemo(() => nearGraph(kind, p, s, rivals), [kind, p, s, rivals])
+  }, [p.id])
+  const { graph, layout } = useMemo(() => nearGraph(p, s, rivals), [p, s, rivals])
   if (graph.nodes.length < 2) return null
   const open = (n) => { if (n.kind === 'authority' || n.kind === 'company') window.location.hash = profileHref(n.kind, n.key) }
   return (
     <Card className="pf-near" title="Red cercana"
-      aside={<a href={`#/red/${kind}/${encodeURIComponent(p.id)}?view=structure`}><Network size={15} aria-hidden="true" /> Abrir en la red</a>}>
+      aside={<a href={`#/red/company/${encodeURIComponent(p.id)}?view=structure`}><Waypoints size={15} aria-hidden="true" /> Abrir en la red</a>}>
       <p className="pf-why">
-        {kind === 'authority'
-          ? 'De quién depende, quién depende de él y sus principales adjudicatarias. Pulsa un nodo para abrir su ficha.'
-          : 'Sus principales órganos clientes, sus rivales más frecuentes en los mismos lotes y, si es una entidad pública, el órgano que también es. Pulsa un nodo para abrir su ficha.'}
+        Sus principales órganos clientes, sus rivales más frecuentes en los mismos lotes y, si es una entidad pública, el órgano que también es. Pulsa un nodo para abrir su ficha.
       </p>
-      <GraphCanvas graph={graph} layout={layout} height={340} selected={sel} onSelect={setSel} onOpen={open}
-        label={`Red cercana de ${p.name}`} />
+      <GraphCanvas graph={graph} layout={layout} height={340} selected={sel} onSelect={setSel} onOpen={open} view="orgs"
+        label={`Red cercana de ${p.name}`}>
+        <Legend view="orgs" compact counts={kindCounts(graph)} />
+      </GraphCanvas>
     </Card>
   )
 }

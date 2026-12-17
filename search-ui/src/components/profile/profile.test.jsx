@@ -14,6 +14,7 @@ const cpv = {
     { code: '90', n: 2, eur: 150, groups: [{ code: '909', n: 2, eur: 150 }, { code: '905', n: 1, eur: 100 }] },
     { code: '45', n: 1, eur: 300, groups: [{ code: '452', n: 1, eur: 300 }] },
   ],
+  leaves: [{ code: '90910', n: 1, eur: 50 }, { code: '90500', n: 1, eur: 100 }, { code: '45200', n: 1, eur: 300 }],
 }
 const AUTH = {
   kind: 'authority', id: 'L01', name: 'Ayuntamiento de Soria', org_top_level: 'Entidades locales',
@@ -34,7 +35,7 @@ const COMP = {
   kind: 'company', id: 'B12345678', name: 'LIMPIEZAS SL', is_ute: false, aliases: ['Limpiezas, S.L.'],
   kpis: { won: 2, awarded: 150, took_part: 4, authorities: 1 }, n_authorities: 1,
   authorities: [{ id: 'L01', name: 'Ayuntamiento de Soria', n: 2, eur: 150 }],
-  cpv: { total: { n: 2, eur: 150 }, divisions: [{ code: '90', n: 2, eur: 150, took_part: 4, groups: [{ code: '909', n: 2, eur: 150 }] }] },
+  cpv: { total: { n: 2, eur: 150 }, divisions: [{ code: '90', n: 2, eur: 150, took_part: 4, groups: [{ code: '909', n: 2, eur: 150 }] }], leaves: [{ code: '90910', n: 2, eur: 150 }] },
   bid_data: true,
   contracts: { won: [{ id: 's1', title: 'Limpieza de colegios', date: '2026-01-02', authority_id: 'L01', authority_name: 'Ayto', eur: 100 }],
     lost: [{ id: 's2', title: 'Limpieza viaria', date: '2025-01-02', authority_id: 'L01', authority_name: 'Ayto', eur: null }], n_won: 2, n_lost: 1 },
@@ -48,7 +49,7 @@ function serve(routes) {
   })
 }
 
-beforeEach(() => { vi.restoreAllMocks(); window.location.hash = '' })
+beforeEach(() => { vi.restoreAllMocks(); window.location.hash = ''; localStorage.clear() })
 
 describe('profile routes', () => {
   it('reads and writes #/organo and #/empresa', () => {
@@ -85,19 +86,29 @@ describe('Órgano page', () => {
     // Cómo adjudica: one question per block, no mixed table
     expect(screen.getByRole('heading', { name: '¿Por qué procedimiento?' })).toBeTruthy()
     expect(screen.getByText('Negociado sin publicidad')).toBeTruthy()
+    expect(container.querySelector('.pf-big').textContent).toBe('33 %')   // pymes: 150 of 450 €, by importe
+    // the «Contratos» tile is the page's switch: every chart counts by número
+    fireEvent.click(screen.getByRole('button', { name: /Contratos adjudicados/ }))
+    expect(screen.getByRole('button', { name: /Contratos adjudicados/ })).toHaveAttribute('aria-pressed', 'true')
     expect(container.querySelector('.pf-big').textContent).toBe('67 %')   // pymes: 2 of 3 lots
+    expect(screen.getByText(/por número de contratos/)).toBeTruthy()
     expect(screen.queryByText('Cuándo contrata')).toBeNull()
     await waitFor(() => expect(screen.getByText('Abiertas ahora')).toBeTruthy())
   })
 
-  it('switches the sunburst to número and drills into a division', async () => {
+  it('counts by número across the page, remembered, and drills into a division', async () => {
     serve({ '/api/graph/profile': AUTH, '/api/facets': { total: 0 } })
+    localStorage.setItem('profile.mode', 'n')
     render(<ProfilePage kind="authority" id="L01" />)
     await screen.findByRole('heading', { name: 'Ayuntamiento de Soria' })
-    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Qué compra' })).getByRole('radio', { name: 'Nº contratos' }))
+    expect(screen.queryByRole('radiogroup', { name: 'Qué compra' })).toBeNull()   // no switch per card
     expect(screen.getByRole('img', { name: /número de contratos/ }).textContent).toContain('3')
     fireEvent.click(screen.getByRole('button', { name: `${sectorName('90')}: 2 contr.` }))
     await waitFor(() => expect(screen.getByRole('button', { name: /^← 90/ })).toBeTruthy())
+    // zoomed: the rings are 90's, its children sum to it, and the centre goes back up
+    expect(screen.getByRole('button', { name: `${sectorName('909')}: 1 contr.` })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^← 90/ }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^← 90/ })).toBeNull())
   })
 })
 
@@ -149,14 +160,14 @@ describe('the public registers on the pages', () => {
     children: [{ id: 'PM1', name: 'Patronato de Deportes', contracts: 12 }], children_total: 1, same_entity: [],
   }
 
-  it('nearGraph draws an órgano with whom it depends on, its dependents and its empresas', async () => {
+  it('nearGraph draws an empresa with its clients, the órgano it also is and its rivals', async () => {
     const { nearGraph } = await import('./structure.jsx')
-    const { graph, layout } = nearGraph('authority', AUTH, STRUCT_AU, null)
-    expect(graph.center).toBe('authority:L01')
+    const { graph, layout } = nearGraph(COMP, { same_entity: [{ id: 'L09', name: 'Soc' }] }, [{ id: 'R1', name: 'CLECE SA' }])
+    expect(graph.center).toBe('company:B12345678')
     expect(graph.edges.map((e) => [e.src, e.dst, e.rel])).toEqual([
-      ['authority:L01', 'authority:CYL', 'PART_OF'], ['authority:PM1', 'authority:L01', 'PART_OF'],
-      ['authority:L01', 'company:A1', 'DEALT'], ['authority:L01', 'company:B2', 'DEALT']])
-    expect(layout.items).toEqual(['authority:CYL', 'authority:PM1', 'company:A1', 'company:B2'])
+      ['company:B12345678', 'authority:L09', 'SAME_ENTITY_AS'], ['authority:L01', 'company:B12345678', 'DEALT'],
+      ['company:B12345678', 'company:R1', 'RIVAL']])
+    expect(layout.items).toEqual(['authority:L09', 'authority:L01', 'company:R1'])
   })
 
   it('an órgano: its chain of units, Dependencias, and the figures with its dependents', async () => {
@@ -165,11 +176,16 @@ describe('the public registers on the pages', () => {
     render(<ProfilePage kind="authority" id="L01" />)
     expect(await screen.findByRole('link', { name: 'Castilla y León' })).toHaveAttribute('href', '#/organo/CYL')
     expect(screen.getByText(/Entidad local · nivel 3/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('radio', { name: 'Con su dependiente' }))
-    expect(await screen.findByText(/Cifras de 2 órganos/)).toBeInTheDocument()
+    // «Jerarquía»: the órgano above, this one, its dependent — and the switch that sums the branch
+    const tree = screen.getByRole('region', { name: 'Jerarquía' })
+    expect(within(tree).getByRole('link', { name: 'Junta de Castilla y León' })).toHaveAttribute('href', '#/organo/CYL')
+    expect(within(tree).getByRole('link', { name: 'Patronato de Deportes' })).toHaveAttribute('href', '#/organo/PM1')
+    fireEvent.click(within(tree).getByRole('switch', { name: /Sumar su dependiente/ }))
+    expect(await screen.findByText(/Suman 2 órganos que han adjudicado/)).toBeInTheDocument()
+    expect(tree.querySelector('.pf-tn-self.sum')).toBeTruthy()
     expect(globalThis.fetch.mock.calls.some(([u]) => String(u).includes('scope=tree'))).toBe(true)
     fireEvent.click(screen.getByRole('tab', { name: /Dependencias · 2/ }))
-    expect(await screen.findByRole('link', { name: 'Patronato de Deportes' })).toHaveAttribute('href', '#/organo/PM1')
+    expect(within(await screen.findByRole('tabpanel')).getByRole('link', { name: 'Patronato de Deportes' })).toHaveAttribute('href', '#/organo/PM1')
   })
 
   it('an empresa that is a public body: its kind, the órgano it also is, and its encargos', async () => {
@@ -180,7 +196,7 @@ describe('the public registers on the pages', () => {
     render(<ProfilePage kind="company" id="B12345678" />)
     expect(await screen.findByText('Empresa · Entidad pública')).toBeInTheDocument()
     expect(screen.getByText('Entidad pública · Sociedad mercantil')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Sociedad Pública de Infraestructuras' })).toHaveAttribute('href', '#/organo/L09')
+    expect(screen.getByRole('link', { name: /Ver como órgano.*Sociedad Pública de Infraestructuras/ })).toHaveAttribute('href', '#/organo/L09')
     expect(screen.getByText(/son encargos/)).toHaveTextContent('El 80 % del importe que gana')
   })
 })

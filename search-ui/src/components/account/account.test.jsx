@@ -18,9 +18,11 @@ const { isLicitacion, licitacionId } = await import('../licitacion/route.js')
 function mockFetch(routes) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((url, init = {}) => {
     const key = `${init.method || 'GET'} ${String(url).replace(/^.*\/api/, '/api').split('?')[0]}`
-    const body = typeof routes === 'function' ? routes(key, init) : routes[key]
+    let body = typeof routes === 'function' ? routes(key, init) : routes[key]
+    let headers = { get: () => '1' }
+    if (body?.__html != null) { const hs = body.__headers; headers = { get: (h) => hs[h] ?? null }; body = body.__html }  // an HTML reply
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body ?? {}),
-      text: () => Promise.resolve(String(body ?? '')), headers: { get: () => '1' } })
+      text: () => Promise.resolve(String(body ?? '')), headers })
   })
 }
 
@@ -89,7 +91,7 @@ describe('SubscriptionsPage', () => {
   it('explains how to add one when there are none', async () => {
     mockFetch({ 'GET /api/users/me/searches': { items: [], email_configured: true } })
     render(<SubscriptionsPage onOpenSearch={() => {}} />)
-    expect(await screen.findByText(/Aún no tienes suscripciones/)).toBeInTheDocument()
+    expect(await screen.findByText(/Aún no tienes alertas/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Formato de los emails/ })).toBeInTheDocument()
   })
 
@@ -97,13 +99,15 @@ describe('SubscriptionsPage', () => {
     const f = mockFetch((key, init) => {
       if (key === 'GET /api/users/me/searches') return { items: [SUB], email_configured: false }
       if (key === 'PATCH /api/users/me/searches/7') return { ...SUB, ...JSON.parse(init.body) }
+      if (key === 'GET /api/users/me/searches/7/email') return { __html: '<p>email</p>', __headers: {
+        'X-Email-Subject': encodeURIComponent('Nuevas licitaciones: Obras Madrid'), 'X-Email-Total': '2', 'X-Email-Since': '2026-12-01' } }
       return {}
     })
     const open = vi.fn()
     render(<SubscriptionsPage onOpenSearch={open} />)
     expect(await screen.findByText('Obras Madrid')).toBeInTheDocument()
     expect(screen.getByText('Cada lunes a las 08:00')).toBeInTheDocument()
-    expect(screen.getByText('Filtrado por')).toBeInTheDocument()
+    expect(screen.getByText('filtrado por')).toBeInTheDocument()
     expect(screen.getByText(/no está disponible/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Enviar ahora/ })).not.toBeInTheDocument()
     const sw = screen.getByRole('switch', { name: 'Emails' })
@@ -111,6 +115,11 @@ describe('SubscriptionsPage', () => {
     fireEvent.click(sw)
     await waitFor(() => expect(sw).not.toBeChecked())
     expect(JSON.parse(f.mock.calls.find(([, i]) => i?.method === 'PATCH')[1].body)).toEqual({ frequency: 'off' })
+    expect(screen.getByText('obras')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Abrir en la búsqueda/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Novedades/ }))
+    expect(await screen.findByText('Nuevas licitaciones: Obras Madrid')).toBeInTheDocument()
+    expect(screen.getByText(/novedades desde el/).textContent).toMatch(/^2 novedades/)
     fireEvent.click(screen.getByRole('button', { name: /Abrir en la búsqueda/ }))
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }))
   })
@@ -178,6 +187,35 @@ describe('EmailFormat', () => {
     await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('/emails/preview') && String(u).includes('placsp'))).toBe(true))
     expect(screen.getByText(/con licitaciones de ejemplo/)).toBeInTheDocument()
     expect(screen.getByText('para a@b.es')).toBeInTheDocument()
+  })
+})
+
+describe('EmailFormat of the saved alert', () => {
+  it('keeps its own format and previews the alert', async () => {
+    const f = mockFetch((key, init) => {
+      if (key === 'GET /api/users/me/emails') return { ...SETTINGS, prefs: { ...PREFS, saved: { layout: 'detailed', links: 'app', fields: ['status'] } } }
+      if (key === 'PATCH /api/users/me/emails') return SETTINGS
+      if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
+      return {}
+    })
+    render(<EmailFormat />)
+    fireEvent.click(screen.getByRole('button', { name: /Formato de los emails/ }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Licitaciones guardadas' }))
+    expect(screen.getByRole('radio', { name: 'Detallado' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText(/criterios de la búsqueda/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'PLACSP' }))
+    await screen.findByText('Guardado', {}, { timeout: 2000 })
+    const patch = JSON.parse(f.mock.calls.filter(([, i]) => i?.method === 'PATCH').at(-1)[1].body).prefs
+    expect(patch).toEqual({ ...PREFS, saved: { layout: 'detailed', links: 'placsp', fields: ['status'] } })
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).includes('kind=saved'))).toBe(true))
+  })
+
+  it('shows only the alert in Licitaciones guardadas', async () => {
+    mockFetch((key) => (key === 'GET /api/users/me/emails' ? SETTINGS : key === 'GET /api/users/me/emails/preview' ? '<p>email</p>' : {}))
+    render(<EmailFormat only="saved" />)
+    fireEvent.click(screen.getByRole('button', { name: /Formato de los avisos/ }))
+    await screen.findByRole('radio', { name: 'PLACSP' })
+    expect(screen.queryByRole('radio', { name: 'Búsquedas guardadas' })).not.toBeInTheDocument()
   })
 })
 

@@ -1,8 +1,8 @@
 // search-ui/src/components/SearchBar.jsx — the one search bar of the buscador, in the document pilot's style:
 // one box, the input borderless inside, the action on the right. Above it sit the scopes, each in its nodes'
 // colour: on licitaciones, "Empresas" and "Órganos"; picking one flies it into the bar as the button, and the
-// page below becomes the contracting network (the parent follows `onScope`). There, "Licitaciones" goes back,
-// and "Empresas y órganos" searches both. On contracts the text is a query (`onSearch`); on companies and
+// page below becomes the contracting network (the parent follows `onScope`). There, "Licitaciones" goes back.
+// On contracts the text is a query (`onSearch`); on companies and
 // authorities, suggestions drop below as an ARIA combobox and Enter or the button picks one (`onPick`).
 // On contracts, `suggestions` (useSuggestions: searches from what the user's company has won) give the
 // placeholder its examples.
@@ -19,12 +19,8 @@ export const SCOPES = [
   { key: 'company', label: 'Empresas', Icon: Building2, placeholder: 'Nombre o NIF de la empresa…' },
   { key: 'authority', label: 'Órganos', Icon: Landmark, placeholder: 'Nombre del órgano…' },
 ]
-// Each scope in its own colour: licitaciones the search's accent, empresas and órganos their nodes' colours;
-// both together, the two.
-const C_CONTRACT = 'var(--accent)'
-const C_COMPANY = KIND.company.color
-const C_AUTHORITY = KIND.authority.color
-const BOTH = `linear-gradient(90deg, ${C_COMPANY}, ${C_AUTHORITY})`
+// Each scope in its nodes' colour: licitaciones the contracts' slate, empresas and órganos theirs.
+const C_CONTRACT = KIND.contract.color
 const CONTRACT_PLACEHOLDER = 'Ej.: «limpieza», «ascensores»…'
 const ORG_LABEL = 'Buscar una empresa o un órgano de contratación'
 
@@ -71,7 +67,6 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
   const chips = !onScope ? [] : contracts ? SCOPES : [
     { key: 'contract', label: 'Licitaciones', Icon: FileText },
     ...SCOPES.filter((s) => s.key !== scope),
-    ...(org ? [{ key: 'all', label: 'Empresas y órganos' }] : []),
   ]
 
   const comboProps = contracts ? {} : {
@@ -87,16 +82,10 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
       {chips.length > 0 && (
         <div className="osearch-scopes" role="group" aria-label="Buscar en">
           {chips.map((s) => (
-            s.key === 'all'
-              ? <button key={s.key} type="button" className="osearch-scope both" onClick={(e) => pick(s.key, e)}>
-                  <Building2 size={14} aria-hidden="true" style={{ color: C_COMPANY }} />
-                  <Landmark size={14} aria-hidden="true" style={{ color: C_AUTHORITY }} />
-                  <span><span style={{ color: C_COMPANY }}>Empresas</span> y <span style={{ color: C_AUTHORITY }}>órganos</span></span>
-                </button>
-              : <button key={s.key} type="button" className="osearch-scope" style={{ '--k': s.key === 'contract' ? C_CONTRACT : KIND[s.key].color }}
-                  onClick={(e) => pick(s.key, e)}>
-                  <s.Icon size={14} aria-hidden="true" /> {s.label}
-                </button>
+            <button key={s.key} type="button" className="osearch-scope" style={{ '--k': s.key === 'contract' ? C_CONTRACT : KIND[s.key].color }}
+              onClick={(e) => pick(s.key, e)}>
+              <s.Icon size={14} aria-hidden="true" /> {s.label}
+            </button>
           ))}
         </div>
       )}
@@ -120,10 +109,8 @@ export default function SearchBar({ scope = 'contract', onScope, value = '', onS
             }}><X size={16} /></button>
           )}
           <button ref={btn} type="submit" className="ss-go" disabled={contracts ? busy : !lk.results.length}
-            style={org ? { '--k': KIND[org.key].color } : !contracts ? { background: BOTH, borderColor: 'transparent' } : undefined}>
-            {org ? <><org.Icon size={15} aria-hidden="true" /> {org.label}</>
-              : contracts ? <><FileText size={15} aria-hidden="true" /> Licitaciones</>
-              : <><Building2 size={15} aria-hidden="true" /><Landmark size={15} aria-hidden="true" /> Empresas y órganos</>}
+            style={org ? { '--k': KIND[org.key].color } : undefined}>
+            {org ? <><org.Icon size={15} aria-hidden="true" /> {org.label}</> : <><FileText size={15} aria-hidden="true" /> Licitaciones</>}
           </button>
           {!contracts && lk.expanded && <Suggestions lk={lk} listId={listId} optId={optId} />}
         </form>

@@ -59,45 +59,8 @@ export function shortTitle(t) {
   return parts.length === 2 ? parts[0] : name
 }
 
-// An organization's name as the graph shows it: without the body inside it that signs the contract
-// ("Alcaldía del Ayuntamiento de Coaña" is Coaña's council), without the kind of entity or the legal
-// form, and with the usual abbreviations. The full name stays in the panels.
-const ORGAN = /^(alcald[ií]a|presidencia|pleno|junta de gobierno( local)?|mesa de contrataci[oó]n|[oó]rgano de contrataci[oó]n|gerencia)\s+(del?|de la)\s+/i
-const KIND = /^(organismo aut[oó]nomo( local)?|entidad p[uú]blica empresarial|sociedad mercantil( local| estatal)?|empresa municipal)\s+(de\s+)?/i
-const ABBR = [
-  [/^(excmo\.?|excelent[ií]simo|ilmo\.?|ilustr[ií]simo)\s+/i, ''],
-  [/^ayuntamiento\s+(de\s+)?/i, 'Ayto. '],
-  [/^diputaci[oó]n provincial\s+(de\s+)?/i, 'Dip. '],
-  [/^diputaci[oó]n\s+(de\s+)?/i, 'Dip. '],
-  [/^mancomunidad\s+(de\s+)?/i, 'Manc. '],
-  [/^universidad\s+(de\s+)?/i, 'Univ. '],
-  [/^consejer[ií]a\s+de\s+/i, 'Cons. '],
-  [/^ministerio\s+de\s+/i, 'Min. '],
-]
-const LEGAL = /[\s,]+(s\.?\s?a\.?\s?u\.?|s\.?\s?l\.?\s?u\.?|s\.?\s?l\.?\s?p\.?|s\.?\s?a\.?|s\.?\s?l\.?|s\.?\s?coop\.?( and\.?)?|sociedad (an[oó]nima|limitada|cooperativa)( unipersonal| laboral)?|sociedad unipersonal)\.?$/i
-const LOWER = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'para', 'en', 'a', 'con', 'por'])
-
-export function shortOrg(name, max = 30) {
-  let s = (name || '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
-  for (let i = 0; i < 4; i++) {                    // a legal form can be written twice ("S.A., Sociedad Unipersonal")
-    const t = s.replace(LEGAL, '').replace(/[\s,.]+$/, '')
-    if (t === s || !t) break
-    s = t
-  }
-  s = s.replace(ORGAN, '').replace(KIND, '')
-  for (const [re, to] of ABBR) s = s.replace(re, to)
-  // Shouting is not a name: ESPUBLICO SERVICIOS → Espublico Servicios; short words (UTE, TIC) stay.
-  if (s === s.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{4}.*\s.*[A-ZÁÉÍÓÚÑ]{4}/.test(s)) {
-    s = s.toLowerCase().split(' ').map((w, i) => (i && LOWER.has(w) ? w
-      : w.length <= 3 && !LOWER.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ')
-  }
-  if (s.length <= max) return s
-  let cut = s.slice(0, max - 1)
-  if (cut.lastIndexOf(' ') > max / 2) cut = cut.slice(0, cut.lastIndexOf(' '))
-  const words = cut.split(' ')
-  while (words.length > 1 && LOWER.has(words[words.length - 1].toLowerCase())) words.pop()   // not "Servicios para la…"
-  return `${words.join(' ').replace(/[\s,.]+$/, '')}…`
-}
+// An organization's name as the graph shows it: names.js, shared with the network and the profiles.
+export { shortOrg } from '../names.js'
 
 // What a date is, for its hover: a node's date fields (label, explanation) and where a document's
 // date comes from (order.py's date_source).

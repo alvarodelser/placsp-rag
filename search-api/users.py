@@ -687,18 +687,24 @@ def put_suggestions(conn: sqlite3.Connection, user_id: str, key: str, payload: s
 
 
 # ── Email preferences ──────────────────────────────────────────────────────
-# One set per user, for every email they get (subscriptions and saved alerts): the layout, where the
-# links go (our licitación page or PLACSP) and which facts each licitación shows.
+# One set per user for the subscription emails (the layout, where the links go — our licitación page
+# or PLACSP — which facts each licitación shows, whether the search criteria go along), and under
+# "saved" the same, bar the criteria, for the saved-licitaciones alert. A user who never set the
+# alert's own format gets the subscriptions' one.
 
 EMAIL_LAYOUTS = ("compact", "detailed")
 EMAIL_LINKS = ("app", "placsp")
 EMAIL_FIELDS = ("status", "type", "authority", "amount", "deadline", "place", "procedure", "award")
+SAVED_PREF_KEYS = ("layout", "links", "fields")
 DEFAULT_EMAIL_PREFS = {"layout": "compact", "links": "app",
                        "fields": ["status", "authority", "amount", "deadline", "award"], "criteria": False}
+DEFAULT_EMAIL_PREFS["saved"] = {k: DEFAULT_EMAIL_PREFS[k] for k in SAVED_PREF_KEYS}
 
 
-def check_email_prefs(p: dict) -> dict:
+def check_email_prefs(p: dict, _saved: bool = False) -> dict:
     """The valid subset of *p*; raises ValueError."""
+    if not isinstance(p, dict):
+        raise ValueError("email prefs must be an object")
     out = {}
     if "layout" in p:
         if p["layout"] not in EMAIL_LAYOUTS:
@@ -712,9 +718,28 @@ def check_email_prefs(p: dict) -> dict:
         if not isinstance(p["fields"], list) or any(f not in EMAIL_FIELDS for f in p["fields"]):
             raise ValueError(f"fields must be a list of {EMAIL_FIELDS}")
         out["fields"] = [f for f in EMAIL_FIELDS if f in p["fields"]]
+    if _saved:
+        return out
     if "criteria" in p:
         out["criteria"] = bool(p["criteria"])
+    if "saved" in p:
+        out["saved"] = check_email_prefs(p["saved"], _saved=True)
     return out
+
+
+def merge_email_prefs(base: dict, patch: dict) -> dict:
+    """*base* (whole prefs) changed by *patch* (checked); "saved" merges key by key."""
+    out = {**base, **{k: v for k, v in patch.items() if k != "saved"}}
+    saved = base.get("saved") or {k: base[k] for k in SAVED_PREF_KEYS if k in base}
+    out["saved"] = {**saved, **patch.get("saved", {})}
+    return out
+
+
+def saved_email_prefs(prefs: dict) -> dict:
+    """The flat prefs the saved-licitaciones alert is drawn with (no "saved", no criteria)."""
+    if "saved" not in prefs:
+        return prefs
+    return {**{k: v for k, v in prefs.items() if k != "saved"}, **prefs["saved"], "criteria": False}
 
 
 def email_prefs_of(raw: str | None) -> dict:
@@ -722,7 +747,8 @@ def email_prefs_of(raw: str | None) -> dict:
         stored = check_email_prefs(json.loads(raw or "{}"))
     except (ValueError, TypeError):
         stored = {}
-    return {**DEFAULT_EMAIL_PREFS, **stored}
+    flat = {**{k: v for k, v in DEFAULT_EMAIL_PREFS.items() if k != "saved"}, **{k: v for k, v in stored.items() if k != "saved"}}
+    return merge_email_prefs(flat, {"saved": stored.get("saved", {})})
 
 
 def get_email_prefs(conn: sqlite3.Connection, user_id: str) -> dict:
@@ -731,7 +757,7 @@ def get_email_prefs(conn: sqlite3.Connection, user_id: str) -> dict:
 
 
 def set_email_prefs(conn: sqlite3.Connection, user_id: str, patch: dict) -> dict:
-    prefs = {**get_email_prefs(conn, user_id), **check_email_prefs(patch)}
+    prefs = merge_email_prefs(get_email_prefs(conn, user_id), check_email_prefs(patch))
     conn.execute("UPDATE users SET email_prefs_json = ? WHERE user_id = ?", (json.dumps(prefs), user_id))
     conn.commit()
     return prefs

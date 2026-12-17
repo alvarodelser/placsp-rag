@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
 import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim,
-  afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, pageItems, pairKey, remaining } from './model.js'
+  afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, nodeColor, pageItems, pairKey, relLabel, remaining } from './model.js'
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
 import { arrange, tint } from './GraphCanvas.jsx'
@@ -31,7 +31,17 @@ const SOLO_F = { cypher: [{ label: 'Un solo licitador', where: SOLO }] }
 describe('structure links', () => {
   it('style, words and the dial of the structure view', () => {
     expect(linkStyle({ rel: 'PART_OF' })).toMatchObject({ arrow: true })
-    expect(linkStyle({ rel: 'SAME_NIF_AS' }).dash).toBeTruthy()
+    expect(linkStyle({ rel: 'SAME_NIF_AS' }).dash).toBeFalsy()          // every link alike; only a bid is dashed
+    expect(linkStyle({ rel: 'SAME_ENTITY_AS' })).toMatchObject(linkStyle({ rel: 'TENDERED' }))
+    expect(linkStyle({ rel: 'PARTICIPATED', outcome: 'lost' }).dash).toBeTruthy()
+    expect(linkStyle({ rel: 'SAME_ENTITY_AS' }, 'orgs').double).toBe(true)             // the organizations' own vocabulary
+    expect(linkStyle({ rel: 'PART_OF' }, 'structure')).toMatchObject({ arrow: true, color: '#64748b' })
+    expect(linkStyle({ rel: 'DEALT', won: 0, contracts: 3 }, 'orgs').dash).toBeTruthy()
+    expect(relLabel({ rel: 'SAME_ENTITY_AS' })).toMatch(/misma entidad/)
+    expect(relLabel({ rel: 'PARTICIPATED', outcome: 'won', src: 'company:x' })).toBe('Adjudicataria')
+    expect(relLabel({ rel: 'MORE' })).toBeNull()
+    expect(nodeColor({ kind: 'company', public: true })).not.toBe(nodeColor({ kind: 'company' }))
+    expect(pageItems({ center: 'company:a', nodes: [{ id: 'company:a', kind: 'company' }, { id: 'company:t', kind: 'company', twin_only: true }] }, 'company')).toEqual([])
     const e = { src: 'authority:a', dst: 'authority:b', rel: 'PART_OF' }
     expect(edgeText(e, 'authority:a')).toBe('Depende de este órgano')
     expect(edgeText(e, 'authority:b')).toBe('Órgano que depende de él')
@@ -217,14 +227,15 @@ describe('SearchBar on companies and authorities', () => {
     const { lookup } = await import('./redApi.js')
     const onPick = vi.fn()
     function Bar() {
-      const [scope, setScope] = React.useState('all')
+      const [scope, setScope] = React.useState('company')
       return <SearchBar scope={scope} onScope={setScope} onPick={onPick}><button type="button">Extra</button></SearchBar>
     }
     render(<Bar />)
     expect(screen.getByRole('button', { name: 'Extra' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Licitaciones/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Órganos/ }))
-    expect(screen.getByRole('button', { name: /Empresas y órganos/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Empresas/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Empresas y órganos/ })).toBeNull()
     const box = screen.getByRole('combobox', { name: /solo órganos/ })
     fireEvent.change(box, { target: { value: 'madrid' } })
     await screen.findAllByRole('option')
@@ -255,6 +266,7 @@ const NB = {
 
 describe('RedApp', () => {
   beforeEach(async () => {
+    localStorage.clear()
     const { neighbourhood } = await import('./redApi.js')
     neighbourhood.mockReset()
     neighbourhood.mockImplementation(async ({ kind, id }) => NB[`${kind}:${id}`])
@@ -267,25 +279,29 @@ describe('RedApp', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Limpieza de colegios' })).toBeInTheDocument())
-    // The popup: the contract's few facts, the way to its licitación, and its links in words on demand.
+    // The popup: the contract's few facts and the way to its licitación; no list of its links.
     const pop = screen.getByRole('dialog', { name: 'Contrato: Limpieza de colegios' })
     expect(within(pop).getByRole('link', { name: /Ver la licitación/ })).toHaveAttribute('href', '#/licitacion/c1')
+    expect(within(pop).queryByRole('button', { name: /Vínculos/ })).toBeNull()
     expect(within(pop).queryByRole('button', { name: /LIMPIEZAS SL/ })).toBeNull()
-    fireEvent.click(within(pop).getByRole('button', { name: /Vínculos 3/ }))
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'contract', id: 'c1', limit: 20, offset: 0, sort: 'recent', bidders: 'winners', view: 'contracts' }))
     expect(screen.queryByRole('checkbox', { name: /licitadores/i })).toBeNull()      // bidders are always drawn
-    expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. Adjudicataria\. Seleccionar/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /SERVICIOS SA\. No adjudicataria · puesto 2/ })).toBeInTheDocument()
 
     // Loading a neighbour adds to the network: both contracts are there.
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cargar los vecinos de SERVICIOS SA' })) })
+    pick(/^SERVICIOS SA$/)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Vecinos/ })) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'SERVICIOS SA' })).toBeInTheDocument())
-    const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
+    // The history: a button beside Filtros opens it as a sidebar; closed, it is out of the way.
+    expect(screen.queryByRole('complementary', { name: 'Historial' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Historial/ }))
+    const trail = screen.getByRole('complementary', { name: 'Historial' })
+    expect(screen.getByRole('button', { name: /Historial/ })).toHaveAttribute('aria-expanded', 'true')
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
-    expect(trail).toHaveAttribute('title', '5 de 500 entidades en memoria')
+    expect(trail).toHaveTextContent('5 de 500 entidades en memoria')
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toHaveAttribute('aria-current', 'step')
-    expect(screen.getByRole('button', { name: /^Jardines. Adjudicataria/ })).toBeInTheDocument()
+    expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toHaveTextContent('Servicios')   // its short name
+    pick(/^Jardines/)                                                    // its contract is on the map
 
     // Selecting what is loaded does not ask again.
     neighbourhood.mockClear()
@@ -294,7 +310,8 @@ describe('RedApp', () => {
     expect(neighbourhood).not.toHaveBeenCalled()
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Limpiar/ })) })
-    expect(screen.queryByRole('navigation', { name: 'Lo cargado en la red' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: 'Historial' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Historial/ })).toBeNull()
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull()                 // no graph, and no explanation
     expect(window.location.hash).toBe('#/red')
   })
@@ -375,7 +392,8 @@ describe('RedApp', () => {
     expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'company', id: 'A2', filter: SOLO_F }))
     fireEvent.click(screen.getByRole('button', { name: 'Filtro A (1 condición)' }))
     expect(screen.getByRole('dialog', { name: 'Filtro A: condiciones' })).toHaveTextContent('Un solo licitador')
-    const trail = screen.getByRole('navigation', { name: 'Lo cargado en la red' })
+    fireEvent.click(screen.getByRole('button', { name: /Historial/ }))
+    const trail = screen.getByRole('complementary', { name: 'Historial' })
     expect(within(trail).getByRole('button', { name: /SERVICIOS SA/ })).toBeInTheDocument()
     expect(within(trail).getByRole('button', { name: /Limpieza de colegios/ })).toBeInTheDocument()
   })
@@ -625,8 +643,7 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp host={{ active: false, showTenders }} />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
-    expect(screen.queryByText(/de 30 contratos/)).toBeNull()                                // the node's popup is short: paging is on its "+N"
-    pick(/^\+10 contratos/)
+    // a "+N" has no popup: its pages are on its node's
     expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '20 de 30 contratos')).toBeInTheDocument()
 
     // Another order: the first page again, in it
@@ -646,28 +663,22 @@ describe('RedApp pages, views and kinds', () => {
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 20, limit: 20, sort: 'amount' }))
     expect(screen.queryByRole('heading', { level: 2, name: /^\+\d+ contratos/ })).toBeNull()
     pick(/^Ayuntamiento de Madrid$/)
-    fireEvent.click(screen.getByRole('button', { name: /^Vínculos/ }))
 
     // Its tenders in the search
     fireEvent.click(screen.getByRole('button', { name: /Ver sus licitaciones/ }))
     expect(showTenders).toHaveBeenCalledWith({ kind: 'authority', id: 'L1', name: 'Ayuntamiento de Madrid' })
 
-    // Hide contracts: gone from the panel's lists too, with a way back
+    // Hide contracts, and show them again
     const legend = (k = 'contratos') => screen.getAllByRole('button', { name: `Mostrar ${k}` }).find((b) => b.hasAttribute('aria-pressed'))
     fireEvent.click(legend())
     expect(legend()).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByText(/Ocultos en el grafo/)).toBeInTheDocument()
     fireEvent.click(legend())
-    expect(screen.queryByText(/Ocultos en el grafo/)).toBeNull()
+    expect(legend()).toHaveAttribute('aria-pressed', 'true')
 
-    // Only organizations: redrawn in that view; the link between them reads in words and opens their contracts
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Solo organizaciones' })) })
+    // Only organizations: redrawn in that view
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Organizaciones' })) })
     await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'orgs' })))
-    await waitFor(() => expect(screen.getByRole('button', { name: /LIMPIEZAS SL\. 4 contratos · 2 adjudicados/ })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'La relación entre Ayuntamiento de Madrid y LIMPIEZAS SL' }))
-    expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid y LIMPIEZAS SL' })).toBeInTheDocument()
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Contratos entre ambos/ })) })
-    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'contracts', filter: { company_nifs: ['B1'] } }))
+    expect(screen.getByRole('tab', { name: 'Organizaciones' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('draws the registers\' structure: who depends on whom, the same entity, read in words', async () => {
@@ -684,15 +695,13 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'Ayuntamiento de Madrid' })).toBeInTheDocument())
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Estructura' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Estructura' })) })
     await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'structure', limit: 200 })))
-    expect(screen.getByText('Depende de')).toBeInTheDocument()                    // the legend explains the new links
+    expect(screen.getByText('Depende de (flecha al superior)')).toBeInTheDocument()                    // the legend explains the new links
     expect(screen.queryByText('Licitó sin ganar')).toBeNull()
     await waitFor(() => expect(screen.getByText('Ayuntamiento')).toBeInTheDocument())   // the register line
-    fireEvent.click(screen.getByRole('button', { name: /^Vínculos/ }))
-    expect(screen.getByRole('button', { name: /Comunidad de Madrid\. Depende de este órgano/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Junta de Distrito de Retiro\. Órgano que depende de él/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /EMPRESA MUNICIPAL SA\. También gana contratos como esta empresa/ })).toBeInTheDocument()
+    // The same entity as a company: one click away from the popup.
+    expect(screen.getByRole('button', { name: /Ver como empresa/ })).toBeInTheDocument()
   })
 
   it('opens in the view its route names', async () => {
@@ -701,7 +710,7 @@ describe('RedApp pages, views and kinds', () => {
     const { default: RedApp } = await import('./RedApp.jsx')
     await act(async () => { render(<RedApp />) })
     await waitFor(() => expect(neighbourhood).toHaveBeenCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'structure' })))
-    expect(screen.getByRole('button', { name: 'Estructura' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: 'Estructura' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('shows a cluster in the panel and opens it from there', async () => {

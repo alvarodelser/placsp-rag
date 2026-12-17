@@ -313,6 +313,8 @@ def test_email_preview_endpoint(env, monkeypatch):
     r = client.get(f"/api/users/me/searches/{sid}/email")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "Contrato a" in r.text and "Limpieza Madrid" in r.text
+    assert unquote(r.headers["x-email-subject"]) and r.headers["x-email-total"] == "1" and r.headers["x-email-since"]
+    assert client.get(f"/api/users/me/searches/{sid}/email?only_new=1").status_code == 200
 
 
 # ── Email preferences ──────────────────────────────────────────────────────
@@ -339,6 +341,25 @@ def test_email_format_preview(env):
     r = client.get("/api/users/me/emails/preview", params={"kind": "saved"})
     assert "Tus licitaciones guardadas" in r.text and "Adjudicada" in r.text
     assert client.get("/api/users/me/emails/preview", params={"prefs": "{bad"}).status_code == 422
+
+
+def test_saved_alert_has_its_own_format(env):
+    client, _, _ = env
+    r = client.patch("/api/users/me/emails", json={"prefs": {"saved": {"layout": "detailed", "fields": ["amount"]}}})
+    p = r.json()["prefs"]
+    assert p["layout"] == "compact" and p["saved"] == {"layout": "detailed", "links": "app", "fields": ["amount"]}
+    p = client.patch("/api/users/me/emails", json={"prefs": {"links": "placsp", "saved": {"layout": "compact"}}}).json()["prefs"]
+    assert p["links"] == "placsp" and p["saved"] == {"layout": "compact", "links": "app", "fields": ["amount"]}
+    assert client.patch("/api/users/me/emails", json={"prefs": {"saved": {"links": "x"}}}).status_code == 422
+    r = client.get("/api/users/me/emails/preview", params={"kind": "saved", "prefs": json.dumps({"saved": {"links": "placsp"}})})
+    assert r.status_code == 200 and "contrataciondelestado.es" in r.text
+
+
+def test_saved_format_falls_back_to_the_subscriptions_one():
+    p = users.email_prefs_of(json.dumps({"layout": "detailed", "links": "placsp", "fields": ["type"], "criteria": True}))
+    assert p["saved"] == {"layout": "detailed", "links": "placsp", "fields": ["type"]}
+    flat = users.saved_email_prefs(p)
+    assert flat["criteria"] is False and "saved" not in flat
 
 
 def test_licitacion_by_index_id_or_syndication_id(env, monkeypatch):

@@ -1,15 +1,14 @@
-// Búsquedas guardadas y suscripciones: the saved searches and how often each emails its new results, then the
-// format of every email (EmailFormat). Searches are added from the search page ("Guardar búsqueda");
-// here they are renamed, rescheduled, previewed, sent on demand, reopened in the search or deleted.
+// Alertas: the saved searches and how often each emails its new results, then the format of every email
+// (EmailFormat). Searches are added from the search page ("Guardar búsqueda"); here they are renamed,
+// rescheduled, deleted, and their novedades seen as the next email (from which they are sent on demand or
+// reopened in the search). The criteria show as on the search page: one line, details on hover.
 import { useEffect, useState } from 'react'
-import { listSearches, updateSearch, deleteSearch, previewSearch, sendSearchNow, emailPreviewUrl } from '../../api.js'
+import { listSearches, updateSearch, deleteSearch, fetchSearchEmail, sendSearchNow } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bell, Pencil, Trash2, Send, Eye, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
-import { money } from '../../format.js'
-import SearchSummary from './SearchSummary.jsx'
+import { Bell, Pencil, Trash2, Send, Mail, Search, LoaderCircle, Check, X, Clock } from '../../icons.js'
 import FilterTally from '../FilterTally.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
-import EmailFormat from './EmailFormat.jsx'
+import EmailFormat, { MailWindow } from './EmailFormat.jsx'
 import ConfirmDialog from '../ConfirmDialog.jsx'
 import { scheduleText, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
 import { goAccount, goSearch } from './route.js'
@@ -19,39 +18,29 @@ const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, o[k]]))
 // The hour is already in the schedule text: the next send is just its day.
 const nextDay = (iso) => new Date(iso).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
 
-function Preview({ sub, sendButton }) {
+const TARGET = { company: 'empresa ', authority: 'órgano ' }
+
+// The next email of a saved search, as it would go now, in a mail window whose title bar holds what can be
+// done with it: open it in the search, send it now.
+function NextEmail({ sub, tools }) {
   const [state, setState] = useState({ loading: true })
   useEffect(() => {
-    previewSearch(sub.id).then((d) => setState({ data: d })).catch((e) => setState({ error: e.message }))
+    fetchSearchEmail(sub.id).then(setState).catch((e) => setState({ error: e.message }))
   }, [sub.id])
-  if (state.loading) return <div className="sub-preview muted"><LoaderCircle size={16} className="spinner" /> Buscando novedades…</div>
-  if (state.error) return <div className="sub-preview"><div className="err small">{state.error}</div></div>
-  const { items, total, since } = state.data
+  const active = sub.frequency !== 'off'
+  const since = state.since && formatDate(state.since)
   return (
-    <div className="sub-preview">
-      <div className="sub-preview-head">
-        <span>
-          {total
-            ? <><b>{total}</b> {total === 1 ? 'nueva' : 'nuevas'} desde el {formatDate(since)}</>
-            : <>Nada nuevo desde el {formatDate(since)}</>}
-          {total > items.length && <span className="muted"> · el email lleva las {items.length} primeras</span>}
-        </span>
-        <span className="sub-preview-acts">
-          <a className="btn-link" href={emailPreviewUrl(sub.id)} target="_blank" rel="noopener noreferrer">Ver el email</a>
-          {sendButton}
-        </span>
+    <section className="sub-mail" aria-label="Próximo email">
+      <div className="em-preview-cap">
+        {state.loading ? <><LoaderCircle size={14} className="spinner" /> Buscando novedades…</>
+          : <><Mail size={14} />
+            {state.total ? <span><b>{state.total}</b> {state.total === 1 ? 'novedad' : 'novedades'}{since && ` desde el ${since}`}</span>
+              : <span>Nada nuevo{since && ` desde el ${since}`}{active && sub.skip_empty && <span className="muted"> · no se enviará email</span>}</span>}
+          </>}
       </div>
-      {items.map((h) => (
-        <div className="sub-hit" key={h._id || h.syndication_id}>
-          <div className="sub-hit-title">
-            {h.source_url ? <a href={h.source_url} target="_blank" rel="noopener noreferrer">{h.title || h.syndication_id}</a> : (h.title || h.syndication_id)}
-          </div>
-          <div className="sub-hit-meta">
-            {[h.contracting_authority, money(h.budget_amount), h.status_label].filter(Boolean).join(' · ')}
-          </div>
-        </div>
-      ))}
-    </div>
+      {!state.loading && <MailWindow subject={state.subject} html={state.html} error={state.error} tools={tools}
+        when={active && sub.next_send_at ? nextDay(sub.next_send_at) : 'ahora'} />}
+    </section>
   )
 }
 
@@ -104,10 +93,17 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
     if (r) onDelete(sub.id)
   }
 
-  const sendButton = emailConfigured && (
-    <button type="button" className="btn-ghost sm" onClick={sendNow} disabled={busy === 'send'}>
-      {busy === 'send' ? <LoaderCircle size={14} className="spinner" /> : <Send size={14} />} Enviar ahora
-    </button>
+  const terms = (sub.state?.terms || []).filter((t) => t.text?.trim())
+  const hasFilters = sub.state?.filters?.groups?.length > 0
+  const tools = (
+    <>
+      <button type="button" className="em-tool" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
+      {emailConfigured && active && (
+        <button type="button" className="em-tool" onClick={sendNow} disabled={busy === 'send'}>
+          {busy === 'send' ? <LoaderCircle size={14} className="spinner" /> : <Send size={14} />} Enviar ahora
+        </button>
+      )}
+    </>
   )
 
   return (
@@ -132,12 +128,17 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
         </label>
       </div>
 
-      {sub.state?.filters?.groups?.length > 0 && (
+      {(terms.length > 0 || hasFilters) && (
         <div className="meta sub-tally">
-          <FilterTally state={sub.state.filters} onEdit={() => onOpen(sub)} lead={<span className="meta-lead">Filtrado por </span>} />
+          {terms.length > 0 && (
+            <span className="sub-terms">
+              {terms.map((t, i) => <span className="ss-chip term" key={i}>{TARGET[t.target] || ''}{t.text}</span>)}
+            </span>
+          )}
+          {hasFilters && <FilterTally state={sub.state.filters} onEdit={() => onOpen(sub)}
+            lead={<span className="meta-lead">{terms.length ? ' filtrado por ' : 'Filtrado por '}</span>} />}
         </div>
       )}
-      <SearchSummary state={sub.state} />
 
       {editing ? (
         <div className="sub-edit">
@@ -159,16 +160,15 @@ function SubscriptionCard({ sub, user, emailConfigured, onChange, onDelete, onOp
             ) : <span className="muted">Sin emails</span>}
           </span>
           <span className="sub-actions">
-            <button type="button" className="btn-ghost sm" onClick={() => onOpen(sub)}><Search size={14} /> Abrir en la búsqueda</button>
-            <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} aria-pressed={preview}
-              onClick={() => setPreview(!preview)}><Eye size={14} /> Novedades</button>
+            <button type="button" className={`btn-ghost sm${preview ? ' on' : ''}`} aria-expanded={preview}
+              onClick={() => setPreview(!preview)}><Mail size={14} /> Novedades</button>
             <button type="button" className="icon-btn danger" onClick={() => setConfirming(true)} disabled={busy === 'delete'}
-              aria-label="Eliminar suscripción" title="Eliminar suscripción"><Trash2 size={16} /></button>
+              aria-label="Eliminar alerta" title="Eliminar alerta"><Trash2 size={16} /></button>
           </span>
         </div>
       )}
       {msg && (msg.error ? <div className="err small">{msg.error}</div> : <div className="ok-msg"><Check size={14} /> {msg.ok}</div>)}
-      {preview && <Preview sub={sub} sendButton={active && sendButton} />}
+      {preview && <NextEmail sub={sub} tools={tools} />}
       {confirming && (
         <ConfirmDialog title={`¿Eliminar «${sub.name}»?`} confirmLabel="Eliminar" onConfirm={remove} onCancel={() => setConfirming(false)}>
           Dejarás de recibir sus emails. La búsqueda guardada se borra.
@@ -204,16 +204,16 @@ export default function SubscriptionsPage({ onOpenSearch }) {
     <div className="acc-page">
       <div className="acc-page-head">
         <div>
-          <h2>Búsquedas guardadas y suscripciones</h2>
+          <h2>Alertas</h2>
           <p className="muted">
-            Novedades de tus búsquedas guardadas, a <b>{user.email}</b>
+            Las novedades de tus búsquedas guardadas, por email a <b>{user.email}</b>
             {items.length > 0 && ` · ${nActive} de ${items.length} activas`}
           </p>
         </div>
       </div>
 
       {!state.emailConfigured && (
-        <div className="note warn">El envío de emails aún no está disponible. Tus suscripciones empezarán a enviarse en cuanto lo esté.</div>
+        <div className="note warn">El envío de emails aún no está disponible. Tus alertas empezarán a enviarse en cuanto lo esté.</div>
       )}
       {user.email_notifications === false && (
         <div className="note warn">Tienes los emails desactivados en <button type="button" className="btn-link inline" onClick={() => goAccount('perfil')}>Mi perfil</button>.</div>
@@ -222,8 +222,8 @@ export default function SubscriptionsPage({ onOpenSearch }) {
       {items.length === 0 ? (
         <div className="acc-empty">
           <Bell size={40} strokeWidth={1.5} />
-          <p>Aún no tienes suscripciones</p>
-          <span className="muted">Pulsa «Guardar búsqueda», junto a Filtros, para recibir sus novedades.</span>
+          <p>Aún no tienes alertas</p>
+          <span className="muted">Pulsa «Guardar búsqueda», junto a Filtros, para recibir sus novedades por email.</span>
           <button type="button" onClick={goSearch}><Search size={15} /> Ir a la búsqueda</button>
         </div>
       ) : items.map((s) => (

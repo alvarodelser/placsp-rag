@@ -17,6 +17,9 @@
 //   stage(c, s), stages   what the step asks changes as the reader goes: stages[stage(c, s)] overrides
 //             task, gesture and target (s, the snapshot, may keep what the stage function needs)
 //   pulse { watch, also }  when the text of `watch` changes (a count), it and `also` glow
+//   ring      true: keep the ring even round a big target (a result card); else only small targets get it
+//   glow      what glows softly while the step (or stage) is on: the figure the card talks about (a target)
+//   stages may also be a function (key, c) → stage, for stages built from the page (the open filter tab)
 //   links     [{ label, act(c) }] shortcuts named in the card (the filter tabs)
 //   dim       dim the page around the target (only the welcome's first step: nothing else is held)
 // The last step of every tutorial ends with «Finalizar»: nothing in it is required.
@@ -26,7 +29,7 @@
 //   ack       label of a button that is the action (reading steps)
 //   doIt(c), canDoIt(c), doItLabel    «Hazlo por mí»
 //   chip(c)   the suggested search: the step's «Buscar» runs it ({ text, why })
-//   optional, skip      may be skipped, with that label
+//   optional, skip      may be skipped, with that label; skipDo() runs when it is (closes what it opened)
 //   before(c)           run once when the step begins (open the panel it needs, say)
 // A tutorial's `line` is the practical case that motivates it, in the reader's words (a problem they have),
 // not a list of features; its demo's caption names the feature in a word or two.
@@ -81,19 +84,99 @@ const LIC_LINK = '.results .card h2 a'
 const PF_AUTH_LINK = '.results .card .netname.k-authority'
 const PF_COMP_LINK = '.results .card .netname.k-company'
 
+// ── The result being read: whichever card crosses the reading line as the reader scrolls ──
+const READ_LINE = 0.38   // of the window's height, below the sticky header
+/** The result card the reader is looking at: the one across the reading line, else the nearest to it. */
+export function focusCard() {
+  const cards = [...document.querySelectorAll('.results .card')]
+  if (!cards.length) return null
+  const header = document.querySelector('.app-header, header')?.getBoundingClientRect().bottom || 0
+  const line = Math.max(header + 40, window.innerHeight * READ_LINE)
+  let best = null
+  let bestD = Infinity
+  for (const el of cards) {
+    const r = el.getBoundingClientRect()
+    if (r.bottom < header || r.top > window.innerHeight) continue
+    const d = r.top <= line && r.bottom >= line ? 0 : Math.min(Math.abs(r.top - line), Math.abs(r.bottom - line))
+    if (d < bestD) { bestD = d; best = el }
+  }
+  return best
+}
+/** A sector of the profile's circle whose middle is on the shape itself (a ring's box can be mostly empty). */
+const SECTOR = () => {
+  const paths = [...document.querySelectorAll('.pf-pair svg[role="img"] path[aria-label]')]
+  for (const el of paths) {
+    try {
+      const b = el.getBBox()
+      const pt = el.ownerSVGElement.createSVGPoint()
+      pt.x = b.x + b.width / 2; pt.y = b.y + b.height / 2
+      if (b.width > 8 && el.isPointInFill(pt)) return el
+    } catch { /* not an SVG geometry here */ }
+  }
+  return paths[0] || null
+}
+/** How many nodes the Red's trail holds (the Historial button's count). */
+const trailCount = () => Number((find('.red-hist-btn')?.textContent || '').replace(/\D+/g, '')) || 0
+const inFocus = (sel) => () => focusCard()?.querySelector(sel) || null
+
+// ── The filter panel: a hint of its own for each criterion tab ─────────────
+// What to do there, the hand where to do it (click, drag, type) and the figure that answers (the count).
+const inView = (sel, pick) => () => {
+  const all = [...document.querySelectorAll(`.ws-view ${sel}`)]
+  return (pick ? all.find(pick) : all[0]) || null
+}
+const COUNT = '.ws-foot-count'
+/** The region of the map nearest its middle (Madrid, on the full map): a sure place to press. */
+const MAP_MIDDLE = () => {
+  const map = find('.ws-view .sm-svg')
+  if (!map) return null
+  const m = map.getBoundingClientRect()
+  const cx = m.left + m.width * 0.5
+  const cy = m.top + m.height * 0.45
+  let best = null
+  let bestD = Infinity
+  for (const el of map.querySelectorAll('.sm-region:not(.sm-city)')) {
+    const r = el.getBoundingClientRect()
+    if (!r.width) continue
+    const d = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy)
+    if (d < bestD) { bestD = d; best = el }
+  }
+  return best
+}
+const TAB_HINTS = [
+  ['Estado', { task: 'pulsa una fase del ciclo para sumarla o quitarla.', gesture: { kind: 'click', at: inView('g[role="button"][aria-pressed="false"]') }, glow: COUNT }],
+  ['Presupuesto', { task: 'arrastra un extremo de la barra: la curva dice cuántas hay en cada importe.', gesture: { kind: 'drag', at: inView('.ds-thumb-handle') }, glow: COUNT }],
+  ['CPV', { task: 'pulsa + junto a un sector, o escribe uno en el buscador.', gesture: { kind: 'click', at: inView('.cm-add-btn') }, glow: COUNT }],
+  ['Publicación', { task: 'elige un periodo, o arrastra los extremos sobre las barras.', gesture: { kind: 'click', at: inView('.preset', (b) => !b.classList.contains('on')) }, glow: COUNT }],
+  ['Presentación', { task: 'elige hasta cuándo se puede presentar, o arrastra los extremos.', gesture: { kind: 'drag', at: inView('.ds-thumb-handle') }, glow: COUNT }],
+  ['Adjudicación', { task: 'elige un periodo de adjudicación, o arrastra los extremos.', gesture: { kind: 'drag', at: inView('.ds-thumb-handle') }, glow: COUNT }],
+  ['Última actualización', { task: 'elige cuántos meses sin cambios dejas fuera.', gesture: { kind: 'click', at: inView('.preset', (b) => !b.classList.contains('on')) }, glow: COUNT }],
+  ['Órgano', { task: 'escribe el nombre de un órgano y elige uno de la lista.', gesture: { kind: 'type', at: inView('input:not([type="checkbox"])') }, glow: COUNT }],
+  ['Ubicación', { task: 'pulsa una comunidad en el mapa. En «Provincias», afinas más.', gesture: { kind: 'click', at: MAP_MIDDLE }, glow: COUNT }],
+  ['Empresa', { task: 'escribe el nombre o el NIF de una empresa.', gesture: { kind: 'type', at: inView('input:not([type="checkbox"])') }, glow: COUNT }],
+  ['Resultado', { task: 'marca cómo terminó: adjudicado, desierto…', gesture: { kind: 'click', at: inView('.mci-card') }, glow: COUNT }],
+  ['Tipo', { task: 'marca uno o varios tipos de contrato.', gesture: { kind: 'click', at: inView('.mci-card') }, glow: COUNT }],
+  ['Procedimiento', { task: 'marca cómo se adjudica: abierto, negociado, menor…', gesture: { kind: 'click', at: inView('.mci-card') }, glow: COUNT }],
+  ['Avanzado', { task: 'empieza por un ejemplo y cámbialo a tu medida.', gesture: { kind: 'click', at: inView('button') }, glow: COUNT }],
+]
+const ANY_TAB = { task: 'elige lo que quieras: el recuento de abajo te dice cuántas quedan.', gesture: null, glow: COUNT }
+/** The hint for the tab open now (the first whose name the tab's label starts with). */
+function tabHint() {
+  const t = (find('.ws-cat.on')?.textContent || '').trim()
+  return (TAB_HINTS.find(([label]) => t.startsWith(label)) || [null, ANY_TAB])[1]
+}
+/** A step's stages with the open tab's hint for `own` (and whatever `extra` says for the rest). */
+const tabStages = (extra) => (key) => (key === 'own' ? tabHint() : extra[key])
+
 // ── Tutorial 1, step 3: the filters, following the reader ──────────────────
 const activeTab = () => find('.ws-cat.on')?.textContent || ''
-/** Where the hand goes while the panel is open and nothing has changed: Ubicación first, then its map. */
-const UBICACION_TAB = () => (activeTab().includes('Ubicación') ? find(['.ws-view .spain-map', '.ws-view']) : byText('.ws-cat', 'Ubicación')())
-/** The figures each tab redraws as the reader chooses: the CPV counts, the map, the budget and date plots… */
-const DYNAMIC = '.ws-view .cm-count-pill, .ws-view .spain-map, .ws-view .density-svg, .ws-view .date-range svg, .ws-view .checks, .ws-view .sd-wrap, .ws-view .pa-wrap'
 /** What the panel shows the reader has chosen: the criteria badges and the count (null while it counts). */
 function panelSig() {
   const count = find('.ws-foot-count')?.textContent || ''   // empty in the Red's panel: its badges say it
   if (!find('.ws-panel') || count.includes('Calculando')) return null
   return [...document.querySelectorAll('.ws-panel .ws-badge')].map((b) => b.textContent).join(',') + '|' + count
 }
-/** closed → open (Ubicación) → picked («Ver resultados»); `own` when the reader went to a criterion of their own. */
+/** closed → own (the open tab's own hint) → picked («Ver resultados»); `open` while no tab shows yet. */
 function filterStage(c, s) {
   if (!c.filtersOpen) { s.sig = undefined; s.picked = false; return 'closed' }
   const sig = panelSig()
@@ -102,18 +185,21 @@ function filterStage(c, s) {
     else if (sig !== s.sig) s.picked = true
   }
   if (s.picked) return 'picked'
-  const tabNow = activeTab()
-  return tabNow.includes('CPV') || tabNow.includes('Ubicación') || !tabNow ? 'open' : 'own'
+  return activeTab() ? 'own' : 'open'
 }
 /** Tutorial «Varios filtros»: closed → one (pulsa +) → empty (elige) → ready (Ver resultados). */
 function twoStage(c, s) {
   if (!c.filtersOpen || document.querySelectorAll('.ws-gtab').length < 2) {
-    s.sig2 = undefined; s.two = false
+    s.sig2 = undefined; s.two = false; s.twoAt = undefined
     return c.filtersOpen ? 'one' : 'closed'
   }
-  const sig = panelSig()   // the second filter is there: anything chosen after it appeared makes it ready
+  // The second filter is there: anything chosen after it settled makes it ready. It settles for a moment
+  // first (its badge, the new count), so that is not taken for a choice.
+  const sig = panelSig()
+  const now = Date.now()
+  s.twoAt ??= now
   if (sig != null) {
-    if (s.sig2 === undefined) s.sig2 = sig
+    if (s.sig2 === undefined || now - s.twoAt < 900) s.sig2 = sig
     else if (sig !== s.sig2) s.two = true
   }
   return s.two ? 'ready' : 'empty'
@@ -126,7 +212,7 @@ function redFilterStage(c, s) {
     if (s.rsig === undefined) s.rsig = sig
     else if (sig !== s.rsig) s.rpicked = true
   }
-  return s.rpicked ? 'picked' : 'open'
+  return s.rpicked ? 'picked' : activeTab() ? 'own' : 'open'
 }
 /** The criteria the card names, each a link that opens its tab (in the panel if open, else opening it). */
 const openTab = (id, label) => (c) => {
@@ -160,12 +246,15 @@ export const TUTORIALS = [
         done: (c, s) => !!c.term && c.term !== s.term && c.status === 'done',
       },
       {
-        // A reading step: the first result lit whole, nothing asked of it. The reader may open it or not.
-        target: '.results .card',
-        before: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+        // A reading step: the result being read is lit, whichever it is as the reader scrolls, and its
+        // similarity glows. Nothing is asked of it: the reader may open one or not.
+        target: focusCard,
+        ring: true,   // a card, not a container: the one being read keeps its ring as the reader scrolls
         title: 'Resultados',
         body: (c) => (c.total == null ? 'Ordenadas por similitud semántica a tu búsqueda.'
           : `${c.totalExact ? '' : 'Más de '}${nf(c.total)} licitaciones encajan con «${c.term}», ordenadas por similitud semántica a tu búsqueda.`),
+        task: 'baja por la lista: el porcentaje dice cuánto se parece cada una a lo que buscas.',
+        glow: inFocus('.simscore'),
         busy: SEARCHING,
         ack: 'Siguiente',
       },
@@ -176,17 +265,17 @@ export const TUTORIALS = [
         target: ['.ws-panel', '.filtros-btn'],
         optional: true,
         skip: 'Así está bien',
+        skipDo: () => click('.ws-close'),
         title: 'Filtros',
         body: 'Ya te hemos filtrado las licitaciones en plazo. Puedes cambiarlo o afinar por:',
         links: FILTER_LINKS,
         stage: filterStage,
-        stages: {
+        stages: tabStages({
           closed: { task: 'abre el panel de filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
-          open: { task: 'elige una ubicación, o cualquier criterio de la izquierda.', gesture: { kind: 'click', at: UBICACION_TAB } },
-          own: { task: 'elige lo que quieras: el recuento de abajo te dice cuántas quedan.', gesture: null },
-          picked: { task: 'el recuento ya cuenta tu filtro. Pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' } },
-        },
-        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+          open: { task: 'elige un criterio a la izquierda.', gesture: null },
+          picked: { task: 'el recuento ya cuenta tu filtro. Pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' }, glow: COUNT },
+        }),
+        pulse: { watch: COUNT },
         marks: 'filtered',
         busy: SEARCHING,
         done: (c, s) => !c.filtersOpen && key(c.filters) !== s.filtersKey,
@@ -195,8 +284,10 @@ export const TUTORIALS = [
         doIt: (c) => c.actions.applyFilters(withNuts(c.filters, province(c).nuts)),
       },
       {
-        // Never forced: the bookmark is lit, the page stays as it is, and «Finalizar» ends the tour either way.
-        target: '.results .card .relgutter.save',
+        // Never forced: the bookmark of the result being read is lit (it follows the scroll), the page stays as
+        // it is, and «Finalizar» ends the tour either way.
+        target: [inFocus('.relgutter.save'), '.results .card .relgutter.save'],
+        busy: SEARCHING,
         title: 'Guardar',
         body: 'Guarda las que vas a preparar: quedan en tu perfil.',
         task: 'si quieres, pulsa el marcador de una.',
@@ -235,13 +326,12 @@ export const TUTORIALS = [
         parts: CRITERIA,
         free: true,
         stage: filterStage,
-        stages: {
+        stages: tabStages({
           closed: { task: 'abre los filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
-          open: { task: 'mira los criterios y elige lo que quieras.', gesture: null },
-          own: { task: 'elige lo que quieras: el recuento de abajo te dice cuántas quedan.', gesture: null },
-          picked: { task: 'el recuento ya cuenta tu elección. Sigue cuando quieras.', gesture: null },
-        },
-        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+          open: { task: 'elige un criterio a la izquierda.', gesture: null },
+          picked: { task: 'el recuento ya cuenta tu elección. Prueba otra pestaña, o sigue cuando quieras.', gesture: null, glow: COUNT },
+        }),
+        pulse: { watch: COUNT },
         ack: 'Siguiente',
         doItLabel: (c) => `Ubicación: ${(province(c) || MADRID).name}`,
         doIt: (c) => c.actions.setFilters(withNuts(c.filters, (province(c) || MADRID).nuts)),
@@ -253,10 +343,10 @@ export const TUTORIALS = [
         body: 'Un criterio flexible no deja fuera lo que no lo cumple: lo baja en la lista según la penalización que elijas.',
         stage: () => (exists('.strict-btn') ? 'can' : 'none'),
         stages: {
-          can: { task: 'si quieres, pulsa «Flexibilizar» en un criterio elegido.', gesture: { kind: 'click', at: '.strict-btn' } },
+          can: { task: 'si quieres, pulsa «Flexibilizar» en un criterio elegido.', gesture: { kind: 'click', at: '.strict-btn' }, glow: '.strict-btn' },
           none: { task: 'elige antes un criterio: «Flexibilizar» aparece junto a él.', gesture: null },
         },
-        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+        pulse: { watch: COUNT },
         done: (c) => anySoft(c.filters),
       },
     ],
@@ -279,10 +369,10 @@ export const TUTORIALS = [
         stages: {
           closed: { task: 'abre los filtros.', gesture: { kind: 'click', at: '.filtros-btn' } },
           one: { task: 'pulsa + para añadir un segundo filtro.', gesture: { kind: 'click', at: '.ws-gadd' } },
-          empty: { task: 'elige algún criterio para este segundo filtro.', gesture: null },
-          ready: { task: 'pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' } },
+          empty: { task: 'elige algún criterio para este segundo filtro.', gesture: null, glow: '.ws-gtab.on' },
+          ready: { task: 'pulsa «Ver resultados».', gesture: { kind: 'click', at: '.ws-apply' }, glow: COUNT },
         },
-        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+        pulse: { watch: COUNT },
         busy: SEARCHING,
         done: (c) => !c.filtersOpen && c.filters.groups.filter((g) => nCriteria(g) > 0).length >= 2,
         doIt: (c) => {
@@ -293,7 +383,9 @@ export const TUTORIALS = [
         },
       },
       {
-        target: '.results',
+        target: focusCard,
+        ring: true,
+        glow: inFocus('.card-bands'),
         title: 'El color dice de dónde viene',
         body: 'Cada licitación lleva el color del filtro que cumple; si cumple varios, todos. Pasa el ratón por una marca para ver cuál.',
       },
@@ -308,12 +400,16 @@ export const TUTORIALS = [
     page: 'any',
     steps: [
       {
+        // The phrase box lives in the filter panel: opened for the reader when the page is ready, else asked for.
         target: [NL_BOX, '.filtros-btn'],
-        before: () => { if (!exists(NL_BOX)) click('.filtros-btn') },
+        before: () => setTimeout(() => { if (!exists(NL_BOX)) click('.filtros-btn') }, 400),
         title: 'Dilo en una frase',
         body: 'Lo que escribes se convierte en criterios: tipo, lugar, estado, fechas, importe, órganos o empresas.',
-        task: 'escribe una frase y pulsa «Interpretar», o usa un ejemplo.',
-        gesture: { kind: 'type', at: `${NL_BOX} input` },
+        stage: () => (exists(NL_BOX) ? 'open' : 'closed'),
+        stages: {
+          closed: { target: '.filtros-btn', task: 'abre los filtros: la frase se escribe arriba del todo.', gesture: { kind: 'click', at: '.filtros-btn' } },
+          open: { task: 'escribe una frase y pulsa «Interpretar», o usa un ejemplo.', gesture: { kind: 'type', at: `${NL_BOX} input` } },
+        },
         busy: () => (exists('.rws-words .ss-go:disabled') ? 'Interpretando tu frase…' : null),
         doItLabel: 'Probar un ejemplo',
         doIt: (c) => runNl((c.page === 'red' ? [RED_EXAMPLE] : examples(c))[0]),
@@ -329,7 +425,7 @@ export const TUTORIALS = [
         body: 'Cada etiqueta es un criterio entendido, y ya está en su pestaña. Nada se aplica sin tu visto bueno.',
         task: 'revisa o cambia lo que quieras y pulsa «Ver resultados».',
         gesture: { kind: 'click', at: '.ws-apply' },
-        pulse: { watch: '.ws-foot-count', also: DYNAMIC },
+        pulse: { watch: COUNT },
         done: () => !exists('.ws-panel'),
       },
     ],
@@ -347,8 +443,9 @@ export const TUTORIALS = [
         target: [SAVE_DIALOG, '.save-search-link', '.ss-bar'],
         title: 'Que las licitaciones te encuentren',
         body: 'Guardamos el texto y los filtros. Cuando se publique o actualice algo que encaje, te escribimos.',
-        stage: (c) => (c.term ? 'term' : 'none'),
+        stage: (c) => (c.filtersOpen ? 'panel' : c.term ? 'term' : 'none'),
         stages: {
+          panel: { target: '.ws-apply', task: 'aplica antes los filtros: «Guardar búsqueda» está arriba, junto a ellos.', gesture: { kind: 'click', at: '.ws-apply' } },
           none: { target: '.ss-bar', task: 'busca primero lo que quieres seguir.', gesture: { kind: 'type', at: '.ss-bar input' } },
           term: { task: 'pulsa «Guardar búsqueda».', gesture: { kind: 'click', at: '.save-search-link' } },
         },
@@ -381,7 +478,7 @@ export const TUTORIALS = [
         task: 'busca una empresa o un órgano.',
         gesture: { kind: 'type', at: '.ss-bar input' },
         busy: () => (exists('.red-loading') ? 'Cargando la red…' : null),
-        done: () => exists('.red-trail li'),
+        done: () => exists('.red-hist li'),
         canDoIt: (c) => !!c?.suggestions?.company?.nif,
         doItLabel: (c) => `Cargar ${c.suggestions.company.name}`,
         doIt: (c) => { window.location.hash = `#/red/company/${encodeURIComponent(c.suggestions.company.nif)}` },
@@ -390,11 +487,16 @@ export const TUTORIALS = [
         // One step to look around: the graph is theirs; the card says what they can do in it, nothing is required.
         target: ['.red-graph'],
         title: 'Toda la relación de un vistazo',
-        body: 'Empresas, órganos y contratos, unidos por quién adjudicó, ganó u ofertó. Pulsa un nodo para ver sus vecinos y ampliar desde él; arriba queda el camino para volver.',
-        stage: () => (exists('#red-panel') ? 'node' : 'graph'),
+        body: 'Empresas, órganos y contratos, unidos por quién adjudicó, ganó u ofertó. Pulsar un nodo carga sus vecinos: la red crece desde él, y arriba queda el camino para volver.',
+        // The panel on the right shows the node in focus from the start: what tells a node was opened is the
+        // trail growing (the Historial count).
+        stage: (c, s) => {
+          if (s.trail0 === undefined) s.trail0 = trailCount()
+          return trailCount() > s.trail0 ? 'grown' : 'graph'
+        },
         stages: {
-          graph: { task: 'si quieres, pulsa un nodo.', gesture: { kind: 'hover', at: '.rg-canvas' } },
-          node: { target: '#red-panel', task: 'carga sus vecinos, o sigue explorando.', gesture: { kind: 'click', at: '#red-panel .btn' } },
+          graph: { task: 'si quieres, pulsa un nodo de la red.', gesture: { kind: 'hover', at: '.rg-canvas' } },
+          grown: { task: 'la red creció. A la derecha, quién es; en «Historial», el camino de vuelta.', gesture: null, glow: '.red-hist-btn' },
         },
         busy: () => (exists('#red-panel .spinner') ? 'Cargando vecinos…' : null),
         ack: 'Siguiente',
@@ -418,7 +520,7 @@ export const TUTORIALS = [
         stages: {
           empty: { target: '.ss-bar', task: 'carga primero una empresa o un órgano.', gesture: { kind: 'type', at: '.ss-bar input' } },
           folded: { task: 'abre «Vista y leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
-          open: { task: 'si quieres, cambia la vista y mira cómo se redibuja.', gesture: { kind: 'click', at: '.rg-view button[aria-pressed="false"]' } },
+          open: { task: 'si quieres, pasa a «Organizaciones» y mira cómo se redibuja.', gesture: { kind: 'click', at: '.rg-ltabs [role="tab"][aria-selected="false"]' } },
         },
         busy: () => (exists('.red-loading') ? 'Cargando la red…' : null),
         pulse: { watch: '.red-status' },
@@ -447,24 +549,25 @@ export const TUTORIALS = [
         title: 'Lo que un filtro normal no puede',
         body: 'Dibuja solo los contratos que cumplen: adjudicación, importe, CPV o ubicación. En Avanzado, condiciones propias: «contratos con una sola oferta».',
         stage: redFilterStage,
-        stages: {
+        stages: tabStages({
           closed: { target: '.ss-tools .filtros-btn', task: 'si quieres, abre los filtros de la red.', gesture: { kind: 'click', at: '.ss-tools .filtros-btn' } },
           open: { task: 'elige lo que quieras, o escríbelo en una frase arriba.', gesture: null },
           picked: { task: 'pulsa «Aplicar a la red».', gesture: { kind: 'click', at: '.ws-apply' } },
           applied: { target: '.red-active', task: 'la red queda filtrada. Desde aquí quitas un criterio o lo editas.', gesture: null },
-        },
+        }),
         ack: 'Siguiente',
       },
       {
-        target: ['.red-trail', '.red-graph'],
+        target: ['.red-hist-btn', '.red-graph'],
         title: 'Historial',
-        body: 'Cada nodo que cargas se suma aquí, en orden, y su camino queda dibujado. Señala un paso para verlo en la red; púlsalo para volver a él.',
-        stage: () => (document.querySelectorAll('.red-trail li').length < 2 ? 'one' : 'more'),
+        body: 'Cada nodo que cargas se suma al historial, en orden; su camino queda dibujado y su nombre se queda en el mapa. Señala un paso para verlo en la red; púlsalo para volver a él.',
+        stage: () => (!exists('.red-hist.open') ? 'closed' : document.querySelectorAll('.red-hist li').length < 2 ? 'one' : 'more'),
         stages: {
-          one: { target: ['.red-graph'], task: 'si quieres, carga los vecinos de otro nodo y míralo sumarse arriba.', gesture: null },
-          more: { target: '.red-trail', task: 'pasa el ratón por un paso del historial.', gesture: { kind: 'hover', at: '.red-trail li:first-child button' } },
+          closed: { target: '.red-hist-btn', task: 'abre el historial.', gesture: { kind: 'click', at: '.red-hist-btn' } },
+          one: { target: ['.red-hist', '.red-graph'], task: 'si quieres, carga los vecinos de otro nodo y míralo sumarse al historial.', gesture: null },
+          more: { target: '.red-hist', task: 'pasa el ratón por un paso del historial.', gesture: { kind: 'hover', at: '.red-hist li:first-child button' } },
         },
-        pulse: { watch: '.red-trail ol', also: '.red-trail' },
+        pulse: { watch: '.red-hist ol', also: '.red-hist' },
       },
     ],
   },
@@ -494,6 +597,7 @@ export const TUTORIALS = [
       },
       {
         target: '.tv-headwrap',
+        glow: '.tv-headwrap .tv-money',
         title: 'Lo esencial, arriba',
         body: 'Quién la convoca, cuánto vale y cuánto queda de plazo. El nombre del órgano abre su ficha; a la derecha, guardarla, verla en la red o abrir el anuncio original.',
         ack: 'Siguiente',
@@ -546,15 +650,17 @@ export const TUTORIALS = [
       {
         target: '.pf-kpis',
         title: 'Su actividad en cuatro cifras',
-        body: 'Contratos adjudicados, su importe, a cuántas empresas, y cuántas licitaciones tiene abiertas ahora.',
+        body: 'Importe adjudicado, contratos, a cuántas empresas, y cuántas licitaciones tiene abiertas ahora. Las dos primeras deciden cómo cuentan los gráficos de abajo.',
+        task: 'si quieres, pulsa «Contratos adjudicados» para contar por número.',
+        gesture: { kind: 'click', at: '.pf-kpis .pf-kpi-m[aria-pressed="false"]' },
         ack: 'Siguiente',
       },
       {
         target: '.pf-pair',
         title: 'A quién adjudica y qué compra',
-        body: 'Cada gráfico cambia entre importe y número de contratos. En el círculo, cada color es un sector: pulsa uno para ver sus grupos.',
-        task: 'si quieres, cambia «Qué compra» a «Nº contratos».',
-        gesture: { kind: 'click', at: '.pf-pair nav.seg[aria-label="Qué compra"] button:last-child' },
+        body: 'Sus empresas, de más a menos; en el círculo, cada color es un sector. Cuentan por importe o por número, según la cifra que elegiste arriba.',
+        task: 'si quieres, pulsa un sector del círculo para ver sus grupos.',
+        gesture: { kind: 'click', at: SECTOR },
         ack: 'Siguiente',
       },
       {
@@ -607,6 +713,8 @@ export const TUTORIALS = [
         target: '.pf-kpis',
         title: 'Su actividad en cuatro cifras',
         body: 'Contratos ganados, su importe, la tasa de éxito (de los contratos en los que ofertó, cuántos ganó) y cuántos órganos son sus clientes.',
+        task: 'si quieres, pulsa «Contratos» para que los gráficos cuenten por número.',
+        gesture: { kind: 'click', at: '.pf-kpis .pf-kpi-m[aria-pressed="false"]' },
         ack: 'Siguiente',
       },
       {
@@ -668,7 +776,7 @@ export function snapshot(c) {
     term: c?.term || '',
     savedCount: c?.savedCount || 0,
     filtersKey: key(c?.filters),
-    trail: document.querySelectorAll('.red-trail li').length,
+    trail: document.querySelectorAll('.red-hist li').length,
     redActive: exists('.red-active'),
   }
 }

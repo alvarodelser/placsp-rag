@@ -110,16 +110,21 @@ def draw(g: shape.Graph, s: dict) -> tuple[str, list[str]]:
             cid = _org(g, "authority", c)
             g.edge(cid, center, "PART_OF", via=c.get("via"))
             items.append(cid)
+        if s.get("same_entity"):
+            g.nodes[center]["public"] = True
         for co in s.get("same_entity") or []:
             cid = _org(g, "company", co)
+            g.nodes[cid]["public"] = True
             g.edge(cid, center, "SAME_ENTITY_AS", via=co.get("via"))
             items.append(cid)
     else:
         center = g.node("company", s["id"], name=s.get("name"), invente=reg.get("invente"),
-                        invente_type=reg.get("invente_type"))
+                        invente_type=reg.get("invente_type"),
+                        public=True if reg.get("invente") or s.get("same_entity") else None)
         items = []
         for a in s.get("same_entity") or []:
             aid = _org(g, "authority", a)
+            g.nodes[aid]["public"] = True
             g.edge(center, aid, "SAME_ENTITY_AS", via=a.get("via"))
             items.append(aid)
         for t in s.get("same_nif") or []:

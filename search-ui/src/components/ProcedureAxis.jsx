@@ -1,7 +1,7 @@
 /**
  * ProcedureAxis — Procedimiento facet laid out along a concurrence axis
- * (más concurrencia → más directo). On-axis groups render in order on a
- * gradient strip; off-axis groups (e.g. Otros) sit on a separate row below.
+ * (más concurrencia → más directo). On-axis groups render in order down a
+ * gradient bar, its two ends labelled; off-axis groups (e.g. Otros) sit on a separate row below.
  */
 import GroupCard from './GroupCard.jsx'
 
@@ -15,16 +15,13 @@ export default function ProcedureAxis({ groups, value = [], counts = {}, onChang
 
   return (
     <div className="pa-wrap">
-      <div className="pa-axis-hint">
-        <span>más concurrencia</span>
-        <span className="pa-axis-line" aria-hidden="true">◀──────────▶</span>
-        <span>más directo</span>
-      </div>
+      <span className="pa-end top">▲ más concurrencia</span>
       <div className="pa-strip">
         {onAxis.map((g) => (
           <Card key={g.key} group={g} value={value} counts={counts} onChange={onChange} />
         ))}
       </div>
+      <span className="pa-end bottom">▼ más directo</span>
       {offAxis.length > 0 && (
         <div className="pa-offaxis">
           {offAxis.map((g) => (

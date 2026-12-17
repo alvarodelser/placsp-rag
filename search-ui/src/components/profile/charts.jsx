@@ -1,7 +1,7 @@
 // search-ui/src/components/profile/charts.jsx — the profile pages' charts: a ranked list with bars (who it
 // awards to, whom it works for), share rows (how it awards) and the CPV sunburst (what it buys or sells).
 // Every one shows importe or número de contratos, as its card's switch says (`mode`: 'eur' | 'n').
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { money } from '../../format.js'
 import { cpvLabel } from '../tender/codes.jsx'
 import { profileHref } from './route.js'
@@ -73,87 +73,169 @@ function tint(hex, t) {   // toward white by t (0–1)
 
 export const sectorName = (code) => cpvLabel(String(code).padEnd(8, '0')) || `CPV ${code}`
 
-const C = 120
+// The rings: divisions (2 digits), groups (3), classes (4) and 5-digit codes. Only the 5-digit leaves carry a
+// size (`data.leaves`); each ring above sums its children, so a parent's arc is exactly its children's.
+const DIGITS = [2, 3, 4, 5]
+const C = 120, HOLE = 40, OUT = 118
+const TAU = 2 * Math.PI
+
+/** The tree of `leaves` by prefix, sized by `mode`, siblings largest first, laid out as a partition:
+ *  x0/x1 the share of the circle (0–1), depth 1–4. */
+function cpvTree(leaves, mode) {
+  const root = { code: '', depth: 0, n: 0, eur: 0, children: new Map() }
+  for (const l of leaves || []) {
+    let node = root
+    root.n += l.n; root.eur += l.eur
+    for (const [i, k] of DIGITS.entries()) {
+      const code = l.code.slice(0, k)
+      let c = node.children.get(code)
+      if (!c) node.children.set(code, (c = { code, depth: i + 1, n: 0, eur: 0, children: new Map(), parent: node }))
+      c.n += l.n; c.eur += l.eur
+      node = c
+    }
+  }
+  const all = []
+  const lay = (node, x0, x1) => {
+    node.x0 = x0; node.x1 = x1
+    all.push(node)
+    const kids = [...node.children.values()].filter((c) => c[mode] > 0)
+      .sort((a, b) => b[mode] - a[mode] || a.code.localeCompare(b.code))
+    node.kids = kids
+    const sum = kids.reduce((s, c) => s + c[mode], 0)
+    let a = x0
+    for (const c of kids) { const b = a + ((x1 - x0) * c[mode]) / sum; lay(c, a, b); a = b }
+  }
+  lay(root, 0, 1)
+  return { root, all, byCode: new Map(all.map((d) => [d.code, d])) }
+}
+
 const P = (r, a) => `${(C + r * Math.sin(a)).toFixed(2)} ${(C - r * Math.cos(a)).toFixed(2)}`
 function arc(r0, r1, a0, a1) {
-  const b = Math.min(a1, a0 + 2 * Math.PI - 1e-4)          // a full circle as an almost-full one
+  const b = Math.min(a1, a0 + TAU - 1e-4)          // a full circle as an almost-full one
   const l = b - a0 > Math.PI ? 1 : 0
   return `M ${P(r1, a0)} A ${r1} ${r1} 0 ${l} 1 ${P(r1, b)} L ${P(r0, b)} A ${r0} ${r0} 0 ${l} 0 ${P(r0, a0)} Z`
 }
+const clamp01 = (x) => Math.max(0, Math.min(1, x))
+const easeOut = (t) => 1 - Math.pow(1 - t, 3)
+
+/** The focus as a window {x0, x1, depth}, tweened when it changes (snappy, ~380 ms). */
+function useTweened(target) {
+  const [w, setW] = useState(target)
+  const cur = useRef(target)
+  useEffect(() => {
+    const from = cur.current
+    if (from.x0 === target.x0 && from.x1 === target.x1 && from.depth === target.depth) return
+    if (typeof requestAnimationFrame === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      cur.current = target; setW(target); return
+    }
+    let raf, t0
+    const step = (now) => {
+      t0 ??= now
+      const k = easeOut(Math.min(1, (now - t0) / 380))
+      const v = { x0: from.x0 + (target.x0 - from.x0) * k, x1: from.x1 + (target.x1 - from.x1) * k, depth: from.depth + (target.depth - from.depth) * k }
+      cur.current = v; setW(v)
+      if (k < 1) raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [target.x0, target.x1, target.depth])
+  return w
+}
 
 /**
- * The CPV sunburst: divisions inside, their groups outside, sized by `mode`. A contract with several CPVs
- * counts in each sector it touches, so the sectors share out the circle by their own sums, while the centre
- * shows the total that counts each contract once (`data.total`). Pointing at a sector names it in the
- * centre; clicking a division (here or in the legend) lists its groups. `note(d)`: an extra word per
- * division in the legend (the company's success there).
+ * The CPV sunburst: divisions inside, then groups, classes and 5-digit codes, sized by `mode`. Clicking a
+ * sector zooms into it (it becomes the centre, its descendants fill the rings); the centre, the trail above
+ * and Esc go back up. A contract with several CPVs counts in each code it touches, so the sectors may add
+ * up to more than the total in the centre, which counts each contract once (`data.total`). Colour names
+ * the division (`colors`), lighter outwards. `note(d)`: an extra word per division in the legend.
  */
 export function Sunburst({ data, mode, colors, totalLabel, note }) {
-  const [sel, setSel] = useState(null)
+  const [focusCode, setFocus] = useState('')
   const [hover, setHover] = useState(null)
-  const v = (x) => x[mode] || 0
-  // Largest first by what is shown; the colours stay with each sector (`colors`).
-  const divs = [...(data.divisions || [])].sort((a, b) => v(b) - v(a) || a.code.localeCompare(b.code))
-    .map((d) => ({ ...d, groups: [...d.groups].sort((a, b) => v(b) - v(a) || a.code.localeCompare(b.code)) }))
-  if (!divs.length) return <p className="muted small">Sin códigos CPV en sus contratos.</p>
-  const sum = divs.reduce((a, d) => a + v(d), 0) || 1
-  const arcs = []
-  let a = 0
-  for (const d of divs) {
-    const a1 = a + (v(d) / sum) * 2 * Math.PI
-    const color = colors[d.code] || OTHER
-    const dim = sel && sel !== d.code
-    const info = { code: d.code, name: sectorName(d.code), n: d.n, eur: d.eur }
-    arcs.push({ key: d.code, d: arc(52, 86, a, a1), fill: color, dim, info, div: d.code })
-    const gsum = d.groups.reduce((s, g) => s + v(g), 0) || 1
-    let b = a
-    d.groups.forEach((g, i) => {
-      const e = b + (v(g) / gsum) * (a1 - a)
-      arcs.push({ key: `${d.code}-${g.code}`, d: arc(88, 116, b, e), fill: tint(color, i % 2 ? 0.55 : 0.32), dim,
-        info: { code: g.code, name: sectorName(g.code), n: g.n, eur: g.eur }, div: d.code })
-      b = e
-    })
-    a = a1
+  // An older payload without leaves: its 3-digit groups stand in for them.
+  const leaves = data.leaves || (data.divisions || []).flatMap((d) => d.groups.map((g) => ({ ...g, code: g.code.padEnd(5, '0') })))
+  const tree = useMemo(() => cpvTree(leaves, mode), [data, mode])
+  const focus = tree.byCode.get(focusCode) || tree.root
+  const w = useTweened({ x0: focus.x0, x1: focus.x1, depth: focus.depth })
+  const divNote = useMemo(() => new Map((data.divisions || []).map((d) => [d.code, d])), [data.divisions])
+  if (!tree.root.kids.length) return <p className="muted small">Sin códigos CPV en sus contratos.</p>
+
+  const span = w.x1 - w.x0 || 1
+  const ringW = (OUT - HOLE) / Math.max(1, DIGITS.length - w.depth)
+  const colorOf = (d) => {
+    const base = colors[d.code.slice(0, 2)] || OTHER
+    if (d.depth <= 1) return base
+    const i = d.parent.kids.indexOf(d)
+    return tint(base, 0.14 * (d.depth - 1) + (i % 2 ? 0.26 : 0))   // siblings alternate, clearly
   }
-  const selD = sel && divs.find((d) => d.code === sel)
-  const centre = hover || (selD ? { name: sectorName(selD.code), n: selD.n, eur: selD.eur } : null)
-  const legend = selD
-    ? selD.groups.map((g) => ({ key: g.code, code: g.code, n: g.n, eur: g.eur, fill: tint(colors[selD.code] || OTHER, 0.32) }))
-    : divs.map((d) => ({ key: d.code, code: d.code, n: d.n, eur: d.eur, fill: colors[d.code] || OTHER, div: d }))
+  const arcs = []
+  for (const d of tree.all) {
+    if (!d.depth) continue
+    const r0 = HOLE + (d.depth - w.depth - 1) * ringW, r1 = r0 + ringW
+    if (r1 <= HOLE + 0.5) continue
+    const a0 = clamp01((d.x0 - w.x0) / span) * TAU, a1 = clamp01((d.x1 - w.x0) / span) * TAU
+    if (a1 - a0 < 0.002) continue
+    arcs.push({ d, path: arc(Math.max(HOLE, r0), r1 - 0.5, a0, a1) })
+  }
+  const hovered = hover && arcs.find((x) => x.d === hover)
+  const isRoot = focus === tree.root
+  const shown = hover || (isRoot ? null : focus)
+  const zoom = (d) => setFocus(d && d.kids?.length ? d.code : d?.code === focusCode ? (d.parent?.code ?? '') : focusCode)
+  const up = () => setFocus(focus.parent?.code ?? '')
+  const trail = []
+  for (let d = focus; d && d.depth; d = d.parent) trail.unshift(d)
+  const name = (d) => sectorName(d.code)
+
   return (
-    <div className="pf-sun">
-      <svg viewBox="0 0 240 240" role="img" aria-label={`Sectores CPV por ${mode === 'eur' ? 'importe' : 'número de contratos'}`}>
-        {arcs.map((x) => (
-          <path key={x.key} d={x.d} fill={x.fill} opacity={x.dim ? 0.25 : 1} stroke="#fff" strokeWidth="2"
-            onMouseEnter={() => setHover(x.info)} onMouseLeave={() => setHover(null)}
-            onClick={() => setSel(sel === x.div ? null : x.div)} style={{ cursor: 'pointer' }}>
-            <title>{`${x.info.code} · ${x.info.name}: ${nf(x.info.n)} contratos · ${money(x.info.eur) || '0 €'}`}</title>
-          </path>
-        ))}
-        <text x={C} y={centre ? 112 : 117} textAnchor="middle" className="pf-sun-big">
-          {fmtValue(mode, centre ? centre[mode] : data.total[mode], '')}
-        </text>
-        <text x={C} y={centre ? 128 : 134} textAnchor="middle" className="pf-sun-sub">
-          {centre ? (centre.name.length > 22 ? `${centre.name.slice(0, 21)}…` : centre.name) : totalLabel(mode)}
-        </text>
-        {centre && <text x={C} y={142} textAnchor="middle" className="pf-sun-sub">{mode === 'eur' ? `${nf(centre.n)} contratos` : eurShort(centre.eur)}</text>}
-      </svg>
+    <div className="pf-sun" onKeyDown={(e) => { if (e.key === 'Escape' && !isRoot) { e.stopPropagation(); up() } }}>
+      <div className="pf-sun-chart">
+        <svg viewBox="0 0 240 240" role="img" aria-label={`Sectores CPV por ${mode === 'eur' ? 'importe' : 'número de contratos'}`}>
+          {arcs.map(({ d, path }) => (
+            <path key={d.code} d={path} fill={colorOf(d)} stroke="#fff" strokeWidth="1"
+              onMouseEnter={() => setHover(d)} onMouseLeave={() => setHover(null)}
+              onClick={() => (d.kids.length ? setFocus(d.code) : null)} style={{ cursor: d.kids.length ? 'pointer' : 'default' }}>
+              <title>{`${d.code} · ${name(d)}: ${nf(d.n)} contratos · ${money(d.eur) || '0 €'}`}</title>
+            </path>
+          ))}
+          {hovered && <path d={hovered.path} fill="none" stroke="var(--ink)" strokeWidth="2" pointerEvents="none" />}
+          <circle cx={C} cy={C} r={HOLE - 1} className={isRoot ? 'pf-sun-hole' : 'pf-sun-hole back'}
+            onClick={isRoot ? undefined : up}>
+            {!isRoot && <title>Volver</title>}
+          </circle>
+          <foreignObject x={C - HOLE + 4} y={C - HOLE + 4} width={2 * (HOLE - 4)} height={2 * (HOLE - 4)} pointerEvents="none">
+            <div className="pf-sun-centre">
+              {!isRoot && !hover && <span className="pf-sun-up" aria-hidden="true">↑</span>}
+              <b>{fmtValue(mode, shown ? shown[mode] : data.total[mode], '')}</b>
+              <span>{shown ? `${shown.code} · ${name(shown)}` : totalLabel(mode)}</span>
+            </div>
+          </foreignObject>
+        </svg>
+      </div>
       <div className="pf-legend">
-        {selD && (
-          <button type="button" className="pf-leg on" onClick={() => setSel(null)}>
-            <i style={{ background: colors[selD.code] || OTHER }} /><span>← {selD.code} · {sectorName(selD.code)}</span>
-            <b>{fmtValue(mode, selD[mode])}</b>
+        <nav className="pf-sun-trail" aria-label="Nivel CPV">
+          <button type="button" className="linkish" disabled={isRoot} onClick={() => setFocus('')}>Todos</button>
+          {trail.map((d) => (
+            <span key={d.code}> › <button type="button" className="linkish" disabled={d === focus} onClick={() => setFocus(d.code)} title={name(d)}>{d.code}</button></span>
+          ))}
+        </nav>
+        {!isRoot && (
+          <button type="button" className="pf-leg on" onClick={up}>
+            <i style={{ background: colorOf(focus) }} /><span title={name(focus)}>← {focus.code} · {name(focus)}</span>
+            <b>{fmtValue(mode, focus[mode])}</b>
           </button>
         )}
         <div className="pf-legend-list">
-          {legend.map((l) => (
-            <button key={l.key} type="button" className="pf-leg" onClick={() => l.div && setSel(l.code)}
-              onMouseEnter={() => setHover({ code: l.code, name: sectorName(l.code), n: l.n, eur: l.eur })} onMouseLeave={() => setHover(null)}
-              aria-label={`${sectorName(l.code)}: ${fmtValue(mode, l[mode])}`}>
-              <i style={{ background: l.fill }} /><span title={sectorName(l.code)}>{l.code} · {sectorName(l.code)}</span>
-              <b>{fmtValue(mode, l[mode])}{l.div && note?.(l.div) && <small> · {note(l.div)}</small>}</b>
-            </button>
-          ))}
+          {focus.kids.map((d) => {
+            const extra = d.depth === 1 && divNote.get(d.code) ? note?.(divNote.get(d.code)) : null
+            return (
+              <button key={d.code} type="button" className={`pf-leg${hover === d ? ' on' : ''}`} onClick={() => zoom(d)}
+                onMouseEnter={() => setHover(d)} onMouseLeave={() => setHover(null)}
+                aria-label={`${name(d)}: ${fmtValue(mode, d[mode])}`}>
+                <i style={{ background: colorOf(d) }} /><span title={name(d)}>{d.code} · {name(d)}</span>
+                <b>{fmtValue(mode, d[mode])}{extra && <small> · {extra}</small>}</b>
+              </button>
+            )
+          })}
         </div>
       </div>
     </div>

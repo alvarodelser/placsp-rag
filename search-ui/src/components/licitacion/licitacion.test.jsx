@@ -11,9 +11,10 @@ const SID = 'https://contrataciondelestado.es/sindicacion/1'
 const DATA = {
   doc: { _id: 'u1', syndication_id: SID, title: 'Limpieza de colegios', contracting_authority: 'Ayto. Soria',
     contracting_authority_id: 'A1', budget_amount: 120000, status_label: 'EN PLAZO', content: 'Servicio de limpieza.',
-    document_urls: ['https://x/pliego.pdf'], status_history: [{ code: 'PUB', date: '2026-11-01' }, { code: 'EV', date: '2026-12-01' }],
+    document_urls: ['https://x/pliego.pdf', 'https://x/anexo.docx'], status_history: [{ code: 'PUB', date: '2026-11-01' }, { code: 'EV', date: '2026-12-01' }],
     cpv: ['90910000'], source_url: 'https://placsp/1' },
-  pliego: { criterios_adjudicacion: [{ nombre: 'Precio', ponderacion: 60 }, { nombre: 'Memoria', ponderacion: 40 }],
+  pliego: { criterios_adjudicacion: [{ nombre: 'Precio', ponderacion: 60, tipo: 'Evaluable mediante fórmulas' },
+    { nombre: 'Memoria', ponderacion: 40 }],
     pdf_links: [{ url: 'https://x/pliego.pdf', nombre: 'Pliego de cláusulas administrativas (PCAP): pliego.pdf' }] },
   award: { n_bidders: 3, lots: [{ key: 'k:1', winners: [{ nif: 'B123', name: 'Limpiezas SL', amount: 100000 }], n_bids: 3 }] },
   pilot: { id: SID, documents: 4 },
@@ -54,6 +55,7 @@ describe('LicitacionPage', () => {
   })
 
   it('reads like the pilot: head, then tabs, with everything stored', async () => {
+    window.location.hash = '#/licitacion/u1'
     render(<LicitacionPage id={SID} />)
     expect(await screen.findByRole('heading', { name: 'Limpieza de colegios' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Ayto. Soria' })).toHaveAttribute('href', '#/organo/A1')
@@ -69,13 +71,21 @@ describe('LicitacionPage', () => {
     // nothing that needs the documents read by AI
     expect(screen.queryByText(/Análisis de los documentos/)).toBeNull()
     expect(screen.queryByRole('tab', { name: /Preguntar/ })).toBeNull()
-    // Lotes: the pliego's criteria
+    // Lotes: the pliego's criteria and their weights; no formulas or calculator here
     fireEvent.click(screen.getByRole('tab', { name: /Lotes/ }))
     expect(screen.getByText('Precio')).toBeInTheDocument()
-    // Documentos: the same URL once
+    expect(screen.getByRole('img', { name: 'Peso de cada criterio' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ver fórmula|Calcular una puntuación/ })).toBeNull()
+    // Documentos: the same URL once, the first one shown beside the list as published
     fireEvent.click(screen.getByRole('tab', { name: /Documentos/ }))
-    expect(screen.getAllByRole('link', { name: /Pliego|pliego/ })).toHaveLength(1)
-    expect(screen.getByText('PCAP')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /pliego|anexo/ })).toHaveLength(2)
+    expect(screen.getAllByText('PCAP').length).toBeGreaterThan(0)
+    expect(document.querySelector('iframe.op-frame')).toHaveAttribute('src', 'https://x/pliego.pdf')
+    expect(screen.getByRole('link', { name: /Abrir en la Plataforma/ })).toHaveAttribute('href', 'https://x/pliego.pdf')
+    // another picked: a .docx cannot be framed, so it is offered from the Plataforma; and it is in the address
+    fireEvent.click(screen.getByRole('button', { name: 'anexo.docx' }))
+    expect(screen.getByText(/no se puede mostrar en el navegador/)).toBeInTheDocument()
+    expect(window.location.hash).toMatch(/tab=documentos&doc=2$/)
     // Similares
     fireEvent.click(screen.getByRole('tab', { name: 'Similares' }))
     expect(await screen.findByText('Limpieza de piscinas')).toBeInTheDocument()

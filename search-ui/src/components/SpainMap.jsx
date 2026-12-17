@@ -7,18 +7,27 @@ import { X } from '../icons.js'
 
 const W = 460, H = 360
 const PAD = 8 // keeps the Ceuta/Melilla dots inside the viewBox
-// Canary Islands are drawn at mainland scale in an inset in the empty sea
-// south of Valencia/Murcia, not at their real position off Morocco.
-const INSET = { x0: 282, y0: 282, x1: W - 4, y1: H - 4 }
+// Canary Islands are drawn in an inset in the bottom-left corner (the Atlantic
+// side, off Huelva, as on Spanish maps), not at their real position off
+// Morocco. The corner is narrower than the islands at mainland scale, so they
+// are scaled down to fit.
+const INSET = { x0: 4, y0: 298, x1: 104, y1: H - 4 }
+const INSET_PAD = 5
 const DOT_R = 6
 
 const isCanary = (f) => f.id.startsWith('ES7')
 const isCity = (f) => f.id.startsWith('ES63') || f.id.startsWith('ES64') // Ceuta, Melilla
 
-function shade(n, max) {
-  if (!n) return 'var(--bg)'
+// Two ramps with matching lightness steps: blue for the map, orange for the
+// selected regions. Selection changes the hue only, so a region's shade still
+// reads as its count whether or not it is selected.
+const RAMP = ['#eef2f7', '#cfe0f3', '#9cc1e8', '#5b94d6', '#2f6fc0']
+const RAMP_SEL = ['#fdf0e1', '#fbd7ab', '#f5ae63', '#e3812a', '#bf5d0c']
+
+function shade(n, max, sel) {
+  if (!n) return sel ? '#fbe3c6' : 'var(--bg)'
   const t = Math.min(1, Math.log(n + 1) / Math.log(max + 1))
-  const steps = ['#eef2f7', '#cfe0f3', '#9cc1e8', '#5b94d6', '#2f6fc0']
+  const steps = sel ? RAMP_SEL : RAMP
   return steps[Math.min(steps.length - 1, Math.floor(t * steps.length))]
 }
 
@@ -39,13 +48,10 @@ export default function SpainMap({ value, counts, onChange }) {
     const canary = { type: 'FeatureCollection', features: fc.features.filter(isCanary) }
     const mainProj = geoMercator().fitExtent([[PAD, PAD], [W - PAD, H - PAD]], mainland)
 
-    // Same scale as the mainland, translated so the islands sit centred in the inset
-    const canProj = geoMercator().scale(mainProj.scale()).translate([0, 0])
-    const [[bx0, by0], [bx1, by1]] = geoPath(canProj).bounds(canary)
-    canProj.translate([
-      (INSET.x0 + INSET.x1) / 2 - (bx0 + bx1) / 2,
-      (INSET.y0 + INSET.y1) / 2 - (by0 + by1) / 2,
-    ])
+    const canProj = geoMercator().fitExtent(
+      [[INSET.x0 + INSET_PAD, INSET.y0 + INSET_PAD], [INSET.x1 - INSET_PAD, INSET.y1 - INSET_PAD]],
+      canary,
+    )
 
     const mainPath = geoPath(mainProj)
     const canPath = geoPath(canProj)
@@ -77,7 +83,8 @@ export default function SpainMap({ value, counts, onChange }) {
           width={INSET.x1 - INSET.x0} height={INSET.y1 - INSET.y0}
           rx={6}
         />
-        {fc.features.map((f) => {
+        {/* Selected regions are drawn last so their outline is not hidden under a neighbour's */}
+        {[...fc.features].sort((a, b) => value.includes(a.id) - value.includes(b.id)).map((f) => {
           const n = byLevel[f.id]
           const c = centroids[f.id]
           const label = fmtCount(n)
@@ -86,13 +93,13 @@ export default function SpainMap({ value, counts, onChange }) {
           if (!city && !d) return null
           if (city && !c) return null
           const regionProps = {
-            className: `sm-region${city ? ' sm-city' : ''}${value.includes(f.id) ? ' sel' : ''}`,
-            fill: shade(n, max),
+            className: `sm-region${city ? ' sm-city' : ''}`,
+            fill: shade(n, max, value.includes(f.id)),
             onClick: () => toggle(f.id),
           }
           const title = <title>{f.properties.name} · {n || 0} contratos</title>
           return (
-            <g key={f.id}>
+            <g key={f.id} className={`sm-g${value.includes(f.id) ? ' sel' : ''}`}>
               {city
                 ? <circle cx={c[0]} cy={c[1]} r={DOT_R} {...regionProps}>{title}</circle>
                 : <path d={d} {...regionProps}>{title}</path>}

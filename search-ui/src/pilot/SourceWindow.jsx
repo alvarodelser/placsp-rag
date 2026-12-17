@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { getDocument } from './pilotApi.js'
 import { roleEs } from './labels.js'
-import OriginalPane from './OriginalPane.jsx'
+import OriginalPane from '../components/tender/OriginalPane.jsx'
 import { X, ArrowRight } from '../icons.js'
 import { ExtLink, Loading, SourceRef, Tabs } from './ui.jsx'
 import { go } from './route.js'

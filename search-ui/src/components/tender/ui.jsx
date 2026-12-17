@@ -2,6 +2,7 @@
 // document pilot and on the licitación page: loading and errors, cards, label/value facts, tabs, the
 // segmented control, links out, the timeline, requirement groups, a document card and a list item.
 // Styles in ./tender.css, under .pilot or .tsheet.
+import { useLayoutEffect, useRef, useState } from 'react'
 import { LoaderCircle, ArrowUpRight } from '../../icons.js'
 
 export function Loading({ size = 22 }) {
@@ -31,14 +32,36 @@ export function Facts({ rows }) {
 
 // Underlined tabs: `items` is [key, label]; anything after them (a link out) goes in `extra`.
 export function Tabs({ items, value, onChange, extra, className = '' }) {
+  // The underline is one bar that slides to the tab picked (springy, see .tabs-ink in tender.css).
+  const nav = useRef(null)
+  const [ink, setInk] = useState(null)
+  useLayoutEffect(() => {
+    const on = nav.current?.querySelector('button.on')
+    const place = () => on && setInk({ left: on.offsetLeft, width: on.offsetWidth })
+    place()
+    if (!on || typeof ResizeObserver !== 'function') return undefined
+    const ro = new ResizeObserver(place)
+    ro.observe(nav.current)
+    return () => ro.disconnect()
+  }, [value, items.length])
   return (
-    <nav className={`tabs ${className}`} role="tablist">
+    <nav ref={nav} className={`tabs ${className}`} role="tablist">
       {items.map(([k, label]) => (
         <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}</button>
       ))}
       {extra && <span className="tabs-extra">{extra}</span>}
+      {ink && <i className="tabs-ink" aria-hidden="true" style={{ transform: `translateX(${ink.left}px)`, width: ink.width }} />}
     </nav>
   )
+}
+
+// What a tab shows: it slides in from the side of the tab picked, over the one before. `order` is the tabs' keys.
+export function TabPanel({ tab, order, children }) {
+  const prev = useRef(tab)
+  const dir = order.indexOf(tab) < order.indexOf(prev.current) ? 'from-left' : 'from-right'
+  const shownDir = useRef(null)
+  if (prev.current !== tab) { shownDir.current = dir; prev.current = tab }
+  return <div key={tab} role="tabpanel" className={`tab-panel ${shownDir.current || ''}`}>{children}</div>
 }
 
 // Pick one of a few: `items` is [key, label, title?].
@@ -86,10 +109,11 @@ export function ReqGroups({ title, groups }) {
 }
 
 // A document as one card: its number, a line of tags and dates, its name, a summary, its links.
-// Anywhere on the card opens it (`onOpen`); links and buttons inside keep their own action.
-export function DocCard({ seq, meta, title, summary, links, onOpen }) {
+// Anywhere on the card opens it (`onOpen`); links and buttons inside keep their own action. `on`: the
+// one shown beside the list.
+export function DocCard({ seq, meta, title, summary, links, onOpen, on = false }) {
   return (
-    <li className={`tv-card doc${onOpen ? ' is-link' : ''}`} tabIndex={onOpen ? 0 : undefined}
+    <li className={`tv-card doc${onOpen ? ' is-link' : ''}${on ? ' on' : ''}`} tabIndex={onOpen ? 0 : undefined} aria-current={on || undefined}
       onClick={onOpen ? (e) => { if (!e.target.closest('a, button')) onOpen() } : undefined}
       onKeyDown={onOpen ? (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() } : undefined}>
       <div className="doc-seq">{seq}</div>

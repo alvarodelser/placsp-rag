@@ -11,10 +11,11 @@ export const KIND = {
   lot: { es: 'Lote', plural: 'Lotes', color: '#c3cad5', shape: 'diamond' },
 }
 
-// Links carry no colour, and all look alike: one light grey line, the same weight. Only what was not won
-// (a bid that lost, was excluded or has no known outcome; in the organizations view a pair that never won a
-// contract) is dashed. The organizations view's DEALT link is thicker the more contracts the pair shares. A
-// "+N" cluster hangs from its node by a dotted line.
+// Links carry no colour, and all look alike: one light grey line, the same weight, whatever they join. Only a
+// bid (one that lost, was excluded or has no known outcome; in the organizations view a pair that never won a
+// contract) is dashed. What a link is, the pointer tells (relLabel). The organizations view's DEALT link is
+// thicker the more contracts the pair shares; «depende de» keeps an arrow towards the parent. A "+N" cluster
+// hangs from its node by a dotted line.
 const LIGHT = '#cbd5e1', W = 1.4
 const DASH = [5, 4]
 export const OUTCOME = {
@@ -23,18 +24,40 @@ export const OUTCOME = {
   excluded: { es: 'Excluida', color: LIGHT, width: W, dash: DASH },
   unknown: { es: 'Resultado desconocido', color: LIGHT, width: W, dash: DASH },
 }
-export const LINK = { color: LIGHT, width: W }   // tendered, has-lot
-// The public registers' links (the «Estructura» view): what ties organizations, not contracts. Darker than a
-// contract's link so they read as structure: «depende de» solid with an arrow towards the parent, «es la
-// misma entidad» (an empresa that is also an órgano) and «mismo NIF» dotted.
-const STRUCT = '#64748b'
+// A public body that both buys and sells: the empresa a bluer green, the órgano a greener blue.
+export const PUBLIC = { company: '#0d9488', authority: '#0284c7' }
+export const nodeColor = (n) => (n?.public && PUBLIC[n.kind]) || KIND[n?.kind]?.color
+
+export const LINK = { color: LIGHT, width: W }   // tendered, has-lot, and the registers' links
+// The public registers' links, in the «Todo» view: drawn as any other link (ORG_LINKS for the others).
 export const STRUCTURE = {
-  PART_OF: { es: 'Depende de', color: STRUCT, width: 1.8, arrow: true },
-  SAME_ENTITY_AS: { es: 'Es la misma entidad', color: STRUCT, width: 1.8, dash: [2, 3] },
-  SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: STRUCT, width: 1.4, dash: [1, 2.5] },
+  PART_OF: { es: 'Depende de', color: LIGHT, width: W, arrow: true },
+  SAME_ENTITY_AS: { es: 'Es la misma entidad', color: LIGHT, width: W },
+  SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: LIGHT, width: W },
 }
 export const dealtWidth = (contracts) => Math.min(7, W + 0.8 * Math.log2(1 + (contracts || 1)))
-export function linkStyle(e) {
+
+// The organizations' views («Organizaciones», «Estructura») have a vocabulary of their own: what two
+// organizations did together is the light grey line, thicker the more contracts (dashed: they only bid);
+// what ties them in the registers is slate: «depende de» with an arrow to the parent, «es la misma entidad» a
+// double line (=), «mismo NIF» a double dotted one; rivals in the same lots, dashed as any bid.
+const SLATE = '#64748b'
+export const ORG_LINKS = {
+  DEALT: { es: 'Contrataron (grosor: nº de contratos)', color: LIGHT, width: W + 1.2 },
+  BID: { es: 'Solo licitó, sin ganar', color: LIGHT, width: W, dash: DASH },
+  PART_OF: { es: 'Depende de (flecha al superior)', color: SLATE, width: 1.6, arrow: true },
+  SAME_ENTITY_AS: { es: 'Es la misma entidad', color: SLATE, width: 1.1, double: true },
+  SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: SLATE, width: 1.1, double: true, dash: [2, 2] },
+}
+// Which links each view's legend lists, in order.
+export const VIEW_LINKS = { orgs: ['DEALT', 'BID', 'SAME_ENTITY_AS'], structure: ['PART_OF', 'SAME_ENTITY_AS', 'SAME_NIF_AS'] }
+
+export function linkStyle(e, view) {
+  if (view === 'orgs' || view === 'structure') {
+    if (e.rel === 'DEALT') return e.won > 0 ? { color: LIGHT, width: dealtWidth(e.contracts) } : { color: LIGHT, width: dealtWidth(e.contracts), dash: DASH }
+    if (ORG_LINKS[e.rel]) return ORG_LINKS[e.rel]
+    if (e.rel === 'RIVAL') return ORG_LINKS.BID
+  }
   if (e.rel === 'PARTICIPATED') return OUTCOME[e.outcome] || OUTCOME.unknown
   if (e.rel === 'DEALT') return e.won > 0 ? { color: LIGHT, width: dealtWidth(e.contracts) } : { color: LIGHT, width: dealtWidth(e.contracts), dash: DASH }
   if (e.rel === 'MORE') return { color: LIGHT, width: W, dash: [1.5, 3] }
@@ -124,6 +147,18 @@ export function edgeText(e, from) {
   return `${o.es}${lots}${rank}`
 }
 
+// What a link is, for the pointer: its kind, then what edgeText says of it from its source.
+const REL = { TENDERED: 'Licitó', HAS_LOT: 'Lote', PARTICIPATED: 'Licitación', DEALT: 'Contratos entre ambos',
+  PART_OF: 'Depende de', SAME_ENTITY_AS: 'Es la misma entidad', SAME_NIF_AS: 'Mismo NIF', RIVAL: 'Compitieron en los mismos lotes' }
+export function relLabel(e) {
+  if (!e || e.rel === 'MORE') return null
+  if (e.rel === 'PARTICIPATED') return edgeText(e, e.src)
+  if (e.rel === 'DEALT') return `${REL.DEALT} · ${edgeText(e, e.src)}`
+  if (e.rel === 'SAME_ENTITY_AS') return 'Es la misma entidad: compra como órgano y gana como empresa'
+  if (e.rel === 'PART_OF') return 'Depende de (la flecha apunta al superior)'
+  return REL[e.rel] || e.rel
+}
+
 // One line about a node: what it is and what makes it worth a look.
 export function nodeSummary(n, graph) {
   const k = KIND[n.kind]?.es || n.kind
@@ -163,7 +198,7 @@ export const itemKind = (kind, view) => (kind === 'contract' ? 'contract' : view
 // What a page lists, in the server's order.
 export function pageItems(d, of) {
   if (of === 'org' && d?.items) { const byId = Object.fromEntries((d.nodes || []).map((n) => [n.id, n])); return d.items.map((id) => byId[id]).filter(Boolean) }
-  return (d?.nodes || []).filter((n) => n.id !== d.center && (of === 'org' ? n.kind === 'authority' || n.kind === 'company' : n.kind === of))
+  return (d?.nodes || []).filter((n) => n.id !== d.center && !n.twin_only && (of === 'org' ? n.kind === 'authority' || n.kind === 'company' : n.kind === of))
 }
 // One item of a page with what hangs from it: its links and the nodes at their other ends.
 export function itemPart(d, id) {

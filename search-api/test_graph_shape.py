@@ -123,6 +123,25 @@ def test_winners_only_keeps_the_centre_and_counts_who_is_hidden():
     assert n["contract:c"]["n_hidden_bidders"] == 0
 
 
+def test_around_a_company_only_the_winners_of_its_lots():
+    # m: many lots; B bid on m:1 (lost to A) and won m:2 with E; C and D won other lots it had no part in.
+    # s: one lot, B bid without naming it; F won it. u: lots, B bid without naming one: no winner drawn.
+    rows = [row("m", "A", "m:1", "won"), row("m", "B", "m:1", "lost"), row("m", "B", "m:2", "won"), row("m", "E", "m:2", "won"),
+            row("m", "C", "m:3", "won"), row("m", "D", "m:4", "won"),
+            row("s", "B", None, "lost"), row("s", "F", "s:1", "won"),
+            row("u", "B", None, "lost"), row("u", "G", "u:1", "won"), row("u", "H", "u:2", "won")]
+    kept = shape.keep_participants(rows, "winners", keep="B")
+    assert {(r["sid"], r["nif"]) for r in kept} == {("m", "A"), ("m", "B"), ("m", "E"), ("s", "B"), ("s", "F"), ("u", "B")}
+    g = shape.Graph()
+    for sid in ("m", "s", "u"):
+        g.node("contract", sid)
+    shape.mark_bidders(g, ["m", "s", "u"], rows, kept)
+    assert (g.nodes["contract:m"]["n_bidders"], g.nodes["contract:m"]["n_hidden_bidders"]) == (5, 2)
+    assert g.nodes["contract:u"]["n_hidden_bidders"] == 2
+    # around an authority (no centre company), every winner as before
+    assert {r["nif"] for r in shape.keep_participants(rows, "winners")} == {"A", "B", "E", "C", "D", "F", "G", "H"}
+
+
 class _Date:
     def iso_format(self):
         return "2025-03-01"
@@ -170,3 +189,20 @@ def test_contract_details_lots_winners_and_bidders():
     assert [lo["key"] for lo in d["lots"]] == ["c2:1", "c2:2"]
     assert d["cpv"] == ["45000000", "77310000"] and d["awarded"] == 30.0 and d["n_bidders"] == 2
     assert shape.contract_details(ct, None, [], [], [])["authority"] is None
+
+
+def test_add_twins_marks_public_and_brings_the_other_side():
+    g = shape.Graph()
+    g.node("company", "A1", name="TRAGSA")
+    g.node("authority", "X9", name="Ayuntamiento")
+    shape.add_twins(g, [
+        {"nif": "A1", "co_name": "TRAGSA", "is_ute": False, "au_id": "AU1", "au_name": "Órgano de Tragsa"},
+        {"nif": "P1", "co_name": "Empresa municipal", "is_ute": False, "au_id": "X9", "au_name": "Ayuntamiento"},
+        {"nif": "A2", "co_name": "Pública sin órgano", "is_ute": False, "au_id": None},
+    ])
+    n = g.nodes
+    assert n["company:A1"]["public"] and n["authority:AU1"]["public"] and n["authority:X9"]["public"]
+    assert n["authority:AU1"].get("twin_only") and n["company:P1"].get("twin_only") and n["company:A2"].get("twin_only")
+    assert not n["company:A1"].get("twin_only") and not n["authority:X9"].get("twin_only")
+    assert ("company:A1", "authority:AU1", "SAME_ENTITY_AS") in g.edges
+    assert ("company:P1", "authority:X9", "SAME_ENTITY_AS") in g.edges

@@ -89,12 +89,11 @@ export default function App() {
   // seen, hidden on the other pages, so its graph is still there when the reader comes back; the contract
   // results stay too, hidden while the network is open.
   const red = isRed(hash)
-  const [orgScope, setOrgScope] = useState('all')
+  const [orgScope, setOrgScope] = useState('company')
   const [seenRed, setSeenRed] = useState(red)
   const lastRed = useRef('#/red')
   const pickRef = useRef(null)
   const [toolsEl, setToolsEl] = useState(null)
-  const [trailEl, setTrailEl] = useState(null)
   useEffect(() => { if (red) { lastRed.current = hash; setSeenRed(true) } }, [hash, red])
   function changeScope(k) {
     if (k === 'contract') { if (red) goSearch(); return }
@@ -213,7 +212,7 @@ export default function App() {
   const page = isPilot(hash) ? 'pilot' : isAccount(hash) ? 'account' : 'search'
   const network = seenRed && (
     <div hidden={!red || page !== 'search'}>
-      <RedApp host={{ active: red && page === 'search', toolsEl, trailEl, pickRef, showTenders }} />
+      <RedApp host={{ active: red && page === 'search', toolsEl, pickRef, showTenders }} />
     </div>
   )
   if (page === 'pilot') return <><PilotApp />{network}</>
@@ -246,11 +245,7 @@ export default function App() {
   return (
     <>
       <>
-      <AppHeader page={red ? 'red' : 'search'} onNav={(k) => {
-        if (k === 'search') { goSearch(); return }
-        if (k === 'red') { window.location.hash = lastRed.current; return }
-        return false
-      }}>
+      <AppHeader onNav={() => { goSearch() }}>
           <SearchBar scope={red ? orgScope : 'contract'} onScope={changeScope}
             value={term.text} onSearch={searchFor} busy={state.status === 'loading'} suggestions={suggestions}
             onPick={(o) => pickRef.current?.(o)}>
@@ -272,7 +267,6 @@ export default function App() {
               <BellPlus size={18} /> <span className="filtros-txt">Guardar búsqueda</span>
             </button>}
           </SearchBar>
-          <div ref={setTrailEl} />
       </AppHeader>
 
       <main hidden={red}>

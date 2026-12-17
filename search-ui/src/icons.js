@@ -11,9 +11,10 @@ export {
   Trophy,
   // Layout
   Funnel, ArrowUpNarrowWide,
-  Bookmark, User, LogOut, Inbox, Network, Mail, Lock, Eye, EyeOff, UserPlus,
+  // Waypoints is the Red's mark, everywhere it is linked or named
+  Bookmark, User, LogOut, Inbox, Waypoints, FlaskConical, Mail, Lock, Eye, EyeOff, UserPlus,
   // Inline marks (replace emoji and arrow glyphs)
-  Check, ChevronLeft, Plus,
+  Check, ChevronLeft, ChevronUp, Plus,
   // User space
   Bell, BellOff, BellPlus, KeyRound, Trash2, Download, Send, Pencil, Clock, ShieldCheck, ExternalLink, UserRound, Monitor,
   History, House, Sparkles, ListFilterPlus, Braces, ArrowRight, ArrowLeft, ArrowUpRight, Maximize2,

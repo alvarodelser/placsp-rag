@@ -173,7 +173,7 @@ app.add_middleware(
     CORSMiddleware, allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["*"],
-    expose_headers=["X-Email-Sample", "X-Email-Subject"],
+    expose_headers=["X-Email-Sample", "X-Email-Subject", "X-Email-Total", "X-Email-Since"],
 )
 app.include_router(graph_router)
 app.include_router(pilot_router)  # document pilot, read-only, separate namespace
@@ -767,12 +767,13 @@ def facets_procedure(flat: dict = Depends(flat_filters)):
 
 @app.get("/api/facets/updated")
 def facets_updated(flat: dict = Depends(flat_filters)):
-    """How many documents each freshness preset keeps (counts of updated >= cutoff), with the
-    rest of the condición applied. `updated_from` itself is ignored: this is its own tab."""
+    """How many documents each freshness limit of 1 to 24 months keeps (counts of updated >= cutoff),
+    with the rest of the condición applied: the presets read them, and their differences draw the
+    tab's monthly plot. `updated_from` itself is ignored: this is its own tab."""
     from datetime import date
     base = {**flat, "updated_from": None}
     today = date.today()
-    cutoffs = {f"m{n}": _months_ago(today, n).isoformat() for n in UPDATED_PRESETS}
+    cutoffs = {f"m{n}": _months_ago(today, n).isoformat() for n in range(1, UPDATED_SPAN + 1)}
     fields = [fac.agg_total(CLASS, filt.build_where(**base), alias="all")]
     fields += [fac.agg_total(CLASS, filt.build_where(**{**base, "updated_from": d}), alias=a)
                for a, d in cutoffs.items()]
@@ -781,7 +782,7 @@ def facets_updated(flat: dict = Depends(flat_filters)):
     return {"all": count("all"), "months": {a[1:]: count(a) for a in cutoffs}}
 
 
-UPDATED_PRESETS = (1, 4, 12, 24)
+UPDATED_SPAN = 24   # months the Última actualización plot covers; the presets (1, 4, 12, 24) fall inside
 
 
 def _months_ago(d, n: int):
@@ -1290,14 +1291,15 @@ def send_my_search(search_id: int, current: dict = Depends(auth.get_current_user
 
 
 @app.get("/api/users/me/searches/{search_id}/email", response_class=HTMLResponse)
-def email_preview(search_id: int, current: dict = Depends(auth.get_current_user)):
-    """The digest email as it would look now (results already sent included, so it is never
-    empty for lack of history). Nothing is sent or recorded."""
+def email_preview(search_id: int, only_new: bool = False, current: dict = Depends(auth.get_current_user)):
+    """The digest email as it would look now. By default results already sent are included, so it is
+    never empty for lack of history; only_new shows the next email as it would go. Nothing is sent or
+    recorded. The headers carry its subject and how many results it finds, and since when."""
     conn = _users_conn()
     try:
         sub = _own_search(conn, current["user_id"], search_id)
         now = datetime.now(timezone.utc)
-        found = digest.collect(conn, sub, run_saved_search, now, include_sent=True)
+        found = digest.collect(conn, sub, run_saved_search, now, include_sent=not only_new)
     finally:
         conn.close()
     app_url = os.getenv("APP_URL", "")
@@ -1306,8 +1308,12 @@ def email_preview(search_id: int, current: dict = Depends(auth.get_current_user)
         prefs = users.get_email_prefs(conn, current["user_id"])
     finally:
         conn.close()
-    _, _, html_doc = digest.render(sub, found, app_url, os.getenv("PUBLIC_API_URL", "") or app_url, now, prefs)
-    return HTMLResponse(html_doc)
+    subject, _, html_doc = digest.render(sub, found, app_url, os.getenv("PUBLIC_API_URL", "") or app_url, now, prefs)
+    since = found.get("since")
+    return HTMLResponse(html_doc, headers={
+        "Cache-Control": "no-store", "X-Email-Subject": quote(subject),
+        "X-Email-Total": str(found.get("total", 0)),
+        "X-Email-Since": since.isoformat() if hasattr(since, "isoformat") else str(since or "")})
 
 
 def _unsub_page(title: str, body: str, form: str = "") -> HTMLResponse:
@@ -1460,7 +1466,7 @@ def preview_my_email(kind: str = Query("search", pattern="^(search|saved)$"), pr
         p = users.get_email_prefs(conn, uid)
         if prefs:
             try:
-                p = {**p, **users.check_email_prefs(json.loads(prefs))}
+                p = users.merge_email_prefs(p, users.check_email_prefs(json.loads(prefs)))
             except (ValueError, TypeError) as e:
                 raise HTTPException(422, str(e))
         sample = True

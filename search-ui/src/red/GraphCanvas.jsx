@@ -5,8 +5,10 @@
 // together (an authority's contract, a contract's lot) a thin light line; in the organizations view one DEALT
 // link per authority and company, thicker the more contracts. What a page left out is a "+N" capsule (kind
 // "more") at the end of its node's dial: opening it brings the next items onto the same dial, in order.
-// Contracts carry no name on the map, only their expediente number when pointed at or selected;
-// organizations' names are a budget for the screen.
+// Names (names.js, by rules): what was expanded (the history) keeps its name on the map whatever else is
+// there, a little bolder: those are the landmarks. The rest share a budget for the screen, in order of
+// importance: what is selected or pointed at, its neighbours, then the most connected organizations and, close
+// up, the largest contracts. A contract is named by a short title, with its expediente below it close up.
 // Layout (`arrange`): the node expanded (`layout.center`) gets a dial. Its items sit on it in the server's
 // order (`layout.items`: most recent, largest… first), clockwise from 12 o'clock — the whole circle for the
 // first node, half a circle facing away from the rest of the network after that, the node stepping out to
@@ -20,13 +22,15 @@
 // along, its other neighbours a little, on springs; an expanded node stays), drag the
 // background to pan, wheel to zoom; click a DEALT link to choose it. Keyboard (the canvas takes focus):
 // arrows go through the nodes, Enter loads the selected one's neighbours (or opens a "+N"), Esc lets go,
-// +/− zoom, 0 fits. `popup` is drawn beside what is selected and follows it (the page's detail card, which
-// says the same in buttons and links, for screen readers). `api` (a ref) gets {focus(id), hint(id)}: centre
+// +/− zoom, 0 fits. `popup` (the page's detail card, which says the same in buttons and links, for screen
+// readers) docks in the corner of the canvas that hides least of the network, never on what is selected; what
+// ties them is no line but the node's ring, a ping when it is chosen, again when the pointer enters the card
+// (which then lights the node as pointing at it would), and a marker on the canvas's edge when it is off screen. `api` (a ref) gets {focus(id), hint(id)}: centre
 // the camera on a node, or point it out.
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { forceSimulation, forceCollide, forceX, forceY } from 'd3-force'
-import { shortOrg } from '../pilot/labels.js'
-import { KIND, linkStyle, pairKey } from './model.js'
+import { shortContract, shortOrg } from '../names.js'
+import { KIND, linkStyle, nodeColor, pairKey, relLabel } from './model.js'
 import { EXIT, MOVE, clamp01, clockDelay, easeOut, fade, growth, hoverValue, moving, popMove, popScale, pressScale, stagger } from './anim.js'
 
 const ORDER = { authority: 0, contract: 1, lot: 2, company: 3, more: 4 }
@@ -47,19 +51,24 @@ const DIM = 0.2, DIM_PATH = 0.75    // pointing at a node: what is not linked to
 const PILL_H = 16, PILL_FONT = 9.5
 const NO_DASH = []
 const NO_PATH = { nodes: new Set(), edges: new Set(), expanded: new Set() }
+const PING = 650                    // the ripple out of a node when it is selected
+const SPOTS = ['tr', 'br', 'tl', 'bl']   // where the popup may dock, the first preferred
 
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 const radius = (n) => (n.kind === 'contract' ? 3 + Math.min(6, Math.max(0, (Math.log10(n.amount || 1e4) - 4) * 1.5))
   : n.kind === 'lot' ? 3.5 : n.kind === 'more' ? PILL_H / 2 : 5 + 2 * Math.log2(1 + n.deg))
 const raf = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0)
 
-export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, path, hint, api, tools, children, popup, height = 600, label }) {
+export default function GraphCanvas({ graph, layout, selected, busy, onSelect, onOpen, onEdge, onClear, path, hint, api, tools, children, popup, height = 600, label, view }) {
   const canvas = useRef(null)
   const menu = useRef(null)
   const pop = useRef(null)
+  const corner = useRef(null)
+  const tip = useRef(null)
   const st = useRef({ x: 0, y: 0, k: 1, hover: null, drag: null, pan: null, touched: false, nodes: [], links: [], adj: {}, ghosts: [], mem: new Map(),
     sig: new Map(), dial: new Map(), owner: new Map() })
   st.current.selected = selected
+  st.current.view = view          // which links' vocabulary (model.js linkStyle): the views of organizations have their own
   st.current.busy = busy
   st.current.path = path || NO_PATH
   st.current.hint = hint
@@ -76,7 +85,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     })
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]))
     const links = graph.edges.filter((e) => byId[e.src] && byId[e.dst])
-      .map((e) => ({ ...e, source: byId[e.src], target: byId[e.dst], key: pairKey(e.src, e.dst), ls: linkStyle(e) }))
+      .map((e) => ({ ...e, source: byId[e.src], target: byId[e.dst], key: pairKey(e.src, e.dst), ls: linkStyle(e, view), _v: view }))
     for (const l of links) { byId[l.src].deg++; byId[l.dst].deg++ }
     for (const n of nodes) { n.r = radius(n); if (n.kind === 'more') n.w = pillWidth(n.name) }
     const placed = nodes.filter((n) => n.x != null)
@@ -187,15 +196,25 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   }, [nodes, links]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { draw() }, [selected, busy, path, hint]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { ping(); if (!selected) st.current.popHover = false }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { place() })              // the popup's size may have changed with what it says
   useEffect(() => {
     const on = () => draw()
     window.addEventListener('resize', on)
     return () => window.removeEventListener('resize', on)
   }) // eslint-disable-line react-hooks/exhaustive-deps
+  // The canvas's own box changes too, without the window's: the history opening beside it.
+  const redraw = useRef(null)
+  redraw.current = draw
+  useEffect(() => {
+    if (typeof ResizeObserver !== 'function' || !canvas.current) return undefined
+    const ro = new ResizeObserver(() => redraw.current?.())
+    ro.observe(canvas.current)
+    return () => ro.disconnect()
+  }, [])
   useEffect(() => () => { if (st.current.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(st.current.raf) }, [])
 
-  // The camera, for the trail: glide to a node (keeping the zoom, at least near 1), or point one out.
+  // The camera, for the history: glide to a node (keeping the zoom, at least near 1), or point one out.
   if (api) {
     api.current = {
       focus(id) {
@@ -209,6 +228,15 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       focusCanvas() { canvas.current?.focus() },
     }
   }
+
+  // The selected node sends out a ripple: when it is chosen, and when the pointer reaches its card.
+  function ping() {
+    const s = st.current
+    s.pingAt = reduced() ? null : performance.now()
+    draw(); frame()
+  }
+  function popEnter() { st.current.popHover = true; ping() }
+  function popLeave() { st.current.popHover = false; draw() }
 
   function frame() {
     const s = st.current
@@ -255,9 +283,9 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     ctx.translate(s.x, s.y); ctx.scale(s.k, s.k)
     const k = s.k, sk = Math.sqrt(k)
     const path = s.path
-    // Pointing at a node (or at a step of the trail) dims what is not linked to it; selecting one does not.
-    const focus = s.hover || s.byId?.[s.hint] || null
+    // Pointing at a node (or at a step of the history) dims what is not linked to it; selecting one does not.
     const sel = s.byId?.[s.selected] || null
+    const focus = s.hover || s.byId?.[s.hint] || (s.popHover ? sel : null)
     const ref = focus || sel
     const near = ref ? s.adj[ref.id] : null
     const isNear = (id) => !ref || id === ref.id || near?.has(id)
@@ -299,11 +327,12 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       }
       ctx.globalAlpha = 1 - f
       if (n.kind === 'more') pill(ctx, n, x, y, 1 - f, k)
-      else { outline(ctx, n, x, y, n.r * (1 - f)); ctx.fillStyle = KIND[n.kind]?.color || '#94a3b8'; ctx.fill() }
+      else { outline(ctx, n, x, y, n.r * (1 - f)); ctx.fillStyle = nodeColor(n) || '#94a3b8'; ctx.fill() }
     }
     if (s.ghosts.length && s.ghosts.every((g) => now - g.t0 >= EXIT)) s.ghosts = []
 
     for (const l of s.links) {
+      if (l._v !== s.view) { l.ls = linkStyle(l, s.view); l._v = s.view }
       const a = l.source, b = l.target, ls = l.ls
       // a new link grows from its older end to its newer one
       const young = (b._b ?? -1) >= (a._b ?? -1) ? b : a, old = young === a ? b : a
@@ -317,9 +346,17 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       ctx.strokeStyle = chosen || onPath ? INK : ls.color
       ctx.lineWidth = Math.max(MIN_PX / k, (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk)
       if (ls.dash && !onPath) { if (ls._k !== k) { ls._d = ls.dash.map((d) => d / sk); ls._k = k } ctx.setLineDash(ls._d) } else ctx.setLineDash(NO_DASH)
-      ctx.beginPath()
-      ctx.moveTo(old.dx, old.dy); ctx.lineTo(old.dx + (young.dx - old.dx) * p, old.dy + (young.dy - old.dy) * p)
-      ctx.stroke()
+      const ex = old.dx + (young.dx - old.dx) * p, ey = old.dy + (young.dy - old.dy) * p
+      if (ls.double && !onPath) {                // «es la misma entidad»: two thin lines side by side (=)
+        const len = Math.hypot(ex - old.dx, ey - old.dy) || 1, g = Math.max(1.6 / k, ctx.lineWidth * 1.4)
+        const nx = (-(ey - old.dy) / len) * g, ny = ((ex - old.dx) / len) * g
+        ctx.beginPath()
+        ctx.moveTo(old.dx + nx, old.dy + ny); ctx.lineTo(ex + nx, ey + ny)
+        ctx.moveTo(old.dx - nx, old.dy - ny); ctx.lineTo(ex - nx, ey - ny)
+        ctx.stroke()
+      } else {
+        ctx.beginPath(); ctx.moveTo(old.dx, old.dy); ctx.lineTo(ex, ey); ctx.stroke()
+      }
       if (ls.arrow && p >= 1) arrowHead(ctx, a, b, ctx.lineWidth)   // which way it points: towards the parent
     }
     ctx.setLineDash(NO_DASH)
@@ -331,21 +368,29 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         * (n._b != null && !still ? clamp01((now - n._b) / 60) : 1)
       const lift = s.drag === n && s.moved && !still
       if (n.id === s.selected) {
-        outline(ctx, n, n.dx, n.dy, (n.kind === 'more' ? PILL_H / 2 : r) + 5 / k); ctx.lineWidth = 2 / k; ctx.strokeStyle = INK; ctx.stroke()
+        const rr = (n.kind === 'more' ? PILL_H / 2 : r) + 5 / k
+        if (s.pingAt != null && now - s.pingAt < PING) {   // a ripple in its colour, out and gone
+          const t = (now - s.pingAt) / PING, a = ctx.globalAlpha
+          outline(ctx, n, n.dx, n.dy, rr + easeOut(t) * 22 / k)
+          ctx.globalAlpha = a * 0.55 * (1 - t); ctx.lineWidth = 3 / k
+          ctx.strokeStyle = (n.kind === 'more' ? KIND[n.of]?.color : nodeColor(n)) || INK; ctx.stroke()
+          ctx.globalAlpha = a; more = true
+        }
+        outline(ctx, n, n.dx, n.dy, rr); ctx.lineWidth = 2 / k; ctx.strokeStyle = INK; ctx.stroke()
       }
       if (n.id === s.busy) {                    // its neighbours are on their way: a turning ring
         const a0 = (now / 300) % (2 * Math.PI)
         ctx.beginPath(); ctx.arc(n.dx, n.dy, (n.kind === 'more' ? n.w / 2 : r) + 8 / k, a0, a0 + 4)
-        ctx.lineWidth = 2 / k; ctx.strokeStyle = KIND[n.kind === 'more' ? n.of : n.kind]?.color || INK; ctx.stroke()
+        ctx.lineWidth = 2 / k; ctx.strokeStyle = (n.kind === 'more' ? KIND[n.of]?.color : nodeColor(n)) || INK; ctx.stroke()
       }
       if (lift) { ctx.shadowColor = 'rgba(15,23,42,.35)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4 }
       if (n.kind === 'more') pill(ctx, n, n.dx, n.dy, n.sc, k)
       else {
         if (path.expanded.has(n.id)) {          // expanded: a ring of its colour around a white gap
-          outline(ctx, n, n.dx, n.dy, r + 3 / k); ctx.lineWidth = 1.6 / k; ctx.strokeStyle = KIND[n.kind]?.color || INK; ctx.stroke()
+          outline(ctx, n, n.dx, n.dy, r + 3 / k); ctx.lineWidth = 1.6 / k; ctx.strokeStyle = nodeColor(n) || INK; ctx.stroke()
         }
         outline(ctx, n, n.dx, n.dy, r)
-        ctx.fillStyle = KIND[n.kind]?.color || '#94a3b8'; ctx.fill()
+        ctx.fillStyle = nodeColor(n) || '#94a3b8'; ctx.fill()
         if (lift) { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0 }
         ctx.lineWidth = 1.5 / k; ctx.strokeStyle = '#fff'; ctx.stroke()      // a rim keeps touching shapes apart
       }
@@ -353,27 +398,31 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     }
     if ((more || (s.busy && s.byId?.[s.busy])) && !still) frame()
 
-    // Names: a budget for what is on screen, first what is in focus, then the most connected.
+    // Names: those of the history first, kept (sticky); then a budget for what is on screen, by importance.
     const x0 = -s.x / k, y0 = -s.y / k, x1 = (W - s.x) / k, y1 = (H - s.y) / k
     const inView = s.nodes.filter((n) => n.kind !== 'more' && n.sc > 0.5 && n.x >= x0 && n.x <= x1 && n.y >= y0 && n.y <= y1)
     const close = inView.length <= CLOSE
     const budget = Math.max(8, Math.round(W * H * NAMES_PER_PX / (close ? 2 : 1)))
-    const rank = (n) => (n.id === s.selected ? 1e7 : 0) + (n.id === focus?.id ? 1e7 : 0) + (near?.has(n.id) ? 1e6 : 0)
-      + (path.expanded.has(n.id) ? 1e5 : 0) + n.deg * 10 + n.r
+    const sticky = (n) => path.expanded.has(n.id)
+    const rank = (n) => (sticky(n) ? 1e8 : 0) + (n.id === s.selected ? 1e7 : 0) + (n.id === focus?.id ? 1e7 : 0) + (near?.has(n.id) ? 1e6 : 0)
+      + (n.kind === 'contract' ? n.r : n.deg * 10 + n.r)
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
     ctx.lineJoin = 'round'
     const taken = []
     let shown = 0
     for (const n of inView.sort((a, b) => rank(b) - rank(a))) {
-      if (shown >= budget) break
-      if (!isNear(n.id) || !lit(n.id)) continue
-      let txt, sub = '', mono = false
+      const keep = sticky(n), named = keep || n.id === s.selected || n.id === focus?.id
+      if (!keep && shown >= budget) break
+      if (!keep && (!isNear(n.id) || !lit(n.id))) continue
+      let txt, sub = '', subMono = false
       if (n.kind === 'contract') {
-        if (n.id !== s.selected && n.id !== focus?.id) continue
-        txt = n.expediente || n.key; mono = true
+        // close up, or a neighbour of what is pointed at, a contract may take a name; else only when it is named
+        if (!named && !(close && (near?.has(n.id) || !ref))) continue
+        txt = shortContract(n.name, close || named ? 40 : 28)
+        if (close && n.expediente && n.expediente !== txt) { sub = n.expediente; subMono = true }
       } else if (n.kind === 'lot') {
-        if (!near?.has(n.id)) continue
+        if (!near?.has(n.id) && !named) continue
         txt = cut(n.name, 24)
       } else {
         txt = shortOrg(n.name, close ? 44 : 26)
@@ -381,43 +430,84 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       }
       if (!txt) continue
       const y = n.dy + n.r * 1.25 + 12 / k
-      const font = mono ? `600 ${10.5 / k}px ${MONO}` : `${11 / k}px ${SANS}`
+      const font = `${keep ? 600 : 400} ${11 / k}px ${SANS}`
+      const subFont = subMono ? `500 ${9.5 / k}px ${MONO}` : `${10 / k}px ${SANS}`
       ctx.font = font
       let w = ctx.measureText(txt).width
-      if (sub) { ctx.font = `${10 / k}px ${SANS}`; w = Math.max(w, ctx.measureText(sub).width) }
+      if (sub) { ctx.font = subFont; w = Math.max(w, ctx.measureText(sub).width) }
       const box = [n.dx - w / 2, y - 10 / k, n.dx + w / 2, y + (sub ? 14 : 2) / k]
       if (taken.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue
       taken.push(box)
-      ctx.globalAlpha = 1
+      // a kept name of something not linked to what is pointed at steps back, but stays
+      ctx.globalAlpha = keep && !lit(n.id) ? 0.45 : 1
       ctx.font = font
-      halo(ctx, txt, n.dx, y, mono ? KIND.contract.color : INK, k)
-      if (sub) { ctx.font = `${10 / k}px ${SANS}`; halo(ctx, sub, n.dx, y + 12 / k, '#5b6474', k) }
-      shown++
+      halo(ctx, txt, n.dx, y, n.kind === 'contract' ? KIND.contract.color : INK, k)
+      if (sub) { ctx.font = subFont; halo(ctx, sub, n.dx, y + 12 / k, '#5b6474', k) }
+      if (!keep) shown++
     }
     ctx.globalAlpha = 1
+    offscreen(ctx, sel, W, H)
   }
 
-  // The popup beside what is selected: right of it, or left when there is no room, kept inside the canvas.
-  // Placed every frame, so it follows the node while it moves and the camera while it pans or zooms.
+  // The selected node out of view: a small arrow in its colour on the canvas's edge, pointing to it.
+  function offscreen(ctx, n, W, H) {
+    const s = st.current
+    if (!n || n.dx == null) return
+    const sx = s.x + s.k * n.dx, sy = s.y + s.k * n.dy, m = 14
+    if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) return
+    const cx = W / 2, cy = H / 2, dx = sx - cx, dy = sy - cy
+    const f = Math.min((W / 2 - m) / Math.abs(dx || 1e-9), (H / 2 - m) / Math.abs(dy || 1e-9))
+    const x = cx + dx * f, y = cy + dy * f, a = Math.atan2(dy, dx)
+    ctx.setTransform(window.devicePixelRatio || 1, 0, 0, window.devicePixelRatio || 1, 0, 0)
+    ctx.save(); ctx.translate(x, y); ctx.rotate(a)
+    ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-5, -6); ctx.lineTo(-2, 0); ctx.lineTo(-5, 6); ctx.closePath()
+    ctx.fillStyle = (n.kind === 'more' ? KIND[n.of]?.color : nodeColor(n)) || INK; ctx.fill()
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke()
+    ctx.restore()
+  }
+
+  // The popup docks in a corner of the canvas, away from what is selected: of the corners free of the menus,
+  // the one that hides least of the network on screen (the selected node and its neighbours count most). It
+  // moves only for a clearly better corner, and glides there (CSS). Run every frame, as things move.
   function place() {
     const el = pop.current, c = canvas.current, s = st.current
     if (!el || !c) return
-    let ax = null, ay = null, r = 0
+    const W = c.clientWidth, H = c.clientHeight, w = el.offsetWidth, h = el.offsetHeight, m = 10
+    const box = (e) => (e ? [e.offsetLeft, e.offsetTop, e.offsetLeft + e.offsetWidth, e.offsetTop + e.offsetHeight] : null)
+    const bar = box(menu.current), tools = box(corner.current)
+    const over = (a, b) => b && !(a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3])
+    // what to keep in view: the selected node (or edge's ends) above all, then its neighbours
+    const key = new Set(), near = new Set()
     if (s.selected?.startsWith('edge:')) {
       const l = s.links.find((x) => x.key === s.selected.slice(5))
-      if (l) { ax = ((l.source.dx ?? l.source.x) + (l.target.dx ?? l.target.x)) / 2; ay = ((l.source.dy ?? l.source.y) + (l.target.dy ?? l.target.y)) / 2; r = 4 }
-    } else {
-      const n = s.byId?.[s.selected]
-      if (n && n.x != null) { ax = n.dx ?? n.x; ay = n.dy ?? n.y; r = n.kind === 'more' ? n.w / 2 : n.r * (n.sc || 1) }
+      if (l) { key.add(l.source.id); key.add(l.target.id) }
+    } else if (s.byId?.[s.selected]) key.add(s.selected)
+    for (const id of key) for (const o of s.adj[id] || []) near.add(o)
+    const spots = {}
+    for (const p of SPOTS) {
+      let left = p[1] === 'r' ? W - w - m : m, top = p[0] === 't' ? m : H - h - m
+      if (p[1] === 'l' && p[0] === 't' && bar) top = bar[3] + m          // below the menu, if it fits
+      if (p[1] === 'r' && p[0] === 'b' && tools) top = tools[1] - h - m  // above the zoom buttons
+      left = Math.max(m, left); top = Math.max(m, Math.min(top, H - h - m))
+      const r = [left, top, left + w, top + h]
+      let cost = (over(r, bar) ? 1e6 : 0) + (over(r, tools) ? 1e6 : 0)
+      const pad = 14
+      for (const n of s.nodes) {
+        if (n.dx == null || n.sc <= 0) continue
+        const sx = s.x + s.k * n.dx, sy = s.y + s.k * n.dy, rr = n.r * s.k + pad
+        if (sx + rr < r[0] || sx - rr > r[2] || sy + rr < r[1] || sy - rr > r[3]) continue
+        cost += key.has(n.id) ? 1e4 : near.has(n.id) ? 25 : 1
+      }
+      spots[p] = { left, top, cost }
     }
-    const W = c.clientWidth, H = c.clientHeight, w = el.offsetWidth, h = el.offsetHeight
-    if (ax == null) { el.style.transform = `translate(${Math.max(10, W - w - 10)}px, 10px)`; return }   // not drawn: top right
-    const sx = s.x + s.k * ax, sy = s.y + s.k * ay, gap = r * s.k + 14
-    let left = sx + gap
-    if (left + w > W - 10) left = sx - gap - w
-    left = Math.max(10, Math.min(left, W - w - 10))
-    const top = Math.max(10, Math.min(sy - 24, H - h - 10))
-    el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`
+    let best = s.spot && spots[s.spot] ? s.spot : SPOTS[0]
+    for (const p of SPOTS) if (spots[p].cost < spots[best].cost * 0.6 - 2 || (spots[best].cost >= 1e4 && spots[p].cost < spots[best].cost)) best = p
+    s.spot = best
+    const first = !el.dataset.spot                // a new card appears in its place, without gliding there
+    if (first) el.style.transition = 'none'
+    el.dataset.spot = best
+    el.style.transform = `translate(${Math.round(spots[best].left)}px, ${Math.round(spots[best].top)}px)`
+    if (first) { void el.offsetWidth; el.style.transition = '' }
   }
 
   function at(e) {
@@ -432,12 +522,13 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     }
     return { node: best, x, y }
   }
-  // The DEALT link under the pointer, if any (only those can be chosen on the map).
-  function atEdge(x, y) {
+  // The DEALT link under the pointer, if any (only those can be chosen on the map); with `any`, any link.
+  function atEdge(x, y, any = false) {
     const s = st.current
     let best = null, bd = Infinity
     for (const l of s.links) {
-      if (l.rel !== 'DEALT') continue
+      if (!any && l.rel !== 'DEALT') continue
+      if (l.source.x == null || l.target.x == null) continue
       const d = segDist(x, y, l.source, l.target)
       if (d < (l.ls.width * LINE) / Math.sqrt(s.k) / 2 + 4 / s.k && d < bd) { best = l; bd = d }
     }
@@ -466,6 +557,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   }
   function move(e) {
     const s = st.current
+    if (tip.current && (s.drag || s.pan)) tip.current.hidden = true
     if (s.drag) {
       const p = at(e); s.drag.fx = p.x; s.drag.fy = p.y; s.moved = true; s.touched = true
       // what hangs from it comes along, its other neighbours a little, on springs
@@ -479,6 +571,19 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const p = at(e)
     setHover(p.node)
     canvas.current.style.cursor = p.node || atEdge(p.x, p.y) ? 'pointer' : 'grab'
+    showTip(p.node ? null : atEdge(p.x, p.y, true), e)
+  }
+  // Pointing at a link: what kind of link it is, in a small label by the pointer.
+  function showTip(l, e) {
+    const el = tip.current
+    if (!el) return
+    const text = l && relLabel(l)
+    if (!text) { el.hidden = true; return }
+    const r = canvas.current.getBoundingClientRect()
+    el.textContent = text
+    el.hidden = false
+    const x = Math.min(e.clientX - r.left + 12, r.width - el.offsetWidth - 6), y = e.clientY - r.top + 14
+    el.style.transform = `translate(${Math.round(Math.max(6, x))}px, ${Math.round(y)}px)`
   }
   // Who moves with a dragged node, and how much: its dial (what it laid out, and a neighbour hanging from
   // it alone) all the way, its other neighbours a third; an expanded node stays where it is.
@@ -545,15 +650,17 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       <canvas ref={canvas} className="rg-canvas" style={{ height }} tabIndex={0} role="application"
         aria-roledescription="grafo" aria-label={label} aria-describedby="rg-keys"
         onMouseDown={down} onMouseMove={move} onMouseUp={up}
-        onMouseLeave={() => { up(); setHover(null) }}
+        onMouseLeave={() => { up(); setHover(null); if (tip.current) tip.current.hidden = true }}
         onKeyDown={keys} />
+      <div className="rg-tip" ref={tip} role="tooltip" hidden />
       <div className="rg-bar" ref={menu}>{tools}{children}</div>
-      {popup && <div className="rg-pop" ref={pop}>{popup}</div>}
-      <div className="rg-corner">
+      {popup && <div className="rg-pop" ref={pop} onMouseEnter={popEnter} onMouseLeave={popLeave}>{popup}</div>}
+      <div className="rg-corner" ref={corner}>
         <div className="rg-tools">
           <button type="button" onClick={() => zoom(1.25)} aria-label="Acercar">+</button>
           <button type="button" onClick={() => zoom(0.8)} aria-label="Alejar">−</button>
           <button type="button" onClick={() => { st.current.touched = false; st.current.cam = null; fit(); draw() }}>Encajar</button>
+          {onClear && <button type="button" onClick={onClear}>Limpiar</button>}
         </div>
       </div>
       <p id="rg-keys" className="sr-only">

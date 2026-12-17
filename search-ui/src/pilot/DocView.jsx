@@ -15,7 +15,7 @@ import Tip from '../components/tender/Tip.jsx'
 import { ChevronLeft, ChevronRight, X } from '../icons.js'
 import { ErrorNote, ExtLink, Loading, SourceRef, Tabs, sourceText } from './ui.jsx'
 import NodePanel from './NodePanel.jsx'
-import OriginalPane from './OriginalPane.jsx'
+import OriginalPane from '../components/tender/OriginalPane.jsx'
 import { reflow, lineKeyRanges, blocks, markup } from './doctext.js'
 import { useNavName } from './Nav.jsx'
 

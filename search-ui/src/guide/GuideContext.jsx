@@ -8,9 +8,8 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom'
 import { useAuth } from '../AuthContext.jsx'
 import useGuideState from './useGuideState.js'
-import { TUTORIALS, tutorialById, nextTutorial, snapshot, suggested } from './tutorials.js'
-import { find, reveal } from './dom.js'
-import Demo from './demos.jsx'
+import { TUTORIALS, tutorialById, nextTutorial, snapshot } from './tutorials.js'
+import { find, reveal, visible } from './dom.js'
 import { X, Check, ChevronLeft, ChevronRight, LoaderCircle, Search, MousePointer2, Keyboard } from '../icons.js'
 import './guide.css'
 
@@ -109,7 +108,7 @@ export function GuideProvider({ children }) {
                 }}
                 onExit={stop} />
             )}
-            {final && <Final {...final} ctx={ctx} onClose={() => setFinal(null)} onStart={start} />}
+            {final && <Final {...final} onClose={() => setFinal(null)} onStart={start} />}
             {toast && <div className="gt-toast" role="status">{toast}</div>}
           </div>,
           document.body,
@@ -178,7 +177,19 @@ function dock(w, h, vw, vh) {
     : { left: Math.max(M, (vw - w) / 2), top: vh - h - M }
 }
 
-function useFollow(target, gestureAt, refs) {
+/** A target this big is a container (a list, a map, the panel): no ring round it, the card and the hand say
+ * where to look. Only things the size of a control or a card get the ring. */
+function isWide(r, vw, vh) {
+  return r.height > vh * 0.45 || r.width * r.height > vw * vh * 0.14
+}
+
+/** Everything a glow names: every visible match of a selector, or what a function or list finds. */
+function findAll(t) {
+  if (typeof t !== 'string') return [find(t)].filter(Boolean)
+  return [...document.querySelectorAll(t)].filter((x) => visible(x)).slice(0, 8)
+}
+
+function useFollow(target, gestureAt, glowAt, ring, refs) {
   const moved = useRef(false)   // a target was followed before: a new one is glided to, not jumped to
   useLayoutEffect(() => {
     let id = 0
@@ -187,6 +198,7 @@ function useFollow(target, gestureAt, refs) {
     let gel = null
     let side = null
     let timer = 0
+    let glows = []
     const all = () => [refs.spot.current, refs.card.current, refs.hand.current].filter(Boolean)
     // The card, the light and the hand travel to their next place (a step, a stage, a panel opening).
     const glide = () => {
@@ -202,6 +214,13 @@ function useFollow(target, gestureAt, refs) {
       el = next
       el?.setAttribute('data-gt-on', '')
     }
+    // What the card talks about glows softly (the similarity, the count), wherever it is now.
+    const glow = () => {
+      const next = glowAt ? findAll(glowAt) : []
+      glows.filter((g) => !next.includes(g)).forEach((g) => g.removeAttribute('data-gt-glow'))
+      next.forEach((g) => g.setAttribute('data-gt-glow', ''))
+      glows = next
+    }
     const tick = () => {
       if (n++ % 12 === 0 || (el && !el.isConnected)) {
         const next = find(target)
@@ -210,6 +229,7 @@ function useFollow(target, gestureAt, refs) {
         const g = gestureAt ? find(gestureAt) || el : el
         if (gel && g && g !== gel) glide()
         gel = g
+        glow()
       }
       const vw = window.innerWidth
       const vh = window.innerHeight
@@ -217,6 +237,10 @@ function useFollow(target, gestureAt, refs) {
       const card = refs.card.current
       const hand = refs.hand.current
       const r = el?.getBoundingClientRect()
+      if (el && r) {
+        const wide = !ring && isWide(r, vw, vh) ? 'wide' : ''
+        if (el.getAttribute('data-gt-on') !== wide) el.setAttribute('data-gt-on', wide)
+      }
       const docked = !!el?.closest('.ws-overlay')
       document.body.classList.toggle('gt-dock', docked)
       if (spot) {
@@ -234,7 +258,13 @@ function useFollow(target, gestureAt, refs) {
         document.body.style.setProperty('--gt-dock-h', `${h}px`)
         let pos
         if (docked) pos = dock(w, h, vw, vh)
-        else { pos = place(r, w, h, side, vw, vh); side = pos.side }
+        else if (r && !ring && isWide(r, vw, vh)) {
+          // Round a container the card takes a side if one has room, else the lower right corner: never the middle.
+          pos = place(r, w, h, side, vw, vh)
+          const covers = pos.left < r.left + r.width && pos.left + w > r.left && pos.top < r.top + r.height && pos.top + h > r.top
+          if (covers) pos = { side: 'corner', left: vw - w - 20, top: vh - h - 20 }
+          side = pos.side
+        } else { pos = place(r, w, h, side, vw, vh); side = pos.side }
         card.style.translate = `${Math.round(pos.left)}px ${Math.round(pos.top)}px`
         card.style.visibility = 'visible'
         card.dataset.placed = '1'
@@ -259,9 +289,10 @@ function useFollow(target, gestureAt, refs) {
       clearTimeout(timer)
       all().forEach((x) => x.classList.remove('gt-glide'))
       mark(null)
+      glows.forEach((g) => g.removeAttribute('data-gt-glow'))
       document.body.classList.remove('gt-dock')
     }
-  }, [target, gestureAt, refs])
+  }, [target, gestureAt, glowAt, ring, refs])
 }
 
 /** A beat that re-checks steps that read the page (a modal opened, a message shown). */
@@ -275,7 +306,7 @@ function useBeat(ms) {
 }
 
 // ── Gestures: what to do with the hand, drawn where to do it ────────────────
-const GESTURE_WORD = { click: 'Pulsa', type: 'Escribe', hover: 'Pasa el ratón' }
+const GESTURE_WORD = { click: 'Pulsa', type: 'Escribe', hover: 'Pasa el ratón', drag: 'Arrastra' }
 
 function Gesture({ kind, handRef }) {
   return (
@@ -284,6 +315,7 @@ function Gesture({ kind, handRef }) {
         ? <span className="gt-keys"><Keyboard size={15} /><i className="gt-caret" /></span>
         : <>
             {kind === 'click' && <span className="gt-ripple" />}
+            {kind === 'drag' && <span className="gt-drag-trail" />}
             <svg className="gt-pointer" width="26" height="26" viewBox="0 0 24 24">
               <path d="M4.5 3.2 19 10.1c.8.4.7 1.5-.1 1.8l-5.9 1.7-2.6 5.6c-.4.8-1.5.7-1.8-.1L3.3 4.4c-.3-.8.5-1.5 1.2-1.2Z" />
             </svg>
@@ -325,14 +357,16 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   const refs = useMemo(() => ({ spot, card, hand }), [])
 
   const stageKey = step.stage ? step.stage(ctx, begun.current) : null
-  const stage = (stageKey && step.stages?.[stageKey]) || {}
+  const stages = typeof step.stages === 'function' ? step.stages(stageKey, ctx) : step.stages?.[stageKey]
+  const stage = (stageKey && stages) || {}
   const target = part?.target || stage.target || step.target
   const gesture = part ? part.gesture : ('gesture' in stage ? stage.gesture : step.gesture)
-  useFollow(target, gesture?.at || null, refs)
+  const glowAt = part?.glow || ('glow' in stage ? stage.glow : step.glow) || null
+  useFollow(target, gesture?.at || null, glowAt, !!step.ring, refs)
 
   // Out of the way while the reader is elsewhere: another page, or a modal the step does not point into.
   const offPage = def.page !== 'any' && def.page !== 'fichas' && ctx.page !== def.page
-  const modal = find('.pliegos-modal, .modal')
+  const modal = find('.modal')
   const lit = modal && find(target)
   const paused = offPage || (!!modal && !(lit && modal.contains(lit)))
   useEffect(() => {
@@ -406,6 +440,12 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   }, [working])
   useEffect(() => { if (ctx.status === 'error') setWorking(null) }, [ctx.status])
 
+  const waiting = !paused && !!step.busy?.(ctx)
+  useEffect(() => {
+    document.body.classList.toggle('gt-waiting', waiting)
+    return () => document.body.classList.remove('gt-waiting')
+  }, [waiting])
+
   if (paused) {
     return offPage ? (
       <div className="gt-paused-pill" role="status">
@@ -433,7 +473,7 @@ function Tour({ def, i, ctx, onNext, onExit }) {
   const lastStep = i === n - 1
   let primary = null
   let help = null
-  const skip = step.optional && !lastStep ? { label: step.skip || 'Saltar este paso', act: () => advance() } : null
+  const skip = step.optional && !lastStep ? { label: step.skip || 'Saltar este paso', act: () => { step.skipDo?.(ctx); advance() } } : null
   if (parts && !free) {
     const last = p === parts.length - 1
     primary = { label: last ? 'Terminar' : `Siguiente: ${parts[p + 1].label}`, icon: last ? null : 'next', act: () => (last ? advance() : setP(p + 1)) }
@@ -529,9 +569,9 @@ function Tour({ def, i, ctx, onNext, onExit }) {
             {parts && !free && p > 0 && (
               <button type="button" className="gt-back" aria-label="Anterior" onClick={() => setP(p - 1)}><ChevronLeft size={16} /></button>
             )}
+            {btn(help, 'gt-quiet')}
             {btn(skip, 'gt-quiet')}
             <span className="gt-grow" />
-            {btn(help, 'gt-quiet')}
             {btn(primary, 'gt-primary')}
           </footer>
         )}
@@ -541,58 +581,53 @@ function Tour({ def, i, ctx, onNext, onExit }) {
 }
 
 // ── After a tutorial ────────────────────────────────────────────────────────
-// One thing to do next, shown with its minidemo; the rest as a quiet list, nothing else moving.
-// Their titles and lines (the case each one solves) are the tutorials' own.
-const MORE = ['autofiltros', 'filtros', 'red']
+// It is over: one clear blue «Terminar». What could come next is offered, quietly, never asked for: nothing
+// here saves a search or opens anything on the reader's behalf. Titles and lines are the tutorials' own.
+const MORE = ['avisos', 'autofiltros', 'filtros', 'red']
 const duration = (m) => (m < 1 ? `${Math.round(m * 60)} s` : `${m} min`)
 
-function Final({ id, did, ctx, onClose, onStart }) {
+function Final({ id, did, onClose, onStart }) {
   const def = tutorialById(id)
+  // Over the filter panel the small card keeps to the rail the panel makes room for, off «Ver resultados».
+  useEffect(() => {
+    if (def.showcase) return undefined
+    document.body.classList.add('gt-dock')
+    return () => document.body.classList.remove('gt-dock')
+  }, [def.showcase])
   if (!def.showcase) {
     // The next one by topic, unless the tutorial names its own.
     const next = def.final?.next ? tutorialById(def.final.next) : nextTutorial(id)
     return (
       <section className="gt-card gt-final-sm" role="dialog" aria-label={`${def.title}: hecho`}>
-        <h3>{def.title}: hecho</h3>
+        <h3><span className="gt-final-ok"><Check size={14} aria-hidden="true" /></span> {def.title}: hecho</h3>
+        {next && (
+          <button type="button" className="gt-next-row" onClick={() => onStart(next.id)}>
+            <span><small>Siguiente</small><b>{next.title}</b></span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
         <div className="gt-actions">
-          <button type="button" className="gt-quiet" onClick={onClose}>Cerrar</button>
           <span className="gt-grow" />
-          {next && <button type="button" className="gt-primary" onClick={() => onStart(next.id)}>{def.final?.text || `Siguiente: ${next.title}`}</button>}
+          <button type="button" className="gt-primary" onClick={onClose} autoFocus>Terminar</button>
         </div>
       </section>
     )
   }
-  const term = ctx?.term
   return (
     <div className="gt-backdrop">
       <section className="gt-final" role="dialog" aria-modal="true" aria-labelledby="gt-f-title">
-        <button type="button" className="gt-x" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
         <header>
           <h2 id="gt-f-title"><span className="gt-final-ok"><Check size={16} aria-hidden="true" /></span> Ya tienes lo básico</h2>
-          {(did?.filtered || did?.saved) && (
-            <p className="gt-did">
-              {did.filtered && 'Tu búsqueda queda filtrada. '}
-              {did.saved && 'Tienes licitaciones guardadas en tu perfil.'}
-            </p>
-          )}
+          <p className="gt-did">
+            {did?.filtered && 'Tu búsqueda queda filtrada. '}
+            {did?.saved && 'Tienes licitaciones guardadas en tu perfil. '}
+            Todo lo que has visto sigue aquí, tal cual.
+          </p>
         </header>
-        <div className="gt-next">
-          <Demo id="M5" query={term || suggested(ctx)} />
-          <div className="gt-next-text">
-            <small>Siguiente paso</small>
-            <b>Que las licitaciones te encuentren</b>
-            <span>{term
-              ? `Te escribimos cuando salga algo nuevo para «${term}», o cambie lo que sigues.`
-              : 'Te escribimos cuando sale algo nuevo que encaja, o cambia lo que sigues.'}</span>
-            {term
-              ? <button type="button" className="gt-primary" onClick={() => { onClose(); ctx.actions.openSaveSearch() }}>Recibir avisos de «{term}»</button>
-              : <button type="button" className="gt-primary" onClick={() => onStart('avisos')}>Ver cómo</button>}
-          </div>
-        </div>
         <div className="gt-more">
           <div className="gt-more-head">
-            <h3>Cuando quieras</h3>
-            <button type="button" className="gt-inline" onClick={() => { onClose(); window.location.hash = '#/cuenta/guia' }}>Todos los tutoriales</button>
+            <h3>Otros tutoriales, cuando quieras</h3>
+            <button type="button" className="gt-inline" onClick={() => { onClose(); window.location.hash = '#/cuenta/guia' }}>Ver todos</button>
           </div>
           <ul>
             {MORE.map(tutorialById).map((m) => (
@@ -608,7 +643,7 @@ function Final({ id, did, ctx, onClose, onStart }) {
         </div>
         <div className="gt-actions">
           <span className="gt-grow" />
-          <button type="button" className="gt-quiet" onClick={onClose}>Seguir buscando</button>
+          <button type="button" className="gt-primary gt-done-btn" onClick={onClose} autoFocus>Terminar</button>
         </div>
       </section>
     </div>

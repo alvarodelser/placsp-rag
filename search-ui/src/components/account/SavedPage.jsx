@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { listSaved, unsaveItem } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bookmark, LoaderCircle, FileText, Trash2, Search } from '../../icons.js'
+import { Bookmark, LoaderCircle, Trash2, Search } from '../../icons.js'
 import { money } from '../../format.js'
-import PliegosModal from '../PliegosModal.jsx'
 import { formatDate } from './schedule.js'
 import { goSearch } from './route.js'
 import { deadlineInfo, licitacionHref } from '../licitacion/facts.js'
 import SavedAlert from './SavedAlert.jsx'
+import EmailFormat from './EmailFormat.jsx'
 import Select from '../Select.jsx'
 
 const SORTS = [
@@ -45,7 +45,6 @@ export default function SavedPage() {
   const [error, setError] = useState(null)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('saved')
-  const [pliego, setPliego] = useState(null)
   const [notice, setNotice] = useState(null)
 
   useEffect(() => { loadAll().then(setItems).catch((e) => setError(e.message)) }, [])
@@ -128,11 +127,6 @@ export default function SavedPage() {
                   </div>
                 </div>
                 <div className="saved-card-actions">
-                  {item.syndication_id && (
-                    <button type="button" className="btn-ghost sm" onClick={() => setPliego({ id: item.syndication_id, title })}>
-                      <FileText size={14} /> Pliego
-                    </button>
-                  )}
                   <button type="button" className="icon-btn danger" onClick={() => remove(item)}
                     aria-label="Quitar de guardadas" title="Quitar de guardadas">
                     <Trash2 size={16} />
@@ -141,9 +135,9 @@ export default function SavedPage() {
               </article>
             )
           })}
+          <EmailFormat only="saved" />
         </>
       )}
-      {pliego && <PliegosModal syndicationId={pliego.id} title={pliego.title} onClose={() => setPliego(null)} />}
     </div>
   )
 }

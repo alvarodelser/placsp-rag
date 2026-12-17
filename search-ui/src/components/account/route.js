@@ -1,7 +1,7 @@
 // search-ui/src/components/account/route.js — hash routes of the user space: #/cuenta/<tab>
 export const ACCOUNT_TABS = [
   ['perfil', 'Mi perfil'],
-  ['suscripciones', 'Búsquedas guardadas y suscripciones'],
+  ['suscripciones', 'Alertas'],
   ['guardadas', 'Licitaciones guardadas'],
   ['guia', 'Guía y tutoriales'],
 ]

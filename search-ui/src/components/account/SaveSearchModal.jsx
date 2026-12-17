@@ -60,7 +60,7 @@ export default function SaveSearchModal({ filters, terms, onClose }) {
             </p>
             <div className="modal-actions">
               <button type="button" className="btn-ghost" onClick={onClose}>Cerrar</button>
-              <button type="button" onClick={() => { onClose(); goAccount('suscripciones') }}>Ver suscripciones</button>
+              <button type="button" onClick={() => { onClose(); goAccount('suscripciones') }}>Ver alertas</button>
             </div>
           </div>
         ) : (

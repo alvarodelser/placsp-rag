@@ -1,10 +1,8 @@
-import { useState } from 'react'
 import { money } from '../format.js'
 import cpvMap from '../codelists/cpv.json'
 import nutsMap from '../codelists/nuts.json'
-import { Bookmark, ExternalLink, FileText, Network } from '../icons.js'
+import { Bookmark, ExternalLink, Waypoints } from '../icons.js'
 import { formatDate, licitacionHref, liveStatus } from './licitacion/facts.js'
-import PliegosModal from './PliegosModal.jsx'
 import { redHref } from '../red/model.js'
 import { profileHref } from './profile/route.js'
 import { groupColor, CRITERION_LABELS } from '../filters.js'
@@ -94,7 +92,6 @@ export function SimilarityBadge({ value, rank }) {
 }
 
 export default function ResultCard({ r, saved = false, onToggleSave = () => {}, showGroup = false, groups, rank }) {
-  const [pliegos, setPliegos] = useState(false)
   const title = r.title || r.expediente || r.syndication_id || 'Sin título'
   const moneys = [
     ['Presupuesto', r.budget_amount],
@@ -113,7 +110,6 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           ? <span className="score score-pen" title="Puntuación rebajada por criterios flexibles que no cumple">{Math.round(r._score * 100)}%</span>
           : <span className="score" title="Puntuación">{Math.round(r._score * 100)}%</span>)}
         <div className="badges">
-          {r.category && <span className="badge">{r.category}</span>}
           {r.contract_type && <span className="badge">{r.contract_type}</span>}
           {r.status_label && <span className="badge estado">{liveStatus(r.status_label, r.submission_deadline)}</span>}
         </div>
@@ -134,13 +130,6 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
         {Array.isArray(r.cpv) && r.cpv.length > 0 && <CpvChips codes={r.cpv} />}
         {loc && <div className="row">{loc}</div>}
         {r.content && <div className="snippet">{r.content}</div>}
-        {r.syndication_id && (
-          <div className="card-actions">
-            <button type="button" className="btn-ghost sm pliegos-btn" onClick={() => setPliegos(true)}>
-              <FileText size={14} aria-hidden="true" /> Ver pliegos
-            </button>
-          </div>
-        )}
       </div>
       <div className="card-side">
         {r.source_url && (
@@ -151,7 +140,7 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
         )}
         {r.syndication_id && (
           <a className="relgutter red" aria-label="Ver en la red" href={redHref('contract', r.syndication_id)} title="Ver en la red: quién la adjudica, quién la gana y quién licita">
-            <Network size={20} />
+            <Waypoints size={20} />
             <span>Red</span>
           </a>
         )}
@@ -166,7 +155,6 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
           <span>{saved ? 'Guardado' : 'Guardar'}</span>
         </button>
       </div>
-      {pliegos && <PliegosModal syndicationId={r.syndication_id} title={title} onClose={() => setPliegos(false)} />}
     </div>
   )
 }

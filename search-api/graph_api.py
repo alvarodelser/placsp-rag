@@ -324,7 +324,37 @@ def neighbourhood(kind: str = Query(..., pattern="^(contract|authority|company)$
     except Exception as e:  # noqa: BLE001 — a timeout or a driver error: say so, do not hang
         raise HTTPException(504, f"La consulta no terminó a tiempo o falló: {type(e).__name__}") from e
     meta["truncated"] = meta["offset"] + meta["shown"] < meta["total"]
+    try:
+        _twins(g)
+    except Exception:  # noqa: BLE001 — the twins are an extra: a failure leaves the page as it was
+        pass
     return g.out(center, **meta)
+
+
+_TWINS = """
+UNWIND $nifs AS nif
+MATCH (co:Company {nif: nif}) WHERE co.invente IS NOT NULL
+OPTIONAL MATCH (co)-[:SAME_ENTITY_AS]->(au:Authority)
+RETURN co.nif AS nif, coalesce(co.canonical_name, co.nif) AS co_name, co.is_ute AS is_ute,
+       au.id AS au_id, au.name AS au_name, au.org_top_level AS org_top_level
+UNION
+UNWIND $ids AS aid
+MATCH (co:Company)-[:SAME_ENTITY_AS]->(au:Authority {id: aid})
+RETURN co.nif AS nif, coalesce(co.canonical_name, co.nif) AS co_name, co.is_ute AS is_ute,
+       au.id AS au_id, au.name AS au_name, au.org_top_level AS org_top_level
+"""
+
+
+def _twins(g: shape.Graph) -> None:
+    """Public bodies in `g`, marked and never alone: an empresa that is a public entity (INVENTE) gets
+    public=True, and an órgano and the empresa it also is (SAME_ENTITY_AS) always come together, joined.
+    A twin brought only for that is marked twin_only, so it is not counted as an item of the page."""
+    nifs = [n["key"] for n in g.nodes.values() if n["kind"] == "company"]
+    ids = [n["key"] for n in g.nodes.values() if n["kind"] == "authority"]
+    if not nifs and not ids:
+        return
+    rows = _read(_TWINS, nifs=nifs, ids=ids)
+    shape.add_twins(g, rows)
 
 
 _DETAILS_CONTRACT = """

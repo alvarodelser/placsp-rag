@@ -68,7 +68,7 @@ export default function SavedAlert() {
               {busy === 'send' ? <LoaderCircle size={13} className="spinner" /> : <Send size={13} />} Enviar ahora
             </button>
           )}
-          <button type="button" className="btn-link" onClick={() => goAccount('suscripciones?formato')}>Formato</button>
+          <button type="button" className="btn-link" onClick={() => goAccount('guardadas?formato')}>Formato</button>
         </div>
       )}
 

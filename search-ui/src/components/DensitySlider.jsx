@@ -17,6 +17,8 @@ const W = 1000, H = 48
  *   onChange       — ({ low, high }) called on each pointer move
  *   loading        — counts are being fetched: a sweep draws random plots left to right until they arrive
  *   renderValue    — optional (side 'low'|'high', raw, text) => node, to replace the value pills
+ *   single         — one handle (low): the range always runs to `high`, which has no handle or pill
+ *   step           — keyboard step (defaults to 1% of the domain)
  */
 export default function DensitySlider({
   min, max, low, high, density = [], onChange,
@@ -26,6 +28,8 @@ export default function DensitySlider({
   ticks = [],
   loading = false,
   renderValue,
+  single = false,
+  step = (max - min) / 100,
 }) {
   const uid = useId()
   const trackRef = useRef(null)
@@ -126,14 +130,13 @@ export default function DensitySlider({
           aria-valuenow={low} aria-valuemin={min} aria-valuemax={max}
           tabIndex={0}
           onKeyDown={(e) => {
-            const step = (max - min) / 100
             if (e.key === 'ArrowRight') onChange({ low: Math.min(low + step, high), high })
             if (e.key === 'ArrowLeft')  onChange({ low: Math.max(low - step, min), high })
           }}
         />
 
         {/* High thumb */}
-        <div
+        {!single && <div
           className="ds-thumb-handle"
           style={{ left: `${highPos * 100}%` }}
           onMouseDown={(e) => startDrag('high', e)}
@@ -142,11 +145,10 @@ export default function DensitySlider({
           aria-valuenow={high} aria-valuemin={min} aria-valuemax={max}
           tabIndex={0}
           onKeyDown={(e) => {
-            const step = (max - min) / 100
             if (e.key === 'ArrowRight') onChange({ low, high: Math.min(high + step, max) })
             if (e.key === 'ArrowLeft')  onChange({ low, high: Math.max(high - step, low) })
           }}
-        />
+        />}
       </div>
 
       {ticks.length > 0 && (
@@ -162,7 +164,7 @@ export default function DensitySlider({
 
       <div className="ds-labels">
         {renderValue ? renderValue('low', low, format(low)) : <span className="ds-val">{format(low)}</span>}
-        {renderValue ? renderValue('high', high, format(high)) : <span className="ds-val">{format(high)}</span>}
+        {!single && (renderValue ? renderValue('high', high, format(high)) : <span className="ds-val">{format(high)}</span>)}
       </div>
     </div>
   )

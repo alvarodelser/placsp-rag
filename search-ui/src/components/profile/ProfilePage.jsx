@@ -1,11 +1,13 @@
 // An órgano de contratación (#/organo/<id>) or an empresa (#/empresa/<nif>) on its own page, over everything
 // the graph holds of it (search-api/profile_shape.py). The licitación page's look: a head, a few figures,
-// then underlined tabs. Each chart switches between importe and número de contratos.
-//   Órgano   Resumen       A quién adjudica · Qué compra (CPV sunburst) · Cómo adjudica (procedure, offers
-//                          per lot, pymes: one question each) · Red cercana
+// then underlined tabs. One measure for the whole page: the KPI tiles «Importe» and «Contratos» are also the
+// switch, and every chart below counts by the one picked (remembered in localStorage).
+//   Órgano   Beside the KPIs, «Jerarquía»: the órgano it depends on, it, and its dependents, as a tree; its
+//            switch «Sumar sus dependientes» puts the figures over the whole branch (scope=tree)
+//            Resumen       A quién adjudica · Qué compra (CPV sunburst) · Cómo adjudica (procedure, offers
+//                          per lot, pymes: one question each)
 //            Dependencias  whom it depends on and who depends on it (public registers), when known
 //            Licitaciones  its licitaciones from the search index, open ones or all
-//            «Solo este órgano / Con sus dependientes» puts the figures over the órganos below it too
 //   Empresa  Resumen       De quién depende · Qué vende (CPV sunburst, with its success in each sector) ·
 //                          Encargos a medios propios (a public body) · Red cercana
 //            Competencia   by offers in the same lots, by CPV sectors, by similar contracts
@@ -17,7 +19,7 @@ import { useEffect, useState } from 'react'
 import { facets, search } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
 import { EMPTY_GROUP, EXPLORE, OPEN_STATUSES, narrowTo, stateToParams } from '../../filters.js'
-import { ArrowLeft, BellPlus, Network, Search } from '../../icons.js'
+import { ArrowLeft, BellPlus, Waypoints, Search } from '../../icons.js'
 import procedureMap from '../../codelists/procedure.json'
 import { redHref } from '../../red/model.js'
 import AppHeader from '../AppHeader.jsx'
@@ -25,22 +27,30 @@ import ResultCard from '../ResultCard.jsx'
 import SaveSearchModal from '../account/SaveSearchModal.jsx'
 import { goSearch } from '../account/route.js'
 import { licitacionHref } from '../licitacion/facts.js'
-import { Card, ErrorNote, Loading, Seg, Tabs } from '../tender/ui.jsx'
+import { Card, ErrorNote, Loading, Seg, TabPanel, Tabs } from '../tender/ui.jsx'
 import { dmy } from '../tender/codes.jsx'
 import '../tender/tender.css'
 import './profile.css'
-import { MODES, RankList, ShareRows, Sunburst, divisionColors, eurShort, fmtValue, nf, pct } from './charts.jsx'
+import { RankList, ShareRows, Sunburst, divisionColors, eurShort, fmtValue, nf, pct } from './charts.jsx'
 import { getProfile, getRivals, getSimilarRivals } from './profileApi.js'
-import { Crumbs, Dependencias, Encargos, NearNet, authorityFacts, companyFacts, dependsCount, useStructure } from './structure.jsx'
+import { Crumbs, Dependencias, Encargos, NearNet, OrgTree, TwinSwap, authorityFacts, companyFacts, dependsCount, useStructure } from './structure.jsx'
 import { profileHref } from './route.js'
 
 const param = (k) => new URLSearchParams(window.location.hash.split('?')[1] || '').get(k)
+
+// The page's measure, 'eur' | 'n': one for every chart, kept across pages.
+function useMode() {
+  const [mode, set] = useState(() => { try { return localStorage.getItem('profile.mode') === 'n' ? 'n' : 'eur' } catch { return 'eur' } })
+  const setMode = (m) => { set(m); try { localStorage.setItem('profile.mode', m) } catch { /* no storage */ } }
+  return [mode, setMode]
+}
 
 export default function ProfilePage({ kind, id, onShowTenders }) {
   const [state, setState] = useState({ loading: true })
   const [tab, setTabState] = useState(() => param('tab') || 'resumen')
   const [alertOpen, setAlertOpen] = useState(false)
   const [scope, setScope] = useState('self')   // an órgano: 'tree' adds those that depend on it
+  const [mode, setMode] = useMode()
   const structure = useStructure(kind, id)
 
   useEffect(() => { setScope('self'); window.scrollTo(0, 0) }, [kind, id])
@@ -66,15 +76,15 @@ export default function ProfilePage({ kind, id, onShowTenders }) {
   return (
     <>
       <AppHeader />
-      <main className="tsheet">
+      <main className={`tsheet pf-page-${kind}`}>
         <div className="wrap tv pf">
           <div><button type="button" className="pnav-back" onClick={back}><ArrowLeft size={15} /> Volver</button></div>
           {state.loading && <Loading size={26} />}
           {state.error && <ErrorNote>No encontramos {kind === 'authority' ? 'este órgano' : 'esta empresa'}: {state.error}</ErrorNote>}
           {p && (kind === 'authority'
-            ? <Authority p={p} s={structure} scope={scope} setScope={setScope} busy={state.busy} tab={tab} setTab={setTab}
+            ? <Authority p={p} s={structure} mode={mode} setMode={setMode} scope={scope} setScope={setScope} busy={state.busy} tab={tab} setTab={setTab}
               onAlert={() => setAlertOpen(true)} onShowTenders={onShowTenders && (() => onShowTenders(org))} />
-            : <Company p={p} s={structure} tab={tab} setTab={setTab} onAlert={() => setAlertOpen(true)} onShowTenders={onShowTenders && (() => onShowTenders(org))} />)}
+            : <Company p={p} s={structure} mode={mode} setMode={setMode} tab={tab} setTab={setTab} onAlert={() => setAlertOpen(true)} onShowTenders={onShowTenders && (() => onShowTenders(org))} />)}
         </div>
       </main>
       {alertOpen && org && <SaveSearchModal filters={narrowTo(EXPLORE, org)} terms={[{ text: '', target: 'all' }]} onClose={() => setAlertOpen(false)} />}
@@ -84,33 +94,44 @@ export default function ProfilePage({ kind, id, onShowTenders }) {
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
 
-function Head({ kind, kicker, name, facts, actions, crumbs }) {
+function Head({ kind, kicker, name, facts, actions, crumbs, swap }) {
   return (
     <header className={`pf-head pf-${kind}`}>
       <div className="pf-kicker"><i aria-hidden="true" />{kicker}</div>
       {crumbs}
       <h2>{name}</h2>
       {facts.filter(Boolean).length > 0 && <div className="pf-facts">{facts.filter(Boolean).map((f, i) => <span key={i}>{f}</span>)}</div>}
+      {swap}
       <div className="pf-actions">{actions}</div>
     </header>
   )
 }
 
-function Kpis({ items, busy }) {
+// The page's figures. A tile with a `measure` ('eur' | 'n') is also the page's switch: pressed, every chart
+// below counts by it. The line under them says so, and what the figures cover (`note`).
+function Kpis({ items, busy, mode, setMode, note }) {
+  const xs = items.filter(Boolean)
+  const other = xs.find((x) => x.measure && x.measure !== mode)
   return (
-    <div className={`pf-kpis${busy ? ' stale' : ''}`} aria-busy={busy || undefined}>
-      {items.filter(Boolean).map(([label, value, title]) => (
-        <div key={label} className="pf-kpi" title={title}><span>{label}</span><b>{value}</b></div>
-      ))}
+    <div className="pf-figs">
+      <div className={`pf-kpis${busy ? ' stale' : ''}`} aria-busy={busy || undefined}>
+        {xs.map(({ label, value, title, measure }) => (measure
+          ? <button key={label} type="button" className="pf-kpi pf-kpi-m" aria-pressed={mode === measure} title={title}
+            onClick={() => setMode(measure)}><span>{label}</span><b>{value}</b></button>
+          : <div key={label} className="pf-kpi" title={title}><span>{label}</span><b>{value}</b></div>))}
+      </div>
+      <p className="pf-measure">
+        Los gráficos cuentan <b>{mode === 'eur' ? 'por importe' : 'por número de contratos'}</b>
+        {other && <>; pulsa «{other.label}» para contar {other.measure === 'eur' ? 'por importe' : 'por número'}</>}.
+        {note && <> {note}</>}
+      </p>
     </div>
   )
 }
 
-const ModeSeg = ({ value, onChange, label }) => <Seg label={label} value={value} onChange={onChange} items={MODES} />
-
 // ── Órgano de contratación ──────────────────────────────────────────────────
 
-function Authority({ p, s, scope, setScope, busy, tab, setTab, onAlert, onShowTenders }) {
+function Authority({ p, s, mode, setMode, scope, setScope, busy, tab, setTab, onAlert, onShowTenders }) {
   const [open, setOpen] = useState(null)
   // How many of its licitaciones are open now: from the search index, as the Licitaciones tab lists them.
   useEffect(() => {
@@ -127,56 +148,51 @@ function Authority({ p, s, scope, setScope, busy, tab, setTab, onAlert, onShowTe
   const chained = s?.ancestors?.some((a) => a.dir3 !== s.register?.dir3)
   return (
     <>
-      <Head kind="authority" kicker="Órgano de contratación" name={p.name} crumbs={<Crumbs s={s} />}
+      <Head kind="authority" kicker="Órgano de contratación" name={p.name} crumbs={<Crumbs s={s} />} swap={<TwinSwap kind="authority" s={s} />}
         facts={[<>Id <b className="mono">{p.id}</b></>, !chained && p.org_top_level && p.org_top_level !== p.name && <>Dentro de <b>{p.org_top_level}</b></>,
           ...authorityFacts(s)]}
         actions={<>
-          <a href={redHref('authority', p.id)}><Network size={15} aria-hidden="true" /> Ver en la red</a>
+          <a href={redHref('authority', p.id)}><Waypoints size={15} aria-hidden="true" /> Ver en la red</a>
           <button type="button" className="linkish" onClick={onAlert}><BellPlus size={15} aria-hidden="true" /> Avisarme de sus licitaciones</button>
         </>} />
-      {s?.children_total > 0 && (
-        <div className="pf-scope">
-          <Seg label="Alcance" value={scope} onChange={setScope}
-            items={[['self', 'Solo este órgano'], ['tree', s.children_total === 1 ? 'Con su dependiente' : `Con sus ${nf(s.children_total)} dependientes`]]} />
-          {tree && p.scope?.tree && <span className="muted small">Cifras de {nf(p.scope.authorities)} órganos que han adjudicado contratos; cada contrato cuenta una vez.</span>}
-        </div>
-      )}
-      <Kpis busy={busy} items={[
-        ['Contratos adjudicados', nf(k.contracts)],
-        ['Importe adjudicado', eurShort(k.awarded), `${Math.round(k.awarded).toLocaleString('es-ES')} €`],
-        ['Empresas adjudicatarias', nf(k.companies)],
-        !tree && open != null && ['Abiertas ahora', nf(open)],
-      ]} />
+      <div className="pf-top">
+        <Kpis busy={busy} mode={mode} setMode={setMode} items={[
+          { label: 'Importe adjudicado', value: eurShort(k.awarded), title: `${Math.round(k.awarded).toLocaleString('es-ES')} €`, measure: 'eur' },
+          { label: 'Contratos adjudicados', value: nf(k.contracts), measure: 'n' },
+          { label: 'Empresas adjudicatarias', value: nf(k.companies) },
+          !tree && open != null && { label: 'Abiertas ahora', value: nf(open) },
+        ]} note={tree && p.scope?.tree && <>Suman {nf(p.scope.authorities)} órganos que han adjudicado contratos (este y sus dependientes); cada contrato cuenta una vez.</>} />
+        <OrgTree id={p.id} name={p.name} s={s} tree={tree} busy={busy} onTree={(on) => setScope(on ? 'tree' : 'self')}
+          onMore={() => setTab('dependencias')} />
+      </div>
       <Tabs items={tabs} value={shown} onChange={setTab} />
-      {shown === 'resumen' && <AuthoritySummary p={p} s={s} />}
-      {shown === 'dependencias' && <Dependencias s={s} />}
-      {shown === 'licitaciones' && <AuthorityTenders id={p.id} onShowTenders={onShowTenders} />}
+      <TabPanel tab={shown} order={tabs.map(([k]) => k)}>
+        {shown === 'resumen' && <AuthoritySummary p={p} mode={mode} />}
+        {shown === 'dependencias' && <Dependencias s={s} />}
+        {shown === 'licitaciones' && <AuthorityTenders id={p.id} onShowTenders={onShowTenders} />}
+      </TabPanel>
     </>
   )
 }
 
-function AuthoritySummary({ p, s }) {
-  const [adj, setAdj] = useState('eur')
-  const [cpv, setCpv] = useState('eur')
+function AuthoritySummary({ p, mode }) {
   const colors = divisionColors(p.cpv.divisions)
-  const top3 = shareOfTop(p.companies, adj, 3, adj === 'eur' ? p.kpis.awarded : null)
+  const top3 = shareOfTop(p.companies, 'eur', 3, p.kpis.awarded)
   return (
     <div className="pf-body">
       <div className="pf-pair">
-        <Card className="pf-company" title={<>A quién adjudica <span className="muted">· {nf(p.n_companies)} empresas</span></>}
-          aside={<ModeSeg label="A quién adjudica" value={adj} onChange={setAdj} />}>
+        <Card className="pf-company" title={<>A quién adjudica <span className="muted">· {nf(p.n_companies)} empresas</span></>}>
           {p.companies.length ? <>
-            {p.n_companies > 3 && adj === 'eur' && <p className="pf-why">Las 3 primeras se llevan el <b>{pct(top3)}</b> del importe.</p>}
-            <div className="pf-scroll"><RankList rows={p.companies} mode={adj} kind="company" /></div>
+            {p.n_companies > 3 && <p className="pf-why">Las 3 primeras se llevan el <b>{pct(top3)}</b> del importe.</p>}
+            <div className="pf-scroll"><RankList rows={p.companies} mode={mode} kind="company" /></div>
           </> : <p className="muted small">Ningún contrato adjudicado en el grafo.</p>}
         </Card>
-        <Card title="Qué compra" aside={<ModeSeg label="Qué compra" value={cpv} onChange={setCpv} />}>
+        <Card title="Qué compra">
           <p className="pf-why">Por división CPV (dentro) y grupo (fuera). Pulsa un sector para ver sus grupos. Un contrato con varios CPV cuenta en cada uno; el total del centro lo cuenta una vez.</p>
-          <Sunburst data={p.cpv} mode={cpv} colors={colors} totalLabel={(m) => (m === 'eur' ? 'adjudicados' : 'contratos')} />
+          <Sunburst data={p.cpv} mode={mode} colors={colors} totalLabel={(m) => (m === 'eur' ? 'adjudicados' : 'contratos')} />
         </Card>
       </div>
-      <HowItAwards how={p.how} />
-      <NearNet kind="authority" p={p} s={s} />
+      <HowItAwards how={p.how} mode={mode} />
     </div>
   )
 }
@@ -190,8 +206,7 @@ function shareOfTop(rows, mode, k, total) {
 
 // Three questions, each with its own unit and nothing else on the same scale: by what procedure (its
 // contracts), how many offers its lots draw (its lots), and how much goes to pymes (its lots).
-function HowItAwards({ how }) {
-  const [mode, setMode] = useState('n')
+function HowItAwards({ how, mode }) {
   const share = mode === 'eur' ? 'share_eur' : 'share_n'
   const procs = how.procedures.slice(0, 5)
   const rest = how.procedures.slice(5).reduce((a, x) => a + x[share], 0)
@@ -205,7 +220,7 @@ function HowItAwards({ how }) {
   const smeShare = sme.known[mode] ? sme.yes[mode] / sme.known[mode] : null
   const unit = mode === 'eur' ? 'del importe' : 'de los'
   return (
-    <Card title="Cómo adjudica" aside={<Seg label="Cómo adjudica" value={mode} onChange={setMode} items={[['n', 'Por número'], ['eur', 'Por importe']]} />}>
+    <Card title="Cómo adjudica">
       <div className="pf-how">
         <section>
           <h4>¿Por qué procedimiento?</h4>
@@ -279,63 +294,63 @@ function AuthorityTenders({ id, onShowTenders }) {
 
 // ── Empresa ─────────────────────────────────────────────────────────────────
 
-function Company({ p, s, tab, setTab, onAlert, onShowTenders }) {
+function Company({ p, s, mode, setMode, tab, setTab, onAlert, onShowTenders }) {
   const k = p.kpis
   const c = p.contracts
   const tabs = [['resumen', 'Resumen'], ['competencia', 'Competencia'], ['licitaciones', `Licitaciones · ${nf(c.n_won + c.n_lost)}`]]
   const shown = tabs.some(([x]) => x === tab) ? tab : 'resumen'
   return (
     <>
-      <Head kind="company" kicker={p.is_ute ? 'Empresa · UTE' : publicBody(p, s) ? 'Empresa · Entidad pública' : 'Empresa'} name={p.name}
+      <Head kind="company" swap={<TwinSwap kind="company" s={s} />} kicker={p.is_ute ? 'Empresa · UTE' : publicBody(p, s) ? 'Empresa · Entidad pública' : 'Empresa'} name={p.name}
         facts={[<>NIF <b className="mono">{p.id}</b></>, p.aliases?.length > 0 && <>También como «{p.aliases.slice(0, 2).join('», «')}»</>,
           ...companyFacts(s)]}
         actions={<>
-          <a href={redHref('company', p.id)}><Network size={15} aria-hidden="true" /> Ver en la red</a>
+          <a href={redHref('company', p.id)}><Waypoints size={15} aria-hidden="true" /> Ver en la red</a>
           <button type="button" className="linkish" onClick={onAlert}><BellPlus size={15} aria-hidden="true" /> Avisarme cuando gane</button>
           {onShowTenders && <button type="button" className="linkish" onClick={onShowTenders}><Search size={15} aria-hidden="true" /> Sus adjudicaciones en el buscador</button>}
         </>} />
-      <Kpis items={[
-        ['Contratos ganados', nf(k.won)],
-        ['Importe ganado', eurShort(k.awarded), `${Math.round(k.awarded).toLocaleString('es-ES')} €`],
-        k.took_part ? ['Tasa de éxito', pct(k.won / k.took_part), `Ganó ${nf(k.won)} de los ${nf(k.took_part)} contratos en los que participó`] : null,
-        ['Órganos clientes', nf(k.authorities)],
+      <Kpis mode={mode} setMode={setMode} items={[
+        { label: 'Importe ganado', value: eurShort(k.awarded), title: `${Math.round(k.awarded).toLocaleString('es-ES')} €`, measure: 'eur' },
+        { label: 'Contratos ganados', value: nf(k.won), measure: 'n' },
+        k.took_part ? { label: 'Tasa de éxito', value: pct(k.won / k.took_part), title: `Ganó ${nf(k.won)} de los ${nf(k.took_part)} contratos en los que participó` } : null,
+        { label: 'Órganos clientes', value: nf(k.authorities) },
       ]} />
       <Tabs items={tabs} value={shown} onChange={setTab} />
-      {shown === 'resumen' && <CompanySummary p={p} s={s} />}
-      {shown === 'competencia' && <Competition id={p.id} />}
-      {shown === 'licitaciones' && <CompanyTenders c={c} />}
+      <TabPanel tab={shown} order={tabs.map(([k]) => k)}>
+        {shown === 'resumen' && <CompanySummary p={p} s={s} mode={mode} />}
+        {shown === 'competencia' && <Competition id={p.id} />}
+        {shown === 'licitaciones' && <CompanyTenders c={c} />}
+      </TabPanel>
     </>
   )
 }
 
 const publicBody = (p, s) => !!(p.register?.invente || s?.register?.invente)
 
-function CompanySummary({ p, s }) {
-  const [cli, setCli] = useState('eur')
-  const [cpv, setCpv] = useState('eur')
+function CompanySummary({ p, s, mode }) {
+  const cli = mode
   const colors = divisionColors(p.cpv.divisions)
   const first = shareOfTop(p.authorities, cli, 1, cli === 'eur' ? p.kpis.awarded : p.kpis.won)
   return (
     <div className="pf-body">
       <div className="pf-pair">
-        <Card className="pf-authority" title={<>De quién depende <span className="muted">· {nf(p.n_authorities)} órganos</span></>}
-          aside={<ModeSeg label="De quién depende" value={cli} onChange={setCli} />}>
+        <Card className="pf-authority" title={<>De quién depende <span className="muted">· {nf(p.n_authorities)} órganos</span></>}>
           {p.authorities.length ? <>
             {p.n_authorities > 1 && <p className="pf-why">Su primer cliente le da el <b>{pct(first)}</b> {cli === 'eur' ? 'del importe' : 'de los contratos'}.</p>}
             <div className="pf-scroll"><RankList rows={p.authorities} mode={cli} kind="authority" /></div>
           </> : <p className="muted small">Ningún contrato ganado en el grafo.</p>}
         </Card>
-        <Card title="Qué vende" aside={<ModeSeg label="Qué vende" value={cpv} onChange={setCpv} />}>
+        <Card title="Qué vende">
           <p className="pf-why">
             Lo que gana, por división CPV (dentro) y grupo (fuera). Pulsa un sector para ver sus grupos.
             {p.bid_data && ' Al lado, cuántos de los contratos en los que participó en ese sector ganó.'}
           </p>
-          <Sunburst data={p.cpv} mode={cpv} colors={colors} totalLabel={(m) => (m === 'eur' ? 'ganados' : 'contratos')}
+          <Sunburst data={p.cpv} mode={mode} colors={colors} totalLabel={(m) => (m === 'eur' ? 'ganados' : 'contratos')}
             note={p.bid_data ? (d) => (d.took_part ? `${pct(d.n / d.took_part)} éxito` : null) : null} />
         </Card>
       </div>
-      {(p.encargos || publicBody(p, s)) && <Encargos e={p.encargos} />}
-      <NearNet kind="company" p={p} s={s} />
+      {(p.encargos || publicBody(p, s)) && <Encargos e={p.encargos} mode={mode} />}
+      <NearNet p={p} s={s} />
     </div>
   )
 }

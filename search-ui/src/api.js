@@ -164,18 +164,6 @@ export async function getSavedIds() {
 }
 
 
-// ── Pliegos ─────────────────────────────────────────────────────────────────
-
-export async function getPliegos(syndicationId) {
-  const r = await fetch(`${BASE}/api/pliegos/${encodeURIComponent(syndicationId)}`, { credentials: 'include' })
-  const data = await r.json().catch(() => ({}))
-  if (!r.ok) {
-    if (r.status === 404) return null;
-    throw new Error(data.detail || r.statusText || 'fetch pliegos failed')
-  }
-  return data
-}
-
 
 
 // ── Account (Mi perfil) ─────────────────────────────────────────────────────
@@ -212,6 +200,14 @@ export const deleteSearch = (id) => call('DELETE', `/api/users/me/searches/${id}
 export const previewSearch = (id) => call('GET', `/api/users/me/searches/${id}/preview`)
 export const sendSearchNow = (id) => call('POST', `/api/users/me/searches/${id}/send`)
 export const emailPreviewUrl = (id) => `${BASE}/api/users/me/searches/${id}/email`
+/** A saved search's next email, as it would go now: {html, subject, total, since}. */
+export async function fetchSearchEmail(id) {
+  const r = await fetch(`${BASE}/api/users/me/searches/${id}/email?only_new=1`, { credentials: 'include' })
+  if (!r.ok) throw new Error(r.statusText || 'preview failed')
+  const subject = r.headers.get('X-Email-Subject')
+  return { html: await r.text(), subject: subject ? decodeURIComponent(subject) : '',
+    total: Number(r.headers.get('X-Email-Total') || 0), since: r.headers.get('X-Email-Since') || null }
+}
 
 /** Searches to suggest to the signed-in user, from their company (search-api/suggestions.py):
  *  {status: 'ready'|'pending', generic, company, searches: [{text, why}], filter_examples, province}. */

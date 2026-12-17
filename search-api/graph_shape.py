@@ -83,6 +83,21 @@ class Graph:
         return {"center": center, "nodes": list(self.nodes.values()), "edges": list(self.edges.values()), **meta}
 
 
+def add_twins(g: Graph, rows: list[dict]) -> None:
+    """Rows {nif, co_name, is_ute, au_id?, au_name, org_top_level} from graph_api._TWINS into `g`: the
+    empresa marked public, and with its órgano (both marked public) joined by SAME_ENTITY_AS. A node that
+    was not in `g` before is marked twin_only."""
+    had = set(g.nodes)
+    for r in rows:
+        cid = g.node("company", r.get("nif"), name=r.get("co_name"), is_ute=r.get("is_ute"), public=True)
+        if r.get("au_id"):
+            aid = g.node("authority", r["au_id"], name=r.get("au_name"), org_top_level=r.get("org_top_level"), public=True)
+            g.edge(cid, aid, "SAME_ENTITY_AS")
+    for nid, n in g.nodes.items():
+        if nid not in had:
+            n["twin_only"] = True
+
+
 def contract_props(c: dict) -> dict:
     return {"name": c.get("title") or c.get("expediente") or c.get("syndication_id"),
             "expediente": c.get("expediente"), "amount": c.get("budget_amount"),
@@ -185,11 +200,29 @@ def rank_counterparts(rows: list[dict], sort: str) -> list[dict]:
 
 
 def keep_participants(rows: list[dict], mode: str, keep: str | None = None) -> list[dict]:
-    """The participation rows to draw: all of them, or with "winners" the winning ones and every row
-    of the company `keep` (the centre of the drawing, whatever it got)."""
+    """The participation rows to draw: all of them, or with "winners" the winning ones. Around a company
+    (`keep`, the centre of the drawing) "winners" is narrower: every row of its own, whatever it got, and
+    the winners of the lots it took part in (its partners, or who beat it), not those of the contracts'
+    other lots, which only share an authority with it. A bid of its that named no lot counts as one on the
+    contract's lot when the contract's winners won a single one."""
     if mode == "all":
         return list(rows)
-    return [r for r in rows if r.get("outcome") == "won" or (keep is not None and r["nif"] == keep)]
+    if keep is None:
+        return [r for r in rows if r.get("outcome") == "won"]
+    won_lots: dict[str, set] = {}
+    for r in rows:
+        if r.get("outcome") == "won" and r.get("lot_key"):
+            won_lots.setdefault(r["sid"], set()).add(r["lot_key"])
+    its = set()
+    for r in rows:
+        if r["nif"] != keep:
+            continue
+        if r.get("lot_key"):
+            its.add((r["sid"], r["lot_key"]))
+        elif len(won_lots.get(r["sid"], ())) == 1:
+            its.add((r["sid"], next(iter(won_lots[r["sid"]]))))
+    return [r for r in rows if r["nif"] == keep
+            or (r.get("outcome") == "won" and (r["sid"], r.get("lot_key")) in its)]
 
 
 def mark_bidders(g: Graph, sids: list[str], rows: list[dict], kept: list[dict]) -> None:

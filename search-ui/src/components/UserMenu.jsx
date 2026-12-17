@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { useAuth } from '../AuthContext.jsx'
-import { LogOut, Network, UserRound, Bell, Bookmark } from '../icons.js'
+import { LogOut, FlaskConical, UserRound, Bell, Bookmark } from '../icons.js'
 import { goAccount } from './account/route.js'
 
 export default function UserMenu() {
@@ -44,14 +44,14 @@ export default function UserMenu() {
           </div>
           <hr />
           <button type="button" role="menuitem" onClick={go('perfil')}><UserRound size={16} /> Mi perfil</button>
-          <button type="button" role="menuitem" onClick={go('suscripciones')}><Bell size={16} /> Búsquedas guardadas y suscripciones</button>
+          <button type="button" role="menuitem" onClick={go('suscripciones')}><Bell size={16} /> Alertas</button>
           <button type="button" role="menuitem" onClick={go('guardadas')}><Bookmark size={16} /> Licitaciones guardadas</button>
           <hr />
           <button
             type="button" role="menuitem"
             onClick={() => { setOpen(false); window.location.hash = '#/pilot' }}
           >
-            <Network size={16} /> Piloto documental
+            <FlaskConical size={16} /> Piloto documental
           </button>
           <hr />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); logout() }}>

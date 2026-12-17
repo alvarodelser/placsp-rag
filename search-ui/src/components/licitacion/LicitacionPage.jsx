@@ -3,15 +3,16 @@
 // pieces (../tender), so a tender looks the same in both: the head, then tabs.
 //   Resumen     the object, the award, guarantees and conditions, the timeline; the record's facts beside.
 //   Lotes       each lot: amount, winners and offers (graph), solvency and award criteria (platform pliego).
-//   Documentos  the pliegos and the licitación's documents, each opening the original.
+//   Documentos  the pliegos and the licitación's documents, each shown beside the list as published.
 //   Similares   the licitaciones closest in meaning (the stored vectors), all or only those still open, as
 //               the search's result cards with how alike each is, in a list that scrolls and loads on.
 // Only what the platform and the graph publish: nothing that needs the documents to be read by AI.
-import { useCallback, useEffect, useRef, useState } from 'react'
+// The documents are shown as the Plataforma serves them, in a frame; we keep no copy.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getLicitacion, getSimilar } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
 import { money } from '../../format.js'
-import { ArrowLeft, Bookmark, ExternalLink, Network, Trophy } from '../../icons.js'
+import { ArrowLeft, Bookmark, ExternalLink, Waypoints, Trophy } from '../../icons.js'
 import { redHref } from '../../red/model.js'
 import { profileHref } from '../profile/route.js'
 import AppHeader from '../AppHeader.jsx'
@@ -19,7 +20,8 @@ import ResultCard from '../ResultCard.jsx'
 import { goSearch } from '../account/route.js'
 import TenderHead, { daysLeft } from '../tender/Head.jsx'
 import Criteria, { sortCriteria } from '../tender/Criteria.jsx'
-import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, Tabs } from '../tender/ui.jsx'
+import OriginalPane, { extOf } from '../tender/OriginalPane.jsx'
+import { Card, DocCard, ErrorNote, ExtLink, Facts, Loading, ReqGroups, Seg, TabPanel, Tabs } from '../tender/ui.jsx'
 import { CpvCodes, CpvList, Money, dmy, nutsLabel, tenderState } from '../tender/codes.jsx'
 import '../tender/tender.css'
 import { docName, lotNumber, statusLabel } from './facts.js'
@@ -59,7 +61,7 @@ export default function LicitacionPage({ id }) {
   return (
     <>
       <AppHeader />
-      <main className="tsheet">
+      <main className="tsheet lic-page">
         <div className="wrap tv">
           <div><button type="button" className="pnav-back" onClick={back}><ArrowLeft size={15} /> Volver</button></div>
           {state.loading && <Loading size={26} />}
@@ -98,7 +100,7 @@ function Licitacion({ doc, pliego, award, tab, setTab, saved, onSave }) {
           )}
           {doc.syndication_id && (
             <a className="relgutter red" aria-label="Ver en la red" href={redHref('contract', doc.syndication_id)} title="Ver en la red: quién la adjudica, quién la gana y quién licita">
-              <Network size={20} />
+              <Waypoints size={20} />
               <span>Red</span>
             </a>
           )}
@@ -111,11 +113,12 @@ function Licitacion({ doc, pliego, award, tab, setTab, saved, onSave }) {
         </>} />
 
       <Tabs items={tabs} value={shown} onChange={setTab} />
-
-      {shown === 'resumen' && <Summary doc={doc} pliego={pliego} award={award} lots={lots} docs={docs} onLots={() => setTab('lotes')} />}
-      {shown === 'lotes' && <Lots lots={lots} pliego={pliego} first={param('lote')} />}
-      {shown === 'documentos' && <Documents docs={docs} />}
-      {shown === 'similares' && <Similar id={doc._id} />}
+      <TabPanel tab={shown} order={tabs.map(([k]) => k)}>
+        {shown === 'resumen' && <Summary doc={doc} pliego={pliego} award={award} lots={lots} docs={docs} onLots={() => setTab('lotes')} />}
+        {shown === 'lotes' && <Lots lots={lots} pliego={pliego} first={param('lote')} />}
+        {shown === 'documentos' && <Documents docs={docs} />}
+        {shown === 'similares' && <Similar id={doc._id} />}
+      </TabPanel>
     </>
   )
 }
@@ -160,7 +163,8 @@ function documentsOf(doc, pliego) {
     .map((d, i) => {
       const [head, ...rest] = (d.name || '').split(': ')
       const role = ROLE.find(([re]) => re.test(head))?.[1]
-      return { ...d, seq: i + 1, role: role || 'Documento', title: (rest.join(': ') || (!role && d.name) || docName(d.url) || `Documento ${i + 1}`) }
+      return { ...d, seq: i + 1, role: role || 'Documento', title: (rest.join(': ') || (!role && d.name) || docName(d.url) || `Documento ${i + 1}`),
+        ext: extOf(rest.join(': '), d.name, docName(d.url)) }
     })
 }
 
@@ -258,33 +262,79 @@ function Conditions({ c }) {
 }
 
 // Publication, each change of state, the deadline and the award, in order and once each, as a line of steps
-// (as the guide draws it): what has happened is filled in; the deadline still ahead and an award not yet
-// made are hollow, the award with no date. Just below the tabs, across the Resumen.
+// (as the guide draws it). The line is drawn in blue as far as today and in grey beyond: the stretch today
+// falls in fills in proportion to the time gone, with a dot for today. Above each stretch, how long it lasts
+// (or, in the current one, how long is left). The dates read «12 mar», the year only on the first and where
+// it changes; the whole date on hover. An award not yet made is the last, hollow step, with no date, and the
+// stretch towards it dashed. Just below the tabs, across the Resumen.
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+const MES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+const DAY = 864e5
+const dayOf = (d) => Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`)
+
+// A length of time in days, as one reads it: «12 días», «3 meses», «2 años»; nothing within the day.
+function spanEs(days) {
+  const d = Math.round(days)
+  if (d < 1) return ''
+  if (d < 45) return d === 1 ? '1 día' : `${d} días`
+  const m = Math.round(d / 30.44)
+  if (m < 24) return m === 1 ? '1 mes' : `${m} meses`
+  return `${String(Math.round((d / 365.25) * 2) / 2).replace('.', ',')} años`
+}
+
 function Chronology({ doc, lots }) {
-  const today = new Date().toISOString().slice(0, 10)
+  const now = dayOf(new Date().toISOString())
   const awarded = doc.award_date || lots.map((l) => l.award_date).filter(Boolean).sort()[0]
   const events = [
     [doc.publication_date, 'Publicación'],
     ...(doc.status_history || []).filter((x) => x.code && x.date && x.code !== 'PUB').map((x) => [x.date, statusLabel(x.code)]),
     [doc.submission_deadline, 'Fin de ofertas'],
     [awarded, 'Adjudicación'],
-  ].filter(([d]) => d).sort(([a], [b]) => String(a).localeCompare(String(b)))
+  ].filter(([d]) => d && !Number.isNaN(dayOf(d))).sort(([a], [b]) => String(a).localeCompare(String(b)))
   const seen = new Set()
   const xs = events.filter(([d, e]) => { const k = `${String(d).slice(0, 10)}|${e}`; return !seen.has(k) && seen.add(k) })
-    .map(([d, e]) => ({ date: dmy(d), label: e, done: String(d).slice(0, 10) <= today }))
+    .map(([d, label]) => ({ t: dayOf(d), label }))
   // Still open to offers, or awaiting the award: the award is the step to come.
   const closed = /adjudic|formaliz|resuel|anulad|desist|renunc|desiert/i.test(`${doc.status_label || ''} ${doc.result_label || ''}`)
-  if (!awarded && !closed && xs.length) xs.push({ date: '—', label: 'Adjudicación', done: false })
+  if (!awarded && !closed && xs.length) xs.push({ t: null, label: 'Adjudicación' })
   if (!xs.length) return null
+
+  // The stretch from step i to the next: how much of it is behind us (p, 0–1) and what to say above it.
+  const stretch = (a, b) => {
+    if (b == null) return { p: 0, wait: true, say: a <= now ? `${spanEs((now - a) / DAY) || 'hoy'} en espera` : '' }
+    const p = b === a ? (now >= a ? 1 : 0) : Math.min(1, Math.max(0, (now - a) / (b - a)))
+    if (p > 0 && p < 1) return { p, today: true, say: `quedan ${spanEs((b - now) / DAY)}` }
+    return { p, say: spanEs((b - a) / DAY) }
+  }
+  let year = null
   return (
     <section className="tv-card tv-chrono">
       <h3>Cronología</h3>
       <ol className="tl-steps">
-        {xs.map((x, i) => (
-          <li key={i} className={x.done ? 'done' : 'next'} title={x.done ? undefined : 'Todavía no'}>
-            <i aria-hidden="true" /><b>{x.date}</b><span>{x.label}</span>
-          </li>
-        ))}
+        {xs.map((x, i) => {
+          const dt = x.t != null && new Date(x.t)
+          const y = dt && dt.getUTCFullYear()
+          const showYear = dt && y !== year
+          if (dt) year = y
+          const s = i < xs.length - 1 && stretch(x.t, xs[i + 1].t)
+          const done = x.t != null && x.t <= now
+          return (
+            <li key={i} className={done ? 'done' : 'next'} title={done ? undefined : 'Todavía no'}>
+              <i aria-hidden="true" />
+              {dt
+                ? <b><time dateTime={dt.toISOString().slice(0, 10)} title={`${dt.getUTCDate()} de ${MES_LARGO[dt.getUTCMonth()]} de ${y}`}>
+                    {dt.getUTCDate()} {MES[dt.getUTCMonth()]}{showYear && <small> {y}</small>}</time></b>
+                : <b>—</b>}
+              <span>{x.label}</span>
+              {s && (
+                <span className={`tl-seg${s.wait ? ' wait' : ''}${s.today ? ' now' : ''}`} style={{ '--p': `${(s.p * 100).toFixed(1)}%`, '--at': `${(s.p * 100).toFixed(1)}%`, '--i': i }} aria-hidden="true">
+                  {s.today && <em title="Hoy" />}
+                  {s.say && <small>{s.say}</small>}
+                </span>
+              )}
+            </li>
+          )
+        })}
       </ol>
     </section>
   )
@@ -297,6 +347,10 @@ function Lots({ lots, pliego, first }) {
   const one = lots.length === 1
   const forLot = (x) => one || x.lote == null || String(x.lote) === String(l.number)
   const name = l.name || l.graphName
+  // The pliego's criteria for this lot.
+  const cs = useMemo(() => sortCriteria((pliego?.criterios_adjudicacion || []).filter(forLot).map((x) => ({
+    name: x.nombre, points: x.ponderacion, subtype: KIND[x.tipo], description: x.subtipo, note: x.nota,
+  }))), [pliego, l.number]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="lv">
       {!one && <Seg label="Lotes" value={i} onChange={setI} items={lots.map((x, k) => [k, `Lote ${x.number}`, x.name])} />}
@@ -314,11 +368,7 @@ function Lots({ lots, pliego, first }) {
         {!(l.winners || []).length && l.amount == null && !(l.cpv || []).length && <p className="muted small">Sin datos del lote todavía.</p>}
       </section>
       {pliego && <Requirements c={pliego} forLot={forLot} />}
-      {pliego && (
-        <Criteria cs={sortCriteria((pliego.criterios_adjudicacion || []).filter(forLot).map((x) => ({
-          name: x.nombre, points: x.ponderacion, subtype: KIND[x.tipo], description: x.subtipo, note: x.nota,
-        })))} />
-      )}
+      <Criteria cs={cs} />
     </div>
   )
 }
@@ -341,17 +391,40 @@ function Requirements({ c, forLot }) {
   return <section className="tv-card"><ReqGroups title="Solvencia y requisitos de participación" groups={groups} /></section>
 }
 
-// Each document is one card; anywhere on it opens the original where it was published.
+// The documents beside a viewer: each one card, the one picked shown in a frame as the Plataforma
+// publishes it (we keep no copy), the first one at the start; the one shown is in the address (?doc=N).
 function Documents({ docs }) {
+  const [seq, setSeq] = useState(() => Number(param('doc')) || docs[0]?.seq)
   if (!docs.length) return <p className="empty">Sin documentos publicados.</p>
+  const d = docs.find((x) => x.seq === seq) || docs[0]
+  const pick = (x) => {
+    setSeq(x.seq)
+    const [base, q] = window.location.hash.split('?')
+    const ps = new URLSearchParams(q || '')
+    ps.set('tab', 'documentos')
+    ps.set('doc', x.seq)
+    window.history.replaceState(window.history.state, '', `${base}?${ps}`)
+  }
   return (
-    <ol className="docs">
-      {docs.map((d) => (
-        <DocCard key={d.url} seq={d.seq} onOpen={() => window.open(d.url, '_blank', 'noopener')}
-          meta={<span className="chip">{d.role}</span>}
-          title={<a className="doc-link" href={d.url} target="_blank" rel="noopener noreferrer">{d.title}</a>} />
-      ))}
-    </ol>
+    <div className="lic-docs">
+      <ol className="docs">
+        {docs.map((x) => (
+          <DocCard key={x.url} seq={x.seq} on={x === d} onOpen={() => pick(x)}
+            meta={<><span className="chip">{x.role}</span>{x.ext && <span className="muted">{x.ext.toUpperCase()}</span>}</>}
+            title={<button type="button" className="linkish" onClick={() => pick(x)}>{x.title}</button>}
+            links={<ExtLink href={x.url}>Original</ExtLink>} />
+        ))}
+      </ol>
+      <section className="lic-viewer" aria-label="Documento">
+        <div className="lic-viewer-head">
+          <span className="chip">{d.role}</span>
+          <b className="lic-viewer-title" title={d.title}>{d.title}</b>
+          <ExtLink href={d.url}>Abrir en la Plataforma</ExtLink>
+        </div>
+        <OriginalPane url={d.url} ext={d.ext} title={d.title} />
+        <p className="muted small">Tal como lo publica la Plataforma de Contratación. Si no se muestra aquí, ábrelo en la Plataforma.</p>
+      </section>
+    </div>
   )
 }
 

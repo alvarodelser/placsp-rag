@@ -56,7 +56,7 @@ describe('App', () => {
     // The same input, now on companies; the contract list and its Filtros give way to the network's tools.
     expect(screen.getByRole('combobox', { name: /solo empresas/ })).toBe(box)
     expect(screen.getByText(/Sin resultados/).closest('main')).not.toBeVisible()
-    expect(screen.getByRole('button', { name: /Limpiar/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Filtros/ }).getAttribute('aria-haspopup')).toBe('dialog')
     expect(screen.queryByText(/Explora la red/)).toBeNull()
 
     await act(async () => {
@@ -65,7 +65,7 @@ describe('App', () => {
     })
     expect(screen.getByRole('searchbox', { name: /buscar licitaciones/i })).toBe(box)
     expect(screen.getByText(/Sin resultados/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: /Limpiar/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filtros' }).getAttribute('aria-haspopup')).toBeNull()
   })
 
   it('prefetches the next page and shows it without asking again', async () => {

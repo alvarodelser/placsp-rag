@@ -1,6 +1,8 @@
 /* search-ui/src/components/profile/profile.css — an órgano's or an empresa's page, inside .tsheet (tender.css
-   gives the tokens, cards, tabs and switches). What lists companies is tinted green, what lists authorities
-   blue: the Red's colours. */
+   gives the tokens, cards, tabs and switches). The page background is tinted by kind, faintly: blue for an
+   órgano, green for an empresa (the Red's colours); the picked tab and segment, bars and kickers use the same. */
+main.tsheet.pf-page-authority { background: #f6f8fc; --hl: #2563eb; }
+main.tsheet.pf-page-company { background: #f6faf7; --hl: #15803d; }   /* a shade darker than --co: white text on it */
 .pf { --co: #16a34a; --co-ink: #14603c; --co-line: #b7e3c6; --co-soft: #f6fcf8; --co-track: #e3f2e8;
       --au: #2563eb; --au-ink: #1e40af; --au-line: #bfd2f8; --au-soft: #f6f9ff; --au-track: #e3ebfb;
       --bar: var(--accent); --track: var(--accent-soft); }
@@ -8,8 +10,6 @@
 /* Head */
 .pf-head { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; display: grid; gap: 8px; background: #fff;
   position: static; z-index: auto; box-shadow: none; }   /* not the app's sticky <header> (styles.css) */
-.pf-head.pf-authority { border-color: var(--au-line); background: var(--au-soft); }
-.pf-head.pf-company { border-color: var(--co-line); background: var(--co-soft); }
 .pf-kicker { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
 .pf-kicker i { width: 10px; height: 10px; border-radius: 50%; }
 .pf-authority .pf-kicker { color: var(--au-ink); } .pf-authority .pf-kicker i { background: var(--au); }
@@ -20,11 +20,27 @@
 .pf-actions { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13.5px; }
 .pf-actions > a, .pf-actions > button { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-height: 32px; }
 
-/* KPIs */
-.pf-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+/* KPIs, and beside them an órgano's «Jerarquía» */
+.pf-top { display: grid; gap: 12px 16px; align-items: start; }
+.pf-top:has(> .pf-tree) { grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
+@media (max-width: 760px) { .pf-top:has(> .pf-tree) { grid-template-columns: 1fr; } }
+.pf-figs { display: grid; gap: 8px; min-width: 0; }
+.pf-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .pf-kpi { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; display: grid; gap: 2px; }
 .pf-kpi span { font-size: 12.5px; color: var(--muted); }
 .pf-kpi b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
+/* The two tiles that are also the page's measure: pressed, a bar in the page's colour along the bottom. */
+.pf .pf-kpi-m { position: relative; text-align: left; color: var(--ink); background: #fff; border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 12px 16px; font: inherit; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+.pf .pf-kpi-m::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--hl);
+  transform: scaleX(0); transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+.pf .pf-kpi-m[aria-pressed="true"] { border-color: color-mix(in srgb, var(--hl) 45%, var(--line)); }
+.pf .pf-kpi-m[aria-pressed="true"]::after { transform: scaleX(1); }
+.pf .pf-kpi-m[aria-pressed="true"] span { color: var(--hl); font-weight: 600; }
+.pf button.pf-kpi-m:hover:not(:disabled) { background: #fff; border-color: color-mix(in srgb, var(--hl) 45%, var(--line)); }
+.pf .pf-kpi-m[aria-pressed="false"] b { color: var(--ink-2); }
+.pf-measure { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.pf-measure b { color: var(--ink-2); font-weight: 600; }
 
 /* Layout */
 .pf-body { display: grid; gap: 16px; }
@@ -37,10 +53,6 @@
 .pf-scroll-tall { max-height: 560px; }
 .pf-listhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
 .pf-listhead .linkish { display: inline-flex; align-items: center; gap: 6px; }
-
-/* Tinted cards (what they list) */
-.pf .tv-card.pf-company { border-color: var(--co-line); background: var(--co-soft); }
-.pf .tv-card.pf-authority { border-color: var(--au-line); background: var(--au-soft); }
 
 /* Bars */
 .pf-bar { display: block; height: 7px; border-radius: 4px; background: var(--track); overflow: hidden; }
@@ -73,11 +85,19 @@
 .pf-big + .pf-why { margin-top: 2px; }
 
 /* Sunburst */
-.pf-sun { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.pf-sun svg { width: 240px; height: 240px; flex: none; }
+.pf-sun { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: flex-start; justify-content: center; }
+.pf-sun-chart { flex: 0 1 280px; min-width: 220px; display: flex; justify-content: center; }
+.pf-sun svg { width: 100%; max-width: 280px; aspect-ratio: 1; height: auto; display: block; }
 .pf-sun path { transition: opacity .15s; }
-.pf-sun-big { font-size: 18px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
-.pf-sun-sub { font-size: 10.5px; fill: var(--muted); }
+.pf-sun-hole { fill: #fff; }
+.pf-sun-hole.back { cursor: pointer; }
+.pf-sun-hole.back:hover { fill: var(--subtle); }
+.pf-sun-centre { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 1px; line-height: 1.1; overflow: hidden; }
+.pf-sun-centre b { font-size: 13px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pf-sun-centre span { font-size: 7.5px; color: var(--muted); max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.pf-sun-centre .pf-sun-up { font-size: 9px; line-height: 1; }
+.pf-sun-trail { font-size: 12.5px; color: var(--muted); padding: 0 6px 4px; }
+.pf-sun-trail button:disabled { color: var(--ink); cursor: default; text-decoration: none; }
 .pf-legend { flex: 1 1 200px; min-width: 0; display: grid; gap: 4px; }
 .pf-legend-list { display: grid; gap: 2px; max-height: 260px; overflow: auto; scrollbar-width: thin; }
 :is(.pilot, .tsheet) .pf-leg { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; background: none; border: 0; color: var(--ink); border-radius: var(--radius-xs); padding: 4px 6px; font-size: 13px; font-weight: 400; text-align: left; }
@@ -110,7 +130,49 @@
 .pf-crumbs a:hover { text-decoration: underline; }
 .pf-facts a { color: inherit; font-weight: 600; text-decoration-color: #c9ced8; text-underline-offset: 2px; }
 .pf-pub { font-weight: 600; color: #14603c; background: #e3f5ea; border-radius: 99px; padding: 1px 9px; }
-.pf-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 .pf-kpis.stale { opacity: .55; transition: opacity .15s; }
 .pf-near .rg { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
 .pf-near .rg-canvas { min-height: 0; }
+
+/* The other side of a public body (structure.jsx TwinSwap): a big link in that side's colour */
+.pf-twins { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pf-twin { --tw: #0d9488; display: grid; grid-template-columns: auto auto 1fr; grid-template-rows: auto auto; align-items: center;
+  column-gap: 8px; padding: 10px 14px; border: 1.5px solid var(--tw); border-radius: 10px; color: var(--tw);
+  background: color-mix(in srgb, var(--tw) 8%, #fff); text-decoration: none; max-width: 520px;
+  transition: background .12s, transform .12s; }
+.pf-twin:hover { background: color-mix(in srgb, var(--tw) 15%, #fff); transform: translateY(-1px); }
+.pf-twin-authority { --tw: #0284c7; }
+.pf-twin b { font-size: 14.5px; font-weight: 700; white-space: nowrap; }
+.pf-twin span { color: #0f172a; font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-twin em { grid-column: 2 / 4; font-style: normal; font-size: 12px; color: var(--ink-2, #475569); }
+
+/* «Jerarquía» (structure.jsx OrgTree): the órgano above, this one, its dependents, joined by tree lines.
+   With «Sumar» on, this órgano and its branch are boxed: what the figures now cover. */
+.pf-tree { padding: 14px 16px; display: grid; gap: 10px; }
+.pf-tree-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pf-tree-head h3 { margin: 0; font-size: 14px; }
+.pf-tree-head a { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.pf-tree ul { list-style: none; margin: 0; padding: 0; }
+.pf-tree li li { position: relative; padding-left: 18px; }
+.pf-tree li li::before { content: ''; position: absolute; left: 4px; top: 0; bottom: 0; border-left: 1.5px solid var(--au-line); }
+.pf-tree li li:last-child::before { bottom: auto; height: 14px; }
+.pf-tree li li::after { content: ''; position: absolute; left: 4px; top: 14px; width: 10px; border-top: 1.5px solid var(--au-line); }
+.pf-tn-row { display: flex; align-items: center; gap: 7px; min-height: 28px; font-size: 13px; min-width: 0; }
+.pf-tn-row i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 1.5px solid var(--au); }
+.pf-tn-row a, .pf-tn-row span, .pf-tn-row b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-tn-row a { color: var(--au-ink); text-decoration: none; }
+.pf-tn-row a:hover { text-decoration: underline; }
+.pf-tn-row small { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pf-tn-up > .pf-tn-row { color: var(--ink-2); }
+.pf-tn-self > .pf-tn-row i { width: 11px; height: 11px; background: var(--au); }
+.pf-tn-self > .pf-tn-row b { font-weight: 650; }
+.pf-tn-self > .pf-tn-row small { margin-left: 4px; }
+.pf-tn-self > .pf-tn-row b + small::before { content: '· '; }
+.pf-tn-more .pf-tn-row i { border-style: dotted; }
+.pf-tn-more .linkish { font-size: 12.5px; }
+.pf-tn-self { border-radius: 8px; outline: 1.5px solid transparent; outline-offset: 2px; transition: background .2s, outline-color .2s; }
+.pf-tn-self.sum { background: var(--au-soft); outline-color: var(--au-line); }
+.pf-tree-sum { display: flex; align-items: center; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; cursor: pointer; }
+.pf-tree-sum span { color: var(--ink-2); }
+.pf-top:has(> .pf-tree) .pf-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pf-tree .switch:checked { background: var(--au); }

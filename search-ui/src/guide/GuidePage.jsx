@@ -1,7 +1,8 @@
 // search-ui/src/guide/GuidePage.jsx — Perfil › Guía y tutoriales (#/cuenta/guia): the tutorials by topic, from
 // the basics to the advanced (tutorials.js LEVELS), the welcome tour first. Each topic folds; it starts folded
 // once all of its tutorials are done, and the choice is remembered on this device. Each card shows its
-// minidemo (still until hovered) and whether it was done, and when.
+// minidemo (still until hovered) and whether it was done, and when. The whole card starts it; «Empezar» sits on
+// the right of its foot.
 import { useState } from 'react'
 import { useGuide } from './GuideContext.jsx'
 import { LEVELS, suggested, tutorialById } from './tutorials.js'
@@ -64,7 +65,7 @@ export default function GuidePage() {
                 {lv.ts.map((t) => {
                   const on = done[t.id]
                   return (
-                    <article key={t.id} className={`guide-card${on ? ' done' : ''}`} onMouseEnter={() => setHover(t.id)} onMouseLeave={() => setHover(null)}
+                    <article key={t.id} className={`guide-card${on ? ' done' : ''}`} onClick={() => g.start(t.id)} onMouseEnter={() => setHover(t.id)} onMouseLeave={() => setHover(null)}
                       onFocus={() => setHover(t.id)} onBlur={() => setHover(null)}>
                       <Demo id={t.demo} query={q} paused={hover !== t.id} />
                       <div className="guide-card-body">
@@ -76,8 +77,8 @@ export default function GuidePage() {
                         </div>
                         <p>{t.line}</p>
                         <div className="guide-card-foot">
-                          <button type="button" className="btn-link" onClick={() => g.start(t.id)}>{on ? 'Repetir' : 'Empezar'}</button>
                           <small className="muted">{t.steps.length} pasos{on ? ` · hecho el ${fmt(on)}` : ''}</small>
+                          <button type="button" className="btn-link" onClick={(e) => { e.stopPropagation(); g.start(t.id) }}>{on ? 'Repetir' : 'Empezar'}</button>
                         </div>
                       </div>
                     </article>
