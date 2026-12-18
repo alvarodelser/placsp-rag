@@ -2,7 +2,7 @@
 // awards to, whom it works for), share rows (how it awards) and the CPV sunburst (what it buys or sells).
 // Every one shows importe or número de contratos, as its card's switch says (`mode`: 'eur' | 'n').
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { money } from '../../format.js'
+import { money, pct } from '../../format.js'
 import { cpvLabel } from '../tender/codes.jsx'
 import { profileHref } from './route.js'
 
@@ -14,7 +14,7 @@ export function eurShort(v) {
   return money(x) || '0 €'
 }
 export const nf = (n) => Number(n || 0).toLocaleString('es-ES')
-export const pct = (x) => `${Math.round((x || 0) * 100)} %`
+export { pct }
 export const MODES = [['eur', 'Importe'], ['n', 'Nº contratos']]
 export const fmtValue = (mode, v, unit = 'contr.') => (mode === 'eur' ? eurShort(v) : `${nf(v)} ${unit}`)
 

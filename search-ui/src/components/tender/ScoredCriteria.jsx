@@ -6,8 +6,8 @@
 import { useMemo, useState } from 'react'
 import Criteria from './Criteria.jsx'
 import { fmtNum } from './codes.jsx'
-import FormulaView, { Tex, freeSymbols, parseModel, startValues } from '../../pilot/FormulaView.jsx'
-import { evaluate, guessModel, symbolTex } from '../../pilot/formula.js'
+import FormulaView, { Tex, freeSymbols, parseModel, startValues } from '../formula/FormulaView.jsx'
+import { evaluate, guessModel, symbolTex } from '../formula/formula.js'
 
 // `cs`: as Criteria takes them, already sorted, each optionally with `formula_model` and `formulaText`.
 export default function ScoredCriteria({ cs, wrapName }) {

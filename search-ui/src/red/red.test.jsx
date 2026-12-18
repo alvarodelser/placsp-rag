@@ -651,9 +651,9 @@ describe('RedApp pages, views and kinds', () => {
     await act(async () => { fireEvent.click(screen.getByRole('option', { name: 'Mayor importe' })) })
     expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, limit: 20, sort: 'amount' }))
 
-    // A few of them listed, no more; the organization's ficha one click away
+    // No list of them in the popup, only the count and «+»; the organization's ficha one click away
     const pop = screen.getByRole('dialog', { name: /Ayuntamiento de Madrid/ })
-    expect(within(within(pop).getByRole('list')).getAllByRole('button')).toHaveLength(5)
+    expect(within(pop).queryByRole('list')).toBeNull()
     expect(within(pop).getByRole('link', { name: /Acceder/ })).toHaveAttribute('href', '#/organo/L1')
 
     // The rest: the "+N" goes with the last page
@@ -664,6 +664,9 @@ describe('RedApp pages, views and kinds', () => {
     expect(screen.queryByRole('button', { name: /más$/ })).toBeNull()
 
     // Hide contracts, and show them again
+    // The legend is folded at first: «Leyenda» opens it
+    expect(screen.queryByRole('button', { name: 'Mostrar contratos', pressed: true })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Leyenda/ }))
     const legend = (k = 'contratos') => screen.getAllByRole('button', { name: `Mostrar ${k}` }).find((b) => b.hasAttribute('aria-pressed'))
     fireEvent.click(legend())
     expect(legend()).toHaveAttribute('aria-pressed', 'false')
@@ -693,11 +696,12 @@ describe('RedApp pages, views and kinds', () => {
     expect(screen.queryByRole('tab', { name: 'Estructura' })).toBeNull()                 // one tab for both
     await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Organizaciones' })) })
     await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'orgs' })))
+    fireEvent.click(screen.getByRole('button', { name: /Leyenda/ }))
     expect(screen.getByText('Depende de (flecha al superior)')).toBeInTheDocument()                    // the legend explains the new links
     expect(screen.getByText('Solo licitó, sin ganar')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('Ayuntamiento')).toBeInTheDocument())   // the register line
-    // The same entity as a company: one click away from the popup.
-    expect(screen.getByRole('button', { name: /Ver como empresa/ })).toBeInTheDocument()
+    // The popup has no links of its own: the same entity is drawn beside it on the map.
+    expect(screen.queryByRole('button', { name: /Ver como empresa/ })).toBeNull()
   })
 
   it('opens in the view its route names (an old «Estructura» link opens «Organizaciones»)', async () => {
@@ -766,6 +770,14 @@ describe('twins on the map', () => {
     expect(links[0].twin).toBe(true)                 // not drawn: the 8 says it
     expect(links[1].twin).toBe(false)                // the empresa's own links stay its own
     expect(twinGroups([au, co, other], links, byId, au.id)[0].root).toBe(au)
+  })
+  it('opens a twin\'s dial on the side away from its pair', () => {
+    const c = { id: 'authority:a', kind: 'authority', r: 8, x: 0, y: 0 }, mate = { id: 'company:c', kind: 'company', r: 8, _ga: Math.PI }
+    const ks = Array.from({ length: 6 }, (_, i) => ({ id: `contract:${i}`, kind: 'contract', r: 4 }))
+    const links = ks.map((k) => ({ src: c.id, dst: k.id, rel: 'TENDERED' }))
+    const byId = Object.fromEntries([c, mate, ...ks].map((n) => [n.id, n]))
+    arrange(c, [c, mate, ...ks], links, byId, { mates: [mate] })
+    for (const k of ks) expect(k.tx).toBeGreaterThan(0)          // the twin is to the left: its contracts go right
   })
   it('draws a smooth waist between the two dots', () => {
     const g = eightGeom(0, 0, 12, 22, 0, 12)

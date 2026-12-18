@@ -3,6 +3,7 @@ import { conditionsOf, criteriaOf, inapplicable, notApplicable, applyNote, naSho
   freshnessLabel, CRITERION_LABELS } from '../filters.js'
 import { groupItems, labelFor, CAT_ORDER } from './ActiveFilters.jsx'
 import { X } from '../icons.js'
+import useDismiss from '../hooks/useDismiss.js'
 
 const MAX_VALUES = 3
 const nCond = (n) => (n === 1 ? '1 condición' : `${n} condiciones`)
@@ -30,14 +31,7 @@ export default function FilterTally({ state, onEdit, onRemove, mode = 'search', 
   const show = (i) => { clearTimeout(timer.current); setOpen(i) }
   const hideSoon = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(null), 180) }
   useEffect(() => () => clearTimeout(timer.current), [])
-  useEffect(() => {
-    if (open == null) return
-    const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(null) }
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(null) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
-  }, [open])
+  useDismiss(rootRef, open != null, () => setOpen(null))
   useLayoutEffect(() => {
     const btn = btnRefs.current[open]
     const parent = rootRef.current?.offsetParent

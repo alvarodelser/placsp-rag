@@ -1,5 +1,6 @@
 // search-ui/src/components/account/schedule.js — subscription schedules, as search-api/digest.py
 // reads them (Europe/Madrid hours), and the default name of a new saved search.
+import { dateShort as formatDate } from '../../format.js'
 import { activeFilterList, CRITERION_LABELS } from '../../filters.js'
 import { labelFor, groupItems, CAT_ORDER } from '../ActiveFilters.jsx'
 
@@ -29,10 +30,7 @@ export function formatDateTime(iso) {
   return new Date(iso).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
-export function formatDate(iso) {
-  if (!iso) return null
-  return new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })
-}
+export { formatDate }
 
 /** A readable name for the search: its terms, else its first criteria. */
 export function defaultName(filters, terms = []) {

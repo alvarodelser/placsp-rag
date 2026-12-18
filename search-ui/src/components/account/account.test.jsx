@@ -13,6 +13,7 @@ const { default: SaveSearchModal } = await import('./SaveSearchModal.jsx')
 const { default: SubscriptionsPage } = await import('./SubscriptionsPage.jsx')
 const { default: SavedPage } = await import('./SavedPage.jsx')
 const { default: EmailFormat } = await import('./EmailFormat.jsx')
+const { default: SavedAlert } = await import('./SavedAlert.jsx')
 const { isLicitacion, licitacionId } = await import('../licitacion/route.js')
 
 function mockFetch(routes) {
@@ -201,10 +202,9 @@ describe('EmailFormat of the saved alert', () => {
       if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
       return {}
     })
-    render(<EmailFormat />)
-    fireEvent.click(screen.getByRole('button', { name: /Formato de los emails/ }))
-    fireEvent.click(await screen.findByRole('radio', { name: 'Licitaciones guardadas' }))
-    expect(screen.getByRole('radio', { name: 'Detallado' })).toHaveAttribute('aria-checked', 'true')
+    render(<EmailFormat kind="saved" />)
+    fireEvent.click(screen.getByRole('button', { name: /Avisos y formato/ }))
+    expect(await screen.findByRole('radio', { name: 'Detallado' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.queryByText(/criterios de la búsqueda/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: 'PLACSP' }))
     await screen.findByText('Guardado', {}, { timeout: 2000 })
@@ -220,7 +220,7 @@ describe('EmailFormat of the saved alert', () => {
       if (key === 'GET /api/users/me/emails/preview') return '<p>email</p>'
       return {}
     })
-    render(<EmailFormat only="saved" />)
+    render(<EmailFormat kind="saved" />)
     fireEvent.click(screen.getByRole('button', { name: /Avisos y formato/ }))
     expect(await screen.findByRole('radio', { name: 'Cualquier cambio' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getAllByRole('button', { name: 'Importe' })).toHaveLength(1) // only the email's facts
@@ -234,12 +234,21 @@ describe('EmailFormat of the saved alert', () => {
     await waitFor(() => expect(f.mock.calls.some(([u]) => decodeURIComponent(String(u)).includes('"frequency":"instant"'))).toBe(true))
   })
 
-  it('shows only the alert in Licitaciones guardadas', async () => {
+  it('leaves the alert out of the subscriptions\' format', async () => {
     mockFetch((key) => (key === 'GET /api/users/me/emails' ? SETTINGS : key === 'GET /api/users/me/emails/preview' ? '<p>email</p>' : {}))
-    render(<EmailFormat only="saved" />)
-    fireEvent.click(screen.getByRole('button', { name: /Avisos y formato/ }))
+    render(<EmailFormat />)
+    fireEvent.click(screen.getByRole('button', { name: /Formato de los emails/ }))
     await screen.findByRole('radio', { name: 'PLACSP' })
-    expect(screen.queryByRole('radio', { name: 'Búsquedas guardadas' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Al momento' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: 'Licitaciones guardadas' })).not.toBeInTheDocument()
+  })
+
+  it('is offered on top of Alertas, linked to Licitaciones guardadas', async () => {
+    mockFetch((key) => (key === 'GET /api/users/me/emails' ? SETTINGS : {}))
+    render(<SavedAlert away />)
+    expect(await screen.findByText('Avisos de licitaciones guardadas')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Configurar/ }))
+    expect(window.location.hash).toBe('#/cuenta/guardadas?formato')
   })
 })
 

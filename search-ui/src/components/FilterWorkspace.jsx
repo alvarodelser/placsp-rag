@@ -22,6 +22,7 @@ import {
   shownIn, statusConflict, statusFix, statusNames, STATUS_RULES, DEFAULT_UPDATED_MONTHS,
 } from '../filters.js'
 import { money } from '../format.js'
+import useDismiss from '../hooks/useDismiss.js'
 import {
   Layers, MapPin, Landmark, Calendar, Hourglass, Euro, ListChecks, FileSignature, Hammer, X, Trophy, Check, Plus, History,
   Building2, Braces, Gavel, Ban,
@@ -146,17 +147,7 @@ function useLazyTab(active, tabId, allParams, fetcher, enabled = true) {
 function Strictness({ id, group, onSoft }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false) }
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
+  useDismiss(rootRef, open, () => setOpen(false), { ownEscape: true })   // the workspace closes on Escape too
   useEffect(() => setOpen(false), [id])
 
   const label = CRITERION_LABELS[id]

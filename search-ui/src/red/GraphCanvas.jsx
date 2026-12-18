@@ -105,7 +105,8 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (s.sig.get(c.id) !== sig) {
         const fixed = new Set([...s.path.nodes, ...s.path.expanded, ...nodes.filter((n) => n._sec).map((n) => n.id)])
         fixed.delete(c.id)
-        job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id) })
+        const mates = nodes.filter((n) => n._sec === c.id)   // its twin: the dial opens on the other side
+        job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id), mates })
         s.sig.set(c.id, sig); s.dial.set(c.id, { start: job.start, span: job.span })
         for (const id of job.ids.keys()) if (id !== c.id) s.owner.set(id, c.id)
         // What the dial placed goes there: a new node is drawn coming out of what it hangs from, one that
@@ -183,11 +184,18 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         n._m = now + (w ? clockDelay(w.frac, w.tier, job.count) : 0); n._glide = false
       }
     }
-    if (grown && !still && !s.touched) {      // the camera glides at once to where it is all going
-      const to = framing(true)
+    // The camera glides at once to where it is all going; once the reader has moved it, it stays, unless
+    // what was just opened (its dial) would land out of frame: then it goes to that.
+    const opened = job ? [...job.ids.keys()] : graph.center ? [graph.center] : []
+    if (grown && !still) {
+      const to = s.touched ? inFrame(opened) : framing(true)
       if (to) s.cam = { from: { x: s.x, y: s.y, k: s.k }, to, t0: now }
     }
-    if (still) { sim.stop(); for (let i = 0; i < 120; i++) sim.tick(); if (!s.touched) fit(); draw() }
+    if (still) {
+      sim.stop(); for (let i = 0; i < 120; i++) sim.tick()
+      if (!s.touched) fit(); else if (grown) { const to = inFrame(opened); if (to) Object.assign(s, to) }
+      draw()
+    }
     else sim.on('tick', () => { if (!s.touched && !grown && sim.alpha() > 0.1) fit(); draw() })
       .on('end', () => {                      // a last glide to where things settled
         const to = !s.touched && framing()
@@ -259,6 +267,24 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       x0 = Math.min(x0, x - n.r); y0 = Math.min(y0, y - n.r); x1 = Math.max(x1, x + n.r); y1 = Math.max(y1, y + n.r)
     }
     const k = Math.min(1.6, Math.max(0.12, Math.min((W - ml - m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1))))
+    return { k, x: ml + (W - ml - m) / 2 - k * (x0 + x1) / 2, y: H / 2 - k * (y0 + y1) / 2 }
+  }
+  // A camera that brings these nodes (where they are going) into frame, or null when they already are in it:
+  // centred on them, zoomed out only as far as they need.
+  function inFrame(ids) {
+    const s = st.current, c = canvas.current
+    const ns = ids.map((id) => s.byId?.[id]).filter((n) => n && (n.tx ?? n.x) != null)
+    if (!c || !ns.length) return null
+    const W = c.clientWidth, H = c.clientHeight, m = 40
+    const ml = Math.max(m, (menu.current?.offsetWidth || 0) + 24)
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const n of ns) {
+      const x = n.tx ?? n.x, y = n.ty ?? n.y
+      x0 = Math.min(x0, x - n.r); y0 = Math.min(y0, y - n.r); x1 = Math.max(x1, x + n.r); y1 = Math.max(y1, y + n.r)
+    }
+    const sx = (x) => s.x + s.k * x, sy = (y) => s.y + s.k * y
+    if (sx(x0) >= ml && sx(x1) <= W - m && sy(y0) >= m && sy(y1) <= H - m) return null
+    const k = Math.max(0.12, Math.min(s.k, (W - ml - m) / (x1 - x0 || 1), (H - 2 * m) / (y1 - y0 || 1)))
     return { k, x: ml + (W - ml - m) / 2 - k * (x0 + x1) / 2, y: H / 2 - k * (y0 + y1) / 2 }
   }
   function fit() {
@@ -733,6 +759,10 @@ export function twinGroups(nodes, links, byId, center) {
         done.add(y)
         const n = byId[y]
         n._sec = p.id; n._root = root.id
+        if (n._gp !== p.id) {                    // hangs from another one now (the other was expanded): keep where both are
+          n._gp = p.id
+          n._ga = n.x != null && p.x != null ? Math.atan2(n.y - p.y, n.x - p.x) : null
+        }
         order.push(n); bfs.push(n)
       }
     }
@@ -890,7 +920,7 @@ const wrap = (a) => ((a % TAU) + TAU) % TAU
  * `dial` repeats an earlier start and span, so another order or a page more keeps the dial where it was.
  * Returns {ids: id → {tier, frac (0 → 1 round the dial)}, count (first ring), start, span, R}.
  */
-export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), owner = new Map(), dial, first = true } = {}) {
+export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), owner = new Map(), dial, first = true, mates = [] } = {}) {
   const adj = {}
   for (const l of links) { (adj[l.src] ||= new Set()).add(l.dst); (adj[l.dst] ||= new Set()).add(l.src) }
   const won = new Set(links.filter((l) => l.outcome === 'won').map((l) => l.src))
@@ -923,12 +953,21 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
 
   // The dial's arc: as before, or away from the rest of the network, or the whole circle.
   let start = -Math.PI / 2, span = TAU, away = null
-  const others = nodes.filter((n) => n !== c && n.x != null && !job.has(n.id))
+  const others = nodes.filter((n) => n !== c && n.x != null && !job.has(n.id) && !mates.includes(n))
   if (others.length) {
     let mx = 0, my = 0
     for (const o of others) { mx += o.x; my += o.y }
     mx /= others.length; my /= others.length
     if (Math.hypot(c.x - mx, c.y - my) > 1) away = Math.atan2(c.y - my, c.x - mx)
+  }
+  // One of a pair (an 8): its twin sits on one side, its dial takes the half circle on the other, so each
+  // opens its own links on its own side. A twin not yet placed goes opposite the way the dial faces.
+  const placedMates = mates.filter((m) => m._ga != null)
+  if (placedMates.length) {
+    away = Math.atan2(-placedMates.reduce((a, m) => a + Math.sin(m._ga), 0), -placedMates.reduce((a, m) => a + Math.cos(m._ga), 0))
+  } else if (mates.length) {
+    away ??= 0
+    mates.forEach((m, i) => { m._ga = away + Math.PI + (i - (mates.length - 1) / 2) * 0.9 })
   }
   if (dial) ({ start, span } = dial)
   else if (away != null) { span = SECTOR; start = away - span / 2 }
@@ -948,7 +987,7 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
   const R1 = Math.max(outer + BEYOND, sum(t1) / TAU)
   // A first expansion amid a network: c steps out along its way, so the dial and the ring beyond clear it.
   let cx = c.x, cy = c.y
-  if (first && away != null && !dial && t0.some((n) => n.kind !== 'more')) {
+  if (first && away != null && others.length && !dial && t0.some((n) => n.kind !== 'more')) {
     const d = t1.length ? R1 : outer
     cx = c.x + Math.cos(away) * d * 0.9; cy = c.y + Math.sin(away) * d * 0.9
     c.tx = cx; c.ty = cy

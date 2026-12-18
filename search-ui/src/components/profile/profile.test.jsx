@@ -200,3 +200,39 @@ describe('the public registers on the pages', () => {
     expect(screen.getByText(/son encargos/)).toHaveTextContent('El 80 % del importe que gana')
   })
 })
+
+describe('the Jerarquía org chart', () => {
+  it('lays out parent, órgano and two columns of dependents, joined at right angles', async () => {
+    const { chartLayout, elbow } = await import('./orgchart.jsx')
+    const kids = [1, 2, 3].map((i) => ({ id: `K${i}`, name: `Hijo ${i}` }))
+    const { nodes } = chartLayout(400, { id: 'P', name: 'Padre' }, { name: 'Yo' }, kids)
+    const at = Object.fromEntries(nodes.map((n) => [n.key, n]))
+    expect(at.up.y).toBeLessThan(at.self.y)
+    expect(at['kid:K1'].x).toBeLessThan(at['kid:K2'].x)          // left column, then right
+    expect(at['kid:K3'].y).toBeGreaterThan(at['kid:K1'].y)       // next row
+    // every path is made of horizontal and vertical moves only
+    for (const k of ['self', 'kid:K1', 'kid:K2', 'kid:K3']) {
+      expect(elbow(k === 'self' ? at.up : at.self, at[k])).toMatch(/^M[\d.,-]+( [VH][\d.-]+)+$/)
+    }
+    // dragged beside its parent, a box is still reached at right angles
+    expect(elbow(at.self, { ...at['kid:K1'], x: at.self.x + at.self.w + 40, y: at.self.y })).toMatch(/^M[\d.,-]+ H[\d.-]+ V[\d.-]+ H[\d.-]+$/)
+  })
+
+  it('a dragged box moves and does not open its page; a click does', async () => {
+    const { default: OrgChart } = await import('./orgchart.jsx')
+    render(<OrgChart name="Yo" parent={{ id: 'P', name: 'Padre' }} kids={[{ id: 'K1', name: 'Hijo', contracts: 3 }]} />)
+    const link = screen.getByRole('link', { name: 'Hijo' })
+    const left = link.style.left
+    fireEvent.pointerDown(link, { button: 0, clientX: 10, clientY: 10, pointerId: 1 })
+    fireEvent.pointerMove(link, { clientX: 60, clientY: 40, pointerId: 1 })
+    fireEvent.pointerUp(link, { pointerId: 1 })
+    expect(link.style.left).not.toBe(left)
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(screen.getByRole('button', { name: /Recolocar/ })).toBeTruthy()
+    const again = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(again)
+    expect(again.defaultPrevented).toBe(false)
+  })
+})

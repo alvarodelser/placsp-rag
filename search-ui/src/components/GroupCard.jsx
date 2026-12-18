@@ -6,14 +6,10 @@
  */
 import { useState } from 'react'
 import FacetCard from './FacetCard.jsx'
+import { compact } from '../format.js'
 import { ChevronDown } from '../icons.js'
 import { groupActive, groupCount, toggleGroup, toggleCode } from '../facetGroups.js'
 
-function fmt(n) {
-  if (n == null) return null
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`
-  return String(n)
-}
 
 export default function GroupCard({ group, value = [], counts = {}, onChange }) {
   const [open, setOpen] = useState(false)
@@ -60,7 +56,7 @@ export default function GroupCard({ group, value = [], counts = {}, onChange }) 
                   onClick={() => onChange(toggleCode(o.code, v))}
                 >
                   <span className="gc-sub-label">{o.label}</span>
-                  {n != null && <span className="mci-count">{fmt(n)}</span>}
+                  {n != null && <span className="mci-count">{compact(n)}</span>}
                 </button>
               </li>
             )

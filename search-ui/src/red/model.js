@@ -1,6 +1,6 @@
 // search-ui/src/red/model.js — what the explorer says about nodes and edges, how what is loaded is kept
 // (up to CACHE_MAX entities), and the routes #/red[/<kind>/<id>]. Pure, so it is tested without a browser.
-import { nodeInfo } from '../pilot/labels.js'
+import { nodeInfo } from '../graphNodes.js'
 
 // The pilot's encoding: authorities blue and companies green, both circles; a contract a graphite
 // diamond sized by its amount; a lot a small light-grey diamond (a piece of its contract).

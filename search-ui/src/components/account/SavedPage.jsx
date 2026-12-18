@@ -81,6 +81,11 @@ export default function SavedPage() {
         </div>
       </div>
 
+      <div className="saved-alert-menu">
+        <SavedAlert />
+        <EmailFormat kind="saved" />
+      </div>
+
       {items.length === 0 ? (
         <div className="acc-empty">
           <Bookmark size={40} strokeWidth={1.5} />
@@ -90,7 +95,6 @@ export default function SavedPage() {
         </div>
       ) : (
         <>
-          <SavedAlert />
           {notice && <div className="err small" role="alert">{notice}</div>}
           <div className="saved-tools">
             <input type="search" placeholder="Filtrar" value={query}
@@ -135,7 +139,6 @@ export default function SavedPage() {
               </article>
             )
           })}
-          <EmailFormat only="saved" />
         </>
       )}
     </div>

@@ -2,11 +2,12 @@
 // (status, deadline, award, amounts) and the deadlines about to close — at once, or gathered into a
 // daily or weekly summary. The card on Licitaciones guardadas switches it on and off and sums it up;
 // its settings (AlertFields) are edited in the «Avisos y formato» block (EmailFormat), which tells the
-// card of every change with a 'saved-alert' window event.
+// card of every change with a 'saved-alert' window event. Alertas shows the same card (*away*), whose
+// link leads to that block.
 import { useEffect, useState } from 'react'
 import { getEmailSettings, updateEmailSettings, sendSavedAlertNow } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
-import { Bell, Check, LoaderCircle, Send } from '../../icons.js'
+import { Bell, Check, ChevronRight, LoaderCircle, Send } from '../../icons.js'
 import Select from '../Select.jsx'
 import { WEEKDAYS, hourLabel } from './schedule.js'
 import { goAccount } from './route.js'
@@ -100,7 +101,7 @@ export function AlertFields({ value: a, onChange }) {
   )
 }
 
-export default function SavedAlert() {
+export default function SavedAlert({ away = false }) {
   const { user } = useAuth()
   const [state, setState] = useState(null)
   const [busy, setBusy] = useState(null)
@@ -112,7 +113,7 @@ export default function SavedAlert() {
     window.addEventListener('saved-alert', on)
     return () => window.removeEventListener('saved-alert', on)
   }, [])
-  if (!state) return msg?.error ? <div className="err small">{msg.error}</div> : null
+  if (!state?.saved_alert) return msg?.error ? <div className="err small">{msg.error}</div> : null
   const a = state.saved_alert
   const on = a.frequency !== 'off'
 
@@ -134,19 +135,26 @@ export default function SavedAlert() {
   return (
     <section className="alert-card">
       <div className="alert-head">
-        <span className="alert-title"><Bell size={16} /> Avisos por email</span>
+        <span className="alert-title"><Bell size={16} /> {away ? 'Avisos de licitaciones guardadas' : 'Avisos por email'}</span>
         <label className="sub-switch" title={on ? 'Pausar los avisos' : 'Activar los avisos'}>
           <input type="checkbox" role="switch" className="switch" aria-label="Avisos por email" checked={on}
             disabled={busy === 'toggle'} onChange={toggle} />
         </label>
       </div>
 
-      {!on && <div className="alert-sum">Recibe un email cuando cambie una de tus licitaciones guardadas o esté a punto de cerrar.</div>}
+      {!on && (
+        <div className="alert-sum">
+          Recibe un email cuando cambie una de tus licitaciones guardadas o esté a punto de cerrar.
+          {away && <button type="button" className="btn-link" onClick={() => goAccount('guardadas?formato')}>Configurar <ChevronRight size={13} /></button>}
+        </div>
+      )}
       {on && (
         <div className="alert-sum">
           <span>{sendText(a)}</span>·<span>{changesText(a)}</span>
           {a.remind_days > 0 && <>·<span>aviso {a.remind_days} día{a.remind_days === 1 ? '' : 's'} antes del cierre</span></>}
-          <button type="button" className="btn-link" onClick={() => goAccount('guardadas?formato')}>Editar</button>
+          <button type="button" className="btn-link" onClick={() => goAccount('guardadas?formato')}>
+            {away ? <>Configurar <ChevronRight size={13} /></> : 'Editar'}
+          </button>
           {state.email_configured && (
             <button type="button" className="btn-link" onClick={sendNow} disabled={busy === 'send'}>
               {busy === 'send' ? <LoaderCircle size={13} className="spinner" /> : <Send size={13} />} Enviar ahora

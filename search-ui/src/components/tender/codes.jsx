@@ -2,13 +2,13 @@
 // (and their sector), NUTS places, durations, points, and an amount whose meaning shows on hover.
 import cpvMap from '../../codelists/cpv.json'
 import nutsMap from '../../codelists/nuts.json'
-import { money } from '../../format.js'
+import { dmy, money, num as fmtNum } from '../../format.js'
 import Tip from './Tip.jsx'
 
 const UNIT = { MON: 'meses', ANN: 'años', DAY: 'días', WEE: 'semanas' }
 const UNIT1 = { MON: 'mes', ANN: 'año', DAY: 'día', WEE: 'semana' }
 
-export const fmtNum = (x) => Number(x || 0).toLocaleString('es-ES', { maximumFractionDigits: 1 })
+export { dmy, fmtNum }
 
 export function cpvLabel(code) {
   return (cpvMap[String(code).slice(0, 8)] || '').replace(/\.$/, '')
@@ -32,12 +32,6 @@ export function fmtDuration(d) {
   return [n != null ? Number(n).toLocaleString('es-ES') : null, unit].filter((x) => x != null && x !== '').join(' ') + (span ? ` (${span})` : '')
 }
 
-// 2026-03-04 (or {date}) → 04/03/2026; anything else as it is.
-export function dmy(d) {
-  const x = typeof d === 'string' ? d : d?.date
-  if (!x || !/^\d{4}-\d{2}-\d{2}/.test(x)) return x || ''
-  return x.slice(0, 10).split('-').reverse().join('/')
-}
 
 // Where a tender stands, from its feed status and its deadline: open (offers can still be sent),
 // in evaluation, closed (awarded, resolved…) or void. `cls` is the badge's class.

@@ -24,7 +24,8 @@ import { useAuth } from './AuthContext.jsx'
 import useSuggestions from './components/useSuggestions.js'
 import { SlidersHorizontal, LoaderCircle, BellPlus } from './icons.js'
 import PilotApp from './pilot/PilotApp.jsx'
-import { isPilot, useHash } from './pilot/route.js'
+import { isPilot } from './pilot/route.js'
+import useHash from './hooks/useHash.js'
 import RedApp from './red/RedApp.jsx'
 import { useGuideBridge } from './guide/GuideContext.jsx'
 import AppHeader from './components/AppHeader.jsx'
@@ -109,20 +110,22 @@ export default function App() {
   const cache = useRef(null)
   if (!cache.current) cache.current = createSearchCache(search)
   const inFlight = useRef(null)
+  const pageParams = (offset, f = filters, t = term) =>
+    ({ mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) })
   async function run(offset = 0, f = filters, t = term) {
     const seq = ++runSeq.current
-    const params = { mode: 'hybrid', k: K, offset, ...stateToParams(f), ...termsToParams([t]) }
+    const params = pageParams(offset, f, t)
     inFlight.current?.abort()
     const ctrl = new AbortController()
     inFlight.current = ctrl
     const show = (data) => {
-      setState({ status: 'done', data })
+      setState((s) => ({ status: 'done', data, gen: (s.gen || 0) + 1 }))
       // The next page, while this one is read: «Siguiente» then shows at once.
       if (paging(data, (data.results || []).length, K).hasNext) cache.current.prefetch({ ...params, offset: offset + K })
     }
     const ready = cache.current.peek(params)
     if (ready) { show(ready); return }
-    setState((s) => ({ status: 'loading', data: s.data }))  // the results shown stay, dimmed, until these come
+    setState((s) => ({ ...s, status: 'loading' }))  // the results shown stay, barely faded, until these come
     try {
       const data = await cache.current.get(params, ctrl.signal)
       if (seq === runSeq.current) show(data)
@@ -245,7 +248,7 @@ export default function App() {
   return (
     <>
       <>
-      <AppHeader onNav={() => { goSearch() }}>
+      <AppHeader onNav={() => { goSearch() }} busy={!red && state.status === 'loading' && !!state.data}>
           <SearchBar scope={red ? orgScope : 'contract'} onScope={changeScope}
             value={term.text} onSearch={searchFor} busy={state.status === 'loading'} suggestions={suggestions}
             onPick={(o) => pickRef.current?.(o)}>
@@ -287,9 +290,11 @@ export default function App() {
                 aria-busy={state.status === 'loading'}>
                 <div className="meta">
                   <span>
-                    {countText(data) && <b className="meta-count">{countText(data)}</b>}
+                    {state.status === 'loading'
+                      ? <b className="meta-count meta-busy"><LoaderCircle size={13} className="spinner" aria-hidden="true" /> Buscando…</b>
+                      : countText(data) && <b className="meta-count">{countText(data)}</b>}
                     <FilterTally state={filters} onEdit={editGroup}
-                      lead={<span className="meta-lead">{countText(data) ? ' · ' : ''}Filtrado por </span>} />
+                      lead={<span className="meta-lead">{state.status === 'loading' || countText(data) ? ' · ' : ''}Filtrado por </span>} />
                   </span>
                   <span className="meta-sort">Ordenar por
                     <Select label="Ordenar por" size="sm" align="right" value={sortShown}
@@ -299,18 +304,20 @@ export default function App() {
                 {data.errors && <div className="err">Weaviate: {JSON.stringify(data.errors)}</div>}
                 {results.length > 0 ? (
                   <>
-                    {results.map((r) => (
+                    {results.map((r, i) => (
+                      <div key={`${state.gen}:${resultId(r)}`} className="result-in" style={{ '--i': Math.min(i, 8) }}>
                       <ResultCard
-                        key={resultId(r)}
                         r={r}
                         showGroup={multiGroup}
                         groups={filters.groups}
                         saved={savedIds.has(resultId(r))}
                         onToggleSave={() => toggleSave(r)}
                       />
+                      </div>
                     ))}
-                    <Pager {...paging(data, results.length, K)} busy={state.status === 'loading'}
-                      onPage={(p) => { window.scrollTo({ top: 0, behavior: 'smooth' }); run((p - 1) * K) }} />
+                    <Pager {...paging(data, results.length, K)}
+                      onPage={(p) => { window.scrollTo({ top: 0, behavior: 'smooth' }); run((p - 1) * K) }}
+                      onPreview={(p) => cache.current.prefetch(pageParams((p - 1) * K))} />
                   </>
                 ) : <div className="empty">Sin resultados.</div>}
               </div>

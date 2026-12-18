@@ -217,11 +217,11 @@ describe('Filtrar la red', () => {
     expect(screen.getByRole('button', { name: 'Cargar LIMPIEZAS ACME SL' })).toHaveClass('gt-quiet')
   })
 
-  it('follows the legend: folded → open, then a hidden kind; nothing is required to go on', async () => {
+  it('follows the modes, then the legend and a hidden kind; nothing is required to go on', async () => {
     const el = box('<section class="red-graph"><div class="rg-legend"><button class="rg-legend-head">Vista y leyenda</button></div></section><p class="red-status">11 nodos</p>')
     render(<GuideProvider><Host initial={{ page: 'red' }} /><Starter id="red-filtros" /></GuideProvider>)
     fireEvent.click(await screen.findByText('start red-filtros'))
-    expect(await screen.findByText(/abre «Vista y leyenda»/)).toBeInTheDocument()
+    expect(await screen.findByText(/pasa a «Organizaciones»/)).toBeInTheDocument()       // the modes are always in sight
     const body = box('<div class="rg-legend-body"><button class="rg-kind" aria-pressed="false">Contratos</button></div>')
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }))
     expect(await screen.findByText('Oculta lo que sobra')).toBeInTheDocument()

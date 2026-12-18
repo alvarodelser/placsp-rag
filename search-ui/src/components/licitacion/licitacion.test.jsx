@@ -68,6 +68,8 @@ describe('LicitacionPage', () => {
     const steps = screen.getByRole('heading', { name: 'Cronología' }).nextElementSibling.querySelectorAll('li:not(.tl-gap)')
     expect([...steps].map((li) => li.className)).toEqual(['done', 'next'])
     expect(steps[1]).toHaveTextContent('—Adjudicación')
+    // past the last date and still open: the wait for the award is the stretch we are in
+    expect(screen.getByRole('heading', { name: 'Cronología' }).nextElementSibling.querySelector('.tl-gap')).toHaveClass('now')
     // nothing that needs the documents read by AI
     expect(screen.queryByText(/Análisis de los documentos/)).toBeNull()
     expect(screen.queryByRole('tab', { name: /Preguntar/ })).toBeNull()

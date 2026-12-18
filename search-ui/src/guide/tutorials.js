@@ -513,13 +513,12 @@ export const TUTORIALS = [
     steps: [
       {
         // Without a network there is nothing to show: then (only then) the step asks for one.
-        target: ['.rg-legend', '.red-graph'],
-        title: 'Vista y leyenda',
+        target: ['.rg-legend-bar', '.red-graph'],
+        title: 'Qué dibujar',
         body: 'Elige qué dibujar: cada contrato, o solo quién trató con quién y cuántas veces.',
-        stage: () => (!exists('.red-graph') ? 'empty' : exists('.rg-legend-body') ? 'open' : 'folded'),
+        stage: () => (!exists('.red-graph') ? 'empty' : 'open'),
         stages: {
           empty: { target: '.ss-bar', task: 'carga primero una empresa o un órgano.', gesture: { kind: 'type', at: '.ss-bar input' } },
-          folded: { task: 'abre «Vista y leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
           open: { task: 'si quieres, pasa a «Organizaciones» y mira cómo se redibuja.', gesture: { kind: 'click', at: '.rg-ltabs [role="tab"][aria-selected="false"]' } },
         },
         busy: () => (exists('.red-loading') ? 'Cargando la red…' : null),
@@ -536,7 +535,7 @@ export const TUTORIALS = [
         body: 'Cada tipo de la leyenda es un interruptor: lo quita del mapa y de las listas, sin perder lo cargado.',
         stage: () => (!exists('.rg-legend-body') ? 'folded' : exists('.rg-kind[aria-pressed="false"]') ? 'hidden' : 'all'),
         stages: {
-          folded: { task: 'abre «Vista y leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
+          folded: { task: 'abre la «Leyenda».', gesture: { kind: 'click', at: '.rg-legend-head' } },
           all: { task: 'si quieres, pulsa un tipo para ocultarlo.', gesture: { kind: 'click', at: '.rg-kind' } },
           hidden: { task: 'debajo del mapa ves lo oculto. Púlsalo otra vez para traerlo de vuelta.', gesture: { kind: 'click', at: '.rg-kind[aria-pressed="false"]' } },
         },

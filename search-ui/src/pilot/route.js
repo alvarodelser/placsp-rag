@@ -1,5 +1,4 @@
 // search-ui/src/pilot/route.js — hash routes of the pilot viewer: #/pilot[?q=], #/pilot/t/<id>[/d/<sha>], #/pilot/c/<org>
-import { useEffect, useState } from 'react'
 
 export const isPilot = (hash = window.location.hash) => hash.startsWith('#/pilot')
 
@@ -18,15 +17,7 @@ export function parse(hash) {
   return { kind: kind || 'home', id: rest.length ? decodeURIComponent(rest.join('/')) : null, params }
 }
 
-export function useHash() {
-  const [hash, setHash] = useState(window.location.hash)
-  useEffect(() => {
-    const on = () => setHash(window.location.hash)
-    window.addEventListener('hashchange', on)
-    return () => window.removeEventListener('hashchange', on)
-  }, [])
-  return hash
-}
+export { default as useHash } from '../hooks/useHash.js'
 
 // Like go(), without a new history entry: a tender's tab changes the address (it can be linked
 // and is kept when coming back) but "Atrás" still goes to the page before.

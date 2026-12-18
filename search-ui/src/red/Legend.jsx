@@ -1,70 +1,82 @@
-// search-ui/src/red/Legend.jsx — the network's legend, floating in a corner of the canvas and folding away
-// (remembered in localStorage). Two tabs say what is drawn and guide the reader through the modes:
+// search-ui/src/red/Legend.jsx — the network's modes and legend, floating in the canvas's top left corner.
+// The modes are always in sight, a segmented control:
 //   Todo            órganos, contratos, lotes and empresas: who tendered what and who won it
 //   Organizaciones  órganos and empresas only: what they did together, and from the public registers
 //                   (DIR3, INVENTE) who depends on whom and who is who
-// Under the tabs: one line on the mode, the kinds of node on the map (each a switch that hides or shows that
-// kind), and the links of that mode. In «Todo» every link looks alike and only a bid is dashed; the views of
-// organizations have their own vocabulary (model.js ORG_LINKS). `compact`: no tabs, no switches (the
-// profile pages' «Red cercana»).
+// Beside them, «Leyenda» opens the legend below (folded at first): one line on the mode, the kinds of node on
+// the map (each a switch that hides or shows that kind), and the links of that mode. In «Todo» every link
+// looks alike and only a bid is dashed; the views of organizations have their own vocabulary (model.js
+// ORG_LINKS). `compact`: no modes, no switches, a card that folds (the profile pages' «Red cercana»).
 import { useState } from 'react'
-import { ChevronDown, ChevronUp } from '../icons.js'
+import { ChevronDown, ChevronUp, FileText, Building2, Layers } from '../icons.js'
 import { KIND, LINK, ORG_LINKS, OUTCOME, VIEW_LINKS } from './model.js'
 import { eightSvg } from './GraphCanvas.jsx'
 
 export const VIEWS = [
-  ['contracts', 'Todo', 'Órganos, contratos y empresas: quién licitó qué y quién lo ganó.'],
-  ['orgs', 'Organizaciones', 'Órganos y empresas: qué contratos comparten y, según DIR3 e INVENTE, quién depende de quién.'],
+  ['contracts', 'Todo', 'Órganos, contratos y empresas: quién licitó qué y quién lo ganó.', FileText],
+  ['orgs', 'Organizaciones', 'Órganos y empresas: qué contratos comparten y, según DIR3 e INVENTE, quién depende de quién.', Building2],
 ]
 
 export default function Legend({ hidden = new Set(), onToggle, view = 'contracts', onView, counts = {}, compact = false }) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem('red.legend') !== 'closed' } catch { return true } })
-  const flip = () => { setOpen(!open); try { localStorage.setItem('red.legend', open ? 'closed' : 'open') } catch { /* no storage */ } }
+  const [open, setOpen] = useState(false)
   const kinds = Object.entries(KIND).filter(([k]) => counts[k] || hidden.has(k))
   const guide = VIEWS.find(([k]) => k === (view === 'structure' ? 'orgs' : view))?.[2]
   const links = view === 'contracts'
     ? [[LINK, 'Relación: licitó, ganó, lote de…'], [OUTCOME.lost, 'Licitó sin ganar']]
     : VIEW_LINKS[view].map((k) => [ORG_LINKS[k], ORG_LINKS[k].es])
+  const body = (
+    <div className="rg-legend-body">
+      {guide && !compact && <p className="rg-guide">{guide}</p>}
+      {kinds.length > 0 && (
+        <ul className="rg-kinds" aria-label={onToggle ? 'Tipos de nodo: pulsa uno para ocultarlo o mostrarlo' : 'Tipos de nodo'}>
+          {kinds.map(([k, v]) => (
+            <li key={k}>
+              {onToggle ? (
+                <button type="button" className="rg-kind" aria-pressed={!hidden.has(k)} aria-label={`Mostrar ${v.plural.toLowerCase()}`}
+                  title={hidden.has(k) ? `Mostrar ${v.plural.toLowerCase()}` : `Ocultar ${v.plural.toLowerCase()}`} onClick={() => onToggle(k)}>
+                  <Glyph kind={k} />{v.plural}{counts[k] ? <span className="n">{counts[k]}</span> : null}
+                </button>
+              ) : <span className="rg-kind"><Glyph kind={k} />{v.plural}</span>}
+            </li>
+          ))}
+          {counts.public > 0 && <li><span className="rg-kind"><PublicGlyph />Entidad pública (compra y vende)</span></li>}
+        </ul>
+      )}
+      <ul className="rg-links" aria-label="Tipos de enlace">
+        {links.map(([style, text]) => <li key={text}><Line style={style} />{text}</li>)}
+      </ul>
+      <p className="rg-legend-hint">Pasa el ratón por un enlace para ver qué es{kinds.length && !compact ? ' · «+N»: lo que falta, púlsalo' : ''}</p>
+    </div>
+  )
+  if (compact || !onView) {
+    return (
+      <div className={`rg-legend${open ? ' open' : ''}${compact ? ' compact' : ''}`}>
+        <div className="rg-legend-top">
+          <span className="rg-legend-title">Leyenda</span>
+          <button type="button" className="rg-legend-fold" aria-expanded={open} onClick={() => setOpen(!open)}
+            aria-label={open ? 'Plegar la leyenda' : 'Desplegar la leyenda'} title={open ? 'Plegar' : 'Desplegar'}>
+            {open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          </button>
+        </div>
+        {open && body}
+      </div>
+    )
+  }
   return (
-    <div className={`rg-legend${open ? ' open' : ''}${compact ? ' compact' : ''}`}>
-      <div className="rg-legend-top">
-        {onView && !compact ? (
-          <div className="rg-ltabs" role="tablist" aria-label="Qué dibujar">
-            {VIEWS.map(([k, l, title]) => (
-              <button key={k} type="button" role="tab" aria-selected={view === k || (k === 'orgs' && view === 'structure')} title={title}
-                onClick={() => { onView(k); if (!open) flip() }}>{l}</button>
-            ))}
-          </div>
-        ) : <span className="rg-legend-title">Leyenda</span>}
-        <button type="button" className="rg-legend-fold" aria-expanded={open} onClick={flip}
-          aria-label={open ? 'Plegar la leyenda' : 'Desplegar la leyenda'} title={open ? 'Plegar' : 'Desplegar'}>
-          {open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+    <div className="rg-legend-wrap">
+      <div className="rg-legend-bar">
+        <div className="rg-ltabs" role="tablist" aria-label="Qué dibujar">
+          {VIEWS.map(([k, l, title, Icon]) => (
+            <button key={k} type="button" role="tab" aria-selected={view === k || (k === 'orgs' && view === 'structure')} title={title}
+              onClick={() => onView(k)}><Icon size={14} aria-hidden="true" />{l}</button>
+          ))}
+        </div>
+        <button type="button" className={`rg-legend-head${open ? ' on' : ''}`} aria-expanded={open} aria-controls="rg-legend"
+          onClick={() => setOpen(!open)} title={open ? 'Ocultar la leyenda' : 'Mostrar la leyenda'}>
+          <Layers size={14} aria-hidden="true" /> Leyenda
         </button>
       </div>
-      {open && (
-        <div className="rg-legend-body">
-          {guide && !compact && <p className="rg-guide">{guide}</p>}
-          {kinds.length > 0 && (
-            <ul className="rg-kinds" aria-label={onToggle ? 'Tipos de nodo: pulsa uno para ocultarlo o mostrarlo' : 'Tipos de nodo'}>
-              {kinds.map(([k, v]) => (
-                <li key={k}>
-                  {onToggle ? (
-                    <button type="button" className="rg-kind" aria-pressed={!hidden.has(k)} aria-label={`Mostrar ${v.plural.toLowerCase()}`}
-                      title={hidden.has(k) ? `Mostrar ${v.plural.toLowerCase()}` : `Ocultar ${v.plural.toLowerCase()}`} onClick={() => onToggle(k)}>
-                      <Glyph kind={k} />{v.plural}{counts[k] ? <span className="n">{counts[k]}</span> : null}
-                    </button>
-                  ) : <span className="rg-kind"><Glyph kind={k} />{v.plural}</span>}
-                </li>
-              ))}
-              {counts.public > 0 && <li><span className="rg-kind"><PublicGlyph />Entidad pública (compra y vende)</span></li>}
-            </ul>
-          )}
-          <ul className="rg-links" aria-label="Tipos de enlace">
-            {links.map(([style, text]) => <li key={text}><Line style={style} />{text}</li>)}
-          </ul>
-          <p className="rg-legend-hint">Pasa el ratón por un enlace para ver qué es{kinds.length && !compact ? ' · «+N»: lo que falta, púlsalo' : ''}</p>
-        </div>
-      )}
+      {open && <div id="rg-legend" className="rg-legend open">{body}</div>}
     </div>
   )
 }

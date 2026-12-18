@@ -18,10 +18,10 @@
 // buscador's search bar calls with the company or authority picked. Without `host` it draws its own header.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useHash } from '../pilot/route.js'
+import useHash from '../hooks/useHash.js'
 import { shortContract, shortOrg } from '../names.js'
 import { money } from '../format.js'
-import { Waypoints, LoaderCircle, Plus, SlidersHorizontal, History, X, ArrowRight, ArrowLeftRight } from '../icons.js'
+import { Waypoints, LoaderCircle, Plus, SlidersHorizontal, History, X, ArrowRight } from '../icons.js'
 import SearchBar from '../components/SearchBar.jsx'
 import Select from '../components/Select.jsx'
 import GraphCanvas from './GraphCanvas.jsx'
@@ -33,7 +33,7 @@ import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import FilterTally from '../components/FilterTally.jsx'
 import { criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
 import { neighbourhood } from './redApi.js'
-import { CACHE_MAX, linkStyle, nodeColor, FLOWER, KIND, OUTCOME, PAGE, afterPage, bloom, contractTerms, display, edgeText, explorable, explored, forget,
+import { CACHE_MAX, linkStyle, FLOWER, KIND, PAGE, afterPage, bloom, contractTerms, display, explorable, explored, forget,
   filterToGraphFilter, graphFilterToGroup, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, noun, pageItems, pairKey,
   parseRed, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
@@ -55,8 +55,7 @@ export default function RedApp({ host }) {
   const [view, setView] = useState(() => routeView(route) || 'contracts')   // contracts | orgs | structure (the registers' links)
   const [hidden, setHidden] = useState(() => new Set())   // kinds the reader hid
   const [hint, setHint] = useState(null)          // a node the history points at
-  const [histOpen, setHistOpen] = useState(() => readHistOpen())   // the history sidebar, open or not (remembered)
-  useEffect(() => { try { localStorage.setItem(HIST_KEY, histOpen ? '1' : '0') } catch { /* private mode */ } }, [histOpen])
+  const [histOpen, setHistOpen] = useState(false)   // the history sidebar: closed until asked for
   // The network's own filter (the search keeps another: people look for different things in each), in the
   // search's shape (filters.js) so the filter screen is the same: `draft` while the screen is open, `applied`
   // what the network is drawn with; `extra` holds terms from a sentence the screen has no tab for.
@@ -362,29 +361,31 @@ export default function RedApp({ host }) {
         </header>
       )}
 
-      <main className="red-wrap">
+      <main>
         <p className="sr-only" role="status" aria-live="polite">
           {busy ? 'Cargando…' : graph ? `Red: ${summary}.` : ''}
         </p>
-        {anyCriteria && (
-          <div className="red-active">
-            <FilterTally mode="graph" state={applied} lead={<span className="red-active-lead">Red filtrada por </span>}
-              onEdit={(i, tab) => openFilters(tab, i)}
-              onRemove={(gi, field, values) => setApplied((st) => ({ ...st, groups: st.groups.map((g, i) => (i === gi ? values.reduce((acc, v) => removeFromGroup(acc, field, v), g) : g)) }))} />
-            {extraChips.map(([k, label]) => (
-              <span key={k} className="af-chip">{label}
-                <button type="button" aria-label={`Quitar ${label}`} onClick={() => setExtra(({ [k]: _, ...rest }) => rest)}><X size={12} /></button>
-              </span>
-            ))}
-          </div>
-        )}
-        {showFilters && (
-          <GraphFilters state={draft} setState={setDraft} initialTab={showFilters} groupIndex={groupIndex} setGroupIndex={setGroupIndex}
-            onApply={apply} onWords={words} onClose={() => setShowFilters(null)} onClear={() => { setDraft(EMPTY_GRAPH_FILTER); setExtra({}) }} />
-        )}
-        <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
-        {msg && <div className={msg.type === 'error' ? 'err' : 'red-note'} role={msg.type === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
-        {!graph && busy && <div className="red-loading"><LoaderCircle size={28} className="spinner" aria-hidden="true" /> Cargando la red…</div>}
+        <div className="red-wrap red-above">
+          {anyCriteria && (
+            <div className="red-active">
+              <FilterTally mode="graph" state={applied} lead={<span className="red-active-lead">Red filtrada por </span>}
+                onEdit={(i, tab) => openFilters(tab, i)}
+                onRemove={(gi, field, values) => setApplied((st) => ({ ...st, groups: st.groups.map((g, i) => (i === gi ? values.reduce((acc, v) => removeFromGroup(acc, field, v), g) : g)) }))} />
+              {extraChips.map(([k, label]) => (
+                <span key={k} className="af-chip">{label}
+                  <button type="button" aria-label={`Quitar ${label}`} onClick={() => setExtra(({ [k]: _, ...rest }) => rest)}><X size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          {showFilters && (
+            <GraphFilters state={draft} setState={setDraft} initialTab={showFilters} groupIndex={groupIndex} setGroupIndex={setGroupIndex}
+              onApply={apply} onWords={words} onClose={() => setShowFilters(null)} onClear={() => { setDraft(EMPTY_GRAPH_FILTER); setExtra({}) }} />
+          )}
+          <FoundList found={found} onAdd={addMany} onClose={() => setFound(null)} />
+          {msg && <div className={msg.type === 'error' ? 'err' : 'red-note'} role={msg.type === 'error' ? 'alert' : 'status'}>{msg.text}</div>}
+          {!graph && busy && <div className="red-loading"><LoaderCircle size={28} className="spinner" aria-hidden="true" /> Cargando la red…</div>}
+        </div>
         {graph && (
           <section className={`red-graph ${histOpen && loads.length ? 'with-hist' : ''}`} aria-label="Grafo">
             <div className="red-body">
@@ -415,8 +416,6 @@ export default function RedApp({ host }) {
 // «Estructura» is part of «Organizaciones» now: an old link to it opens that.
 const routeView = (route) => (route.params?.view === 'structure' ? 'orgs' : ['contracts', 'orgs'].includes(route.params?.view) ? route.params.view : null)
 
-const HIST_KEY = 'red.historial'
-const readHistOpen = () => { try { return localStorage.getItem(HIST_KEY) === '1' } catch { return false } }
 
 // A step of the history in few words (names.js), and a second line that tells it apart: a contract's
 // expediente and amount, an organization's kind and how many items it has.
@@ -469,21 +468,13 @@ function NodeCard({ n, graph, loads, loaded, busy, act }) {
     : n.kind === 'contract' ? licitacionHref({ syndication_id: d?.id || n.key })
     : lotContract ? licitacionHref({ syndication_id: lotContract.key }, { lote: lotNumber(n.key ?? n.id) }) : null
   const page = loads.find((l) => l.id === n.id && l.total)        // its own load: how many shown, in which order
-  // A public body that both buys and sells: the other side of it, one click away.
-  const twins = org ? neighbours(graph, n.id).filter((x) => x.edge.rel === 'SAME_ENTITY_AS').map((x) => x.node) : []
   const facts = keyFacts(n, d)
   return (
     <Pop label={`${KIND[n.kind].es}: ${n.name}`} kind={KIND[n.kind].es} glyph={<Glyph kind={n.kind} />} close={act.close}>
       <h2 title={n.name}>{n.name}</h2>
       {facts && <p className="red-line">{facts}</p>}
       {registerLine(n, d) && <p className="red-line red-register">{registerLine(n, d)}</p>}
-      {twins.map((t) => (
-        <button key={t.id} type="button" className="red-twin" style={{ '--twin': nodeColor(t) }} onClick={() => act.open(t)} disabled={busy === t.id}
-          title={`La misma entidad, como ${KIND[t.kind].es.toLowerCase()}`}>
-          <ArrowLeftRight size={13} aria-hidden="true" /> Ver como {t.kind === 'authority' ? 'órgano' : 'empresa'}
-        </button>
-      ))}
-      {page && <Pages l={page} graph={graph} busy={busy} act={act} />}
+      {page && <Pages l={page} busy={busy} act={act} />}
       <div className="red-actions">
         {href && <a className="btn" href={href}>Acceder <ArrowRight size={14} aria-hidden="true" /></a>}
         {explorable(n) && !isLoaded && (
@@ -501,42 +492,20 @@ function NodeCard({ n, graph, loads, loaded, busy, act }) {
   )
 }
 
-const LIST = 5      // items of a load listed in its popup; the rest are on the map
-
-// A load's items in the popup: how many of how many, the first few (each selects its node), their order, and the next page.
-function Pages({ l, graph, busy, act }) {
-  const left = remaining(l), total = l.total || 0
-  const byId = Object.fromEntries(graph.nodes.map((x) => [x.id, x]))
-  const items = (l.items || []).map((id) => byId[id]).filter(Boolean)
-  const meta = (it) => {
-    if (it.kind === 'contract') return [it.date && String(it.date).slice(0, 10), it.amount != null && money(it.amount)].filter(Boolean).join(' · ')
-    const e = graph.edges.find((x) => x.rel === 'DEALT' && ((x.src === it.id && x.dst === l.center) || (x.dst === it.id && x.src === l.center)))
-    return e ? edgeText(e) : ''
-  }
+// A load in the popup, on one line: how many of how many, «+» for the next page, and their order.
+function Pages({ l, busy, act }) {
+  const left = remaining(l), total = l.total || 0, next = Math.min(PAGE, left)
   return (
     <div className="red-pages">
-      <div className="red-pages-row">
-        <span className="red-count"><strong>{nf(shownOf(l))}</strong> de {nf(total)} {noun(l.of, total)}</span>
-        <Select label="Orden" size="sm" align="right" value={l.sort || 'recent'} disabled={!!busy}
-          options={SORTS.filter(([k]) => k !== 'count' || l.of !== 'contract')} onChange={(v) => act.resort(l, v)} />
-      </div>
-      {items.length > 0 && (
-        <ul className="red-list" aria-label={`${KIND[l.of]?.plural || noun(l.of, 2)} en la red`}>
-          {items.slice(0, LIST).map((it) => (
-            <li key={it.id}>
-              <button type="button" onClick={() => act.select(it.id)} title={it.name}>
-                <span className="red-item-name">{it.kind === 'contract' ? it.name : shortOrg(it.name, 60)}</span>
-                {meta(it) && <span className="rf-meta">{meta(it)}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <span className="red-count"><strong>{nf(shownOf(l))}</strong> de {nf(total)} {noun(l.of, total)}</span>
       {left > 0 && (
-        <button type="button" className="red-more" onClick={() => act.more(l, PAGE)} disabled={!!busy}>
-          <Plus size={13} aria-hidden="true" /> {nf(Math.min(PAGE, left))} más
+        <button type="button" className="red-plus" onClick={() => act.more(l, PAGE)} disabled={!!busy}
+          aria-label={`${nf(next)} más`} title={`Añadir ${nf(next)} ${noun(l.of, next)} más`}>
+          <Plus size={14} aria-hidden="true" />{nf(next)}
         </button>
       )}
+      <Select label="Orden" size="sm" align="right" value={l.sort || 'recent'} disabled={!!busy} className="red-order"
+        options={SORTS.filter(([k]) => k !== 'count' || l.of !== 'contract')} onChange={(v) => act.resort(l, v)} />
     </div>
   )
 }

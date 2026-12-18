@@ -1,8 +1,8 @@
-// The "Formato de los emails" block: how each kind of email looks — the saved-search digests
-// (Alertas) and the alert of the saved licitaciones, each with its own format — compact or detailed,
-// where the title links go, which facts each licitación shows. Changes save at once; the preview beside
-// them follows. In Alertas both kinds are offered (#/cuenta/suscripciones?formato, ?formato=guardadas
-// opens the alert's); in Licitaciones guardadas only the alert's (#/cuenta/guardadas?formato).
+// The "Formato de los emails" block: how an email looks — compact or detailed, where the title links
+// go, which facts each licitación shows. Two of them, each with its own format: in Alertas the
+// saved-search digests (kind 'search', #/cuenta/suscripciones?formato), and on top of Licitaciones
+// guardadas the alert of the saved licitaciones (kind 'saved', #/cuenta/guardadas?formato), which also
+// sets when that alert goes and what it tells (AlertFields). Changes save at once; the preview follows.
 import { useEffect, useRef, useState } from 'react'
 import { getEmailSettings, updateEmailSettings, fetchEmailPreview } from '../../api.js'
 import { useAuth } from '../../AuthContext.jsx'
@@ -68,12 +68,6 @@ export function MailWindow({ subject, html, error, when = 'lun 08:00', tools }) 
   )
 }
 
-const KINDS = [['search', 'Búsquedas guardadas'], ['saved', 'Licitaciones guardadas']]
-const KIND_NOTE = {
-  search: 'Las novedades de tus búsquedas guardadas, a su frecuencia.',
-  saved: 'Los cambios de tus licitaciones guardadas y los cierres próximos.',
-}
-
 function Preview({ kind, prefs, alert }) {
   const [state, setState] = useState({ loading: true })
   useEffect(() => {
@@ -93,12 +87,10 @@ function Preview({ kind, prefs, alert }) {
   )
 }
 
-/** The kind the link asked for: ?formato=guardadas opens the saved alert's format. */
-const linkedKind = (hash) => (/[?&]formato=guardadas\b/.test(hash) ? 'saved' : 'search')
 const isLinked = (hash) => /[?&]formato\b|^#\/cuenta\/emails/.test(hash)
 
-/** *only*: show just that kind's format (Licitaciones guardadas: 'saved'); else a switch between both. */
-export default function EmailFormat({ only }) {
+/** *kind*: 'search' (the subscriptions' emails) or 'saved' (the saved licitaciones' alert). */
+export default function EmailFormat({ kind = 'search' }) {
   const [prefs, setPrefs] = useState(null)
   const [alert, setAlert] = useState(null)
   const [error, setError] = useState(null)
@@ -109,8 +101,6 @@ export default function EmailFormat({ only }) {
   const root = useRef(null)
   const [linked, setLinked] = useState(() => isLinked(window.location.hash))
   const [open, setOpen] = useState(linked)
-  const [kindPick, setKind] = useState(() => linkedKind(window.location.hash))
-  const kind = only || kindPick
 
   useEffect(() => {
     getEmailSettings().then((d) => { setPrefs(d.prefs); setAlert(pickAlert(d.saved_alert)) }).catch((e) => setError(e.message))
@@ -125,7 +115,7 @@ export default function EmailFormat({ only }) {
     // A «Formato» link to the page already shown: open and scroll here again.
     const onHash = () => {
       if (!isLinked(window.location.hash)) return
-      setOpen(true); setKind(linkedKind(window.location.hash)); setLinked((n) => (typeof n === 'number' ? n + 1 : 1))
+      setOpen(true); setLinked((n) => (typeof n === 'number' ? n + 1 : 1))
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -164,7 +154,7 @@ export default function EmailFormat({ only }) {
       <div className="em-format-head">
         <button type="button" className="em-format-toggle" aria-expanded={open} aria-controls="formato-body" onClick={() => setOpen(!open)}>
           <ChevronRight size={16} className="em-chev" />
-          <span className="em-format-title">{only === 'saved' ? 'Avisos y formato' : 'Formato de los emails'}</span>
+          <span className="em-format-title">{kind === 'saved' ? 'Avisos y formato' : 'Formato de los emails'}</span>
         </button>
         {saved && <span className="ok-msg"><Check size={14} /> Guardado</span>}
       </div>
@@ -172,13 +162,6 @@ export default function EmailFormat({ only }) {
       {error && <div className="err small">{error}</div>}
       {!p ? (!error && <div className="acc-loading"><LoaderCircle size={22} className="spinner" /> Cargando…</div>) : <>
         <section className="em-settings">
-          {!only && (
-            <div className="em-row">
-              <span className="em-label">Emails de</span>
-              <Segmented label="Emails de" options={KINDS} value={kind} onChange={setKind} />
-            </div>
-          )}
-          {!only && <p className="em-kind-note muted">{KIND_NOTE[kind]}</p>}
           {kind === 'saved' && alert && <>
             <AlertFields value={alert} onChange={changeAlert} />
             <div className="em-sep" role="separator" />

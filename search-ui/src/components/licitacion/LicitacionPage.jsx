@@ -264,7 +264,8 @@ function Conditions({ c }) {
 // (as the guide draws it). The steps stand apart in proportion to the time between them, within a floor (so
 // the labels never meet) and a ceiling (so one long wait does not squash the rest); how long each stretch
 // lasts sits above it (in the one we are in, how long is left). One line runs under the dots, grey, dashed
-// towards an award with no date yet; over it a blue one runs in from the left, once, as far as today, and
+// towards an award with no date yet; over it a blue one runs in from the left, once, as far as today (past
+// the last date, while the process is open, on into the wait for the award, never reaching it), and
 // each dot fills with a pop as the blue reaches it. The dates read «12 mar», the year only on the first and
 // where it changes; the whole date on hover. Just below the tabs, across the Resumen.
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
@@ -272,8 +273,14 @@ const MES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio
 const DAY = 864e5
 const dayOf = (d) => Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`)
 // How wide a stretch is against the others: the square root of its days, between 1.5 (a day) and 8 (two
-// months and more); a stretch to a step with no date, 3.
-const stretchWeight = (a, b) => (b == null ? 3 : Math.min(8, Math.max(1.5, Math.sqrt(Math.max(0, b - a) / DAY))))
+// months and more); a stretch to a step with no date yet, as long as it has lasted so far, 3 at least.
+const stretchWeight = (a, b, now) => {
+  if (b == null) return a <= now ? Math.min(8, Math.max(3, Math.sqrt((now - a) / DAY))) : 3
+  return Math.min(8, Math.max(1.5, Math.sqrt(Math.max(0, b - a) / DAY)))
+}
+// How far the blue goes into a stretch towards a step with no date yet (an award still awaited), after
+// `days` of waiting: further the longer the wait, never all the way (a month ≈ 0.34, six months ≈ 0.68).
+const waitShare = (days) => 0.85 * (days / (days + 45))
 
 // A length of time in days, as one reads it: «12 días», «3 meses», «2 años»; nothing within the day.
 function spanEs(days) {
@@ -361,7 +368,9 @@ function Chronology({ doc, lots }) {
   // How far today has got: the last step behind us (k) and how far into the next (p).
   const k = xs.reduce((m, x, i) => (x.t != null && x.t <= now ? i : m), -1)
   const nx = xs[k + 1]
-  const p = k < 0 || !nx || nx.t == null ? 0 : nx.t === xs[k].t ? 1 : Math.min(1, (now - xs[k].t) / (nx.t - xs[k].t))
+  // Past the last date with the process still open, the blue goes on into the wait for the award.
+  const p = k < 0 || !nx ? 0 : nx.t == null ? waitShare((now - xs[k].t) / DAY)
+    : nx.t === xs[k].t ? 1 : Math.min(1, (now - xs[k].t) / (nx.t - xs[k].t))
   const lastDated = xs.length && xs[xs.length - 1].t == null ? xs.length - 2 : xs.length - 1
   useChronoLine(ref, { k, p }, lastDated, `${xs.map((x) => x.t).join(',')}|${now}`)
   if (!xs.length) return null
@@ -374,7 +383,7 @@ function Chronology({ doc, lots }) {
     return spanEs((b - a) / DAY)
   }
   const n = xs.length
-  const cols = n > 1 ? xs.slice(1).map((x, i) => `minmax(96px, ${stretchWeight(xs[i].t, x.t).toFixed(2)}fr)`).join(' ') : '0px'
+  const cols = n > 1 ? xs.slice(1).map((x, i) => `minmax(96px, ${stretchWeight(xs[i].t, x.t, now).toFixed(2)}fr)`).join(' ') : '0px'
   let year = null
   return (
     <section className="tv-card tv-chrono">
@@ -399,8 +408,8 @@ function Chronology({ doc, lots }) {
                 <span>{x.label}</span>
               </li>,
               i < n - 1 && (
-                <li key={`g${i}`} className={`tl-gap${xs[i].t <= now && now < (xs[i + 1].t ?? -Infinity) ? ' now' : ''}`} aria-hidden="true"
-                  style={{ gridColumn: i + 1, '--w': stretchWeight(xs[i].t, xs[i + 1].t) }}>{gap}</li>
+                <li key={`g${i}`} className={`tl-gap${xs[i].t <= now && now < (xs[i + 1].t ?? Infinity) ? ' now' : ''}`} aria-hidden="true"
+                  style={{ gridColumn: i + 1, '--w': stretchWeight(xs[i].t, xs[i + 1].t, now) }}>{gap}</li>
               ),
             ]
           })}

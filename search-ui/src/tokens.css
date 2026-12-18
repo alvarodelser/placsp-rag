@@ -1,0 +1,25 @@
+/* search-ui/src/tokens.css — the design tokens every view reads: one palette, one popover surface.
+   Areas override only what is truly theirs (the tender sheets: tighter radii, flat cards, a darker accent),
+   in their own stylesheet. Loaded first, by main.jsx. */
+:root {
+  /* Ink on white with hairlines. */
+  --ink: #0f172a; --ink-2: #334155; --muted: #64748b; --faint: #94a3b8;
+  --line: #e5e7eb; --line-2: #d1d5db; --bg: #f4f6fb; --subtle: #f3f4f6; --surface: #fff; --card: #fff;
+  --chip: #eef1f6; --chip-ink: #4a5568;
+  /* One accent for what can be clicked or is selected. */
+  --accent: #4f46e5; --accent-soft: #eef0fe; --accent-ink: #4338ca;
+  /* State. */
+  --ok: #15803d; --ok-soft: #e8f7ef; --warn: #b45309; --bad: #b91c1c; --idle: #94a3b8;
+  /* Shape and depth. */
+  --radius: 12px; --radius-sm: 9px; --radius-xs: 4px;
+  --shadow: 0 6px 24px rgba(15, 23, 42, .09);
+  --shadow-pop: 0 12px 32px -10px rgba(15, 23, 42, .22), 0 0 0 1px rgba(15, 23, 42, .04);
+  /* Type. */
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* The popover surface: hover cards, tips, menus. White, a hairline, a soft drop. */
+.pop-surface { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-pop); color: var(--ink-2); }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-3px); } }

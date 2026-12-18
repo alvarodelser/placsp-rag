@@ -10,6 +10,7 @@ import SearchSummary from './SearchSummary.jsx'
 import { DEFAULT_SCHEDULE, defaultName, scheduleText, summaryLines } from './schedule.js'
 import { goAccount } from './route.js'
 import { flyToProfile } from '../../flyToProfile.js'
+import Modal from '../Modal.jsx'
 
 export function searchPayload(filters, terms) {
   const liveTerms = terms.filter((t) => t.text.trim())
@@ -44,52 +45,50 @@ export default function SaveSearchModal({ filters, terms, onClose }) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal" role="dialog" aria-label="Guardar búsqueda">
-        <div className="modal-head">
-          <div className="modal-title"><BellPlus size={18} /> Guardar búsqueda</div>
-          <button type="button" className="icon-btn" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
-        </div>
-
-        {saved ? (
-          <div className="modal-body done">
-            <div className="done-ico"><Check size={22} /></div>
-            <p><b>{saved.name}</b> guardada</p>
-            <p className="muted">
-              {saved.frequency === 'off' ? 'Sin emails' : `${scheduleText(saved)} · ${user?.email}`}
-            </p>
-            <div className="modal-actions">
-              <button type="button" className="btn-ghost" onClick={onClose}>Cerrar</button>
-              <button type="button" onClick={() => { onClose(); goAccount('suscripciones') }}>Ver alertas</button>
-            </div>
-          </div>
-        ) : (
-          <form className="modal-body" onSubmit={submit}>
-            <label className="field">
-              <span>Nombre</span>
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required autoFocus />
-            </label>
-            <div className="field">
-              <span>Criterios</span>
-              <div className="modal-summary"><SearchSummary state={payload.state} /></div>
-            </div>
-            <div className="field">
-              <span>Avisos por email</span>
-              <ScheduleFields value={schedule} onChange={setSchedule} compact />
-              {schedule.frequency !== 'off' && (
-                <small className="muted">Solo novedades, a {user?.email} (hora peninsular)</small>
-              )}
-            </div>
-            {error && <div className="err">{error}</div>}
-            <div className="modal-actions">
-              <button type="button" className="btn-ghost" onClick={onClose}>Cancelar</button>
-              <button type="submit" disabled={busy || !name.trim()}>
-                {busy ? <><LoaderCircle size={15} className="spinner" /> Guardando…</> : 'Guardar'}
-              </button>
-            </div>
-          </form>
-        )}
+    <Modal onClose={onClose} label="Guardar búsqueda">
+      <div className="modal-head">
+        <div className="modal-title"><BellPlus size={18} /> Guardar búsqueda</div>
+        <button type="button" className="icon-btn" aria-label="Cerrar" onClick={onClose}><X size={18} /></button>
       </div>
-    </div>
+
+      {saved ? (
+        <div className="modal-body done">
+          <div className="done-ico"><Check size={22} /></div>
+          <p><b>{saved.name}</b> guardada</p>
+          <p className="muted">
+            {saved.frequency === 'off' ? 'Sin emails' : `${scheduleText(saved)} · ${user?.email}`}
+          </p>
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cerrar</button>
+            <button type="button" onClick={() => { onClose(); goAccount('suscripciones') }}>Ver alertas</button>
+          </div>
+        </div>
+      ) : (
+        <form className="modal-body" onSubmit={submit}>
+          <label className="field">
+            <span>Nombre</span>
+            <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required autoFocus />
+          </label>
+          <div className="field">
+            <span>Criterios</span>
+            <div className="modal-summary"><SearchSummary state={payload.state} /></div>
+          </div>
+          <div className="field">
+            <span>Avisos por email</span>
+            <ScheduleFields value={schedule} onChange={setSchedule} compact />
+            {schedule.frequency !== 'off' && (
+              <small className="muted">Solo novedades, a {user?.email} (hora peninsular)</small>
+            )}
+          </div>
+          {error && <div className="err">{error}</div>}
+          <div className="modal-actions">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancelar</button>
+            <button type="submit" disabled={busy || !name.trim()}>
+              {busy ? <><LoaderCircle size={15} className="spinner" /> Guardando…</> : 'Guardar'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Modal>
   )
 }

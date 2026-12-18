@@ -1,6 +1,7 @@
 // search-ui/src/components/licitacion/facts.js — how a licitación's facts read, shared by its page,
 // the saved list and the search results.
 import statusMap from '../../codelists/status.json'
+import { dateShort as formatDate } from '../../format.js'
 
 /** The href of a licitación's own page: by index id, else by syndication_id; `lote` opens that lot's tab. */
 export const licitacionHref = (r, { lote } = {}) => {
@@ -13,12 +14,7 @@ export const licitacionHref = (r, { lote } = {}) => {
 /** A lot's number from its graph key ("<syndication_id>:3" → "3"). */
 export const lotNumber = (key) => String(key ?? '').split(/[#:|/]/).pop()
 
-export function formatDate(iso) {
-  if (!iso) return null
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? String(iso).slice(0, 10)
-    : d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })
-}
+export { formatDate }
 
 /** {text, cls} for a submission deadline: closed, today, in N days (soon within a week). */
 export function deadlineInfo(iso) {

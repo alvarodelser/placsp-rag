@@ -3,7 +3,7 @@
 // the page's node:
 //   Crumbs        an órgano's chain of units, root first; those that are órganos in the graph link to them
 //   OrgTree       «Jerarquía», beside an órgano's KPIs: the órgano it depends on, it, its dependents, as a
-//                 tree; its switch sums the dependents into the page's figures
+//                 small org chart (orgchart.jsx); its switch sums the dependents into the page's figures
 //   Dependencias  an órgano's tab: whom it depends on, who depends on it, the empresa it also is
 //   PublicEntity  an empresa that is a public body: its INVENTE type, the órgano it also is, its NIF twins
 //   Encargos      of what such an empresa wins, the encargos a medios propios, by administration
@@ -18,6 +18,7 @@ import { ArrowLeftRight, Waypoints } from '../../icons.js'
 import { Card } from '../tender/ui.jsx'
 import { RankList, ShareRows, eurShort, fmtValue, nf, pct } from './charts.jsx'
 import { getRivals, getStructure } from './profileApi.js'
+import OrgChart, { CHART_KIDS } from './orgchart.jsx'
 import { profileHref } from './route.js'
 
 /** The registers' answer for the page, or null (none, or not yet). */
@@ -94,57 +95,34 @@ export function TwinSwap({ kind, s }) {
   )
 }
 
-const TREE_KIDS = 5
-
 /**
- * «Jerarquía»: where an órgano sits, as a small tree — the órgano it depends on, then it, then its first
- * dependents by contracts (the rest in the Dependencias tab, `onMore`). Its switch (`tree`, `onTree`) sums
- * the dependents into the page's figures, and the branch it sums is boxed. Nothing when it has neither.
+ * «Jerarquía»: where an órgano sits, as a small org chart — the órgano it depends on, then it, then its
+ * first dependents by contracts (the rest in the Dependencias tab, `onMore`). Its switch (`tree`, `onTree`)
+ * sums the dependents into the page's figures, and the branch it sums is framed. Nothing when it has neither.
  */
 export function OrgTree({ id, name, s, tree, busy, onTree, onMore }) {
   const parent = (s?.parents?.length ? s.parents : (s?.ancestors || []).filter((a) => a.id && a.id !== id).slice(-1))[0]
   const total = s?.children_total || 0
   if (!parent && !total) return null
-  const kids = (s.children || []).slice(0, TREE_KIDS)
+  const kids = (s.children || []).slice(0, CHART_KIDS)
   const rest = total - kids.length
-  const self = (
-    <li className={`pf-tn pf-tn-self${tree ? ' sum' : ''}`}>
-      <div className="pf-tn-row"><i aria-hidden="true" /><b title={name}>{name}</b><small>este órgano</small></div>
-      {total > 0 && (
-        <ul aria-label="Dependen de él">
-          {kids.map((c) => (
-            <li key={c.id} className="pf-tn">
-              <div className="pf-tn-row"><i aria-hidden="true" /><a href={profileHref('authority', c.id)} title={c.name}>{c.name || c.id}</a>
-                {c.contracts > 0 && <small title="Contratos adjudicados">{nf(c.contracts)}</small>}</div>
-            </li>
-          ))}
-          {rest > 0 && <li className="pf-tn pf-tn-more"><div className="pf-tn-row"><i aria-hidden="true" />
-            <button type="button" className="linkish" onClick={onMore}>y {nf(rest)} más</button></div></li>}
-        </ul>
-      )}
-    </li>
-  )
   return (
     <section className="tv-card pf-tree" aria-label="Jerarquía">
       <div className="pf-tree-head">
         <h3>Jerarquía</h3>
         <a href={`#/red/authority/${encodeURIComponent(id)}?view=orgs`}><Waypoints size={14} aria-hidden="true" /> Ver en la red</a>
       </div>
-      <ul className="pf-tree-root">
-        {parent ? (
-          <li className="pf-tn pf-tn-up">
-            <div className="pf-tn-row"><i aria-hidden="true" />{parent.id
-              ? <a href={profileHref('authority', parent.id)} title={parent.name}>{parent.name || parent.id}</a>
-              : <span>{parent.name}</span>}</div>
-            <ul>{self}</ul>
-          </li>
-        ) : self}
-      </ul>
-      {total > 0 && (
-        <label className="pf-tree-sum">
-          <input type="checkbox" role="switch" className="switch sm" checked={tree} disabled={busy} onChange={(e) => onTree(e.target.checked)} />
-          <span>Sumar {total === 1 ? 'su dependiente' : `sus ${nf(total)} dependientes`} a las cifras</span>
-        </label>
+      <OrgChart name={name} parent={parent ? { id: parent.id, name: parent.name } : null} kids={kids} sum={tree} />
+      {(total > 0 || rest > 0) && (
+        <div className="pf-tree-foot">
+          {total > 0 && (
+            <label className="pf-tree-sum">
+              <input type="checkbox" role="switch" className="switch sm" checked={tree} disabled={busy} onChange={(e) => onTree(e.target.checked)} />
+              <span>Sumar {total === 1 ? 'su dependiente' : `sus ${nf(total)} dependientes`} a las cifras</span>
+            </label>
+          )}
+          {rest > 0 && <button type="button" className="linkish" onClick={onMore}>y {nf(rest)} más</button>}
+        </div>
       )}
     </section>
   )

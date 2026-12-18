@@ -7,6 +7,7 @@
  *
  * The "any state → ANULADA" path is an L-shaped elbow of unspecified origin.
  */
+import { compact } from '../format.js'
 
 // ── Layout ───────────────────────────────────────────────────────────
 const VW = 660, VH = 205
@@ -48,16 +49,10 @@ const GREY_TEXT   = '#94a3b8'
 const BLUE        = '#3b82f6'
 
 // ── Helpers ──────────────────────────────────────────────────────────
-function fmt(n) {
-  if (!n) return null
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`
-  return n.toLocaleString('es-ES')
-}
 
 
 function Node({ node, x, y, w = NW, h = NH, active, count, onToggle }) {
-  const label = fmt(count)
+  const label = count ? compact(count) : null
   const cx = x + w / 2
   const txtColor = active ? BLUE : GREY_TEXT
   const subColor = GREY_TEXT

@@ -1,4 +1,4 @@
-// search-ui/src/pilot/FormulaView.jsx — a criterion's scoring formula, compact: on the left the
+// search-ui/src/components/formula/FormulaView.jsx — a criterion's scoring formula, compact: on the left the
 // formula and its symbols (what each one is, its value to try); on the right the score as a curve
 // of the symbol picked as x axis, the current value marked. Click a symbol to make it the axis.
 // A step function of one symbol is a table of tiers instead: no formula, no staircase.

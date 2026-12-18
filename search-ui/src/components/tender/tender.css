@@ -5,18 +5,15 @@
    One accent (indigo) for what can be clicked or is selected; one evidence colour (amber) for words found in a
    document; state is a coloured dot. Everything else is ink on white with hairlines. */
 /* ── 1. Tokens ─────────────────────────────────────────────────────────────── */
+/* The shared palette is in tokens.css; a tender sheet overrides only what is its own. */
 .pilot, .tsheet {
-  --ink: #0f172a; --ink-2: #334155; --muted: #64748b; --faint: #94a3b8;
-  --line: #e5e7eb; --line-2: #d1d5db; --bg: #f7f8fa; --subtle: #f3f4f6; --surface: #fff;
+  --bg: #f7f8fa;
   --accent: #4338ca; --accent-ink: #3730a3; --accent-soft: #eef2ff;
   --mark: #fdf0c4; --mark-strong: #f8dc85; --ev: #b45309;          /* evidence: words found in a document */
-  --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --idle: #94a3b8;
   --chip: var(--subtle);
-  --radius: 8px; --radius-sm: 6px; --radius-xs: 4px;
+  --radius: 8px; --radius-sm: 6px;
   --shadow: none;
-  --shadow-pop: 0 12px 32px -10px rgba(15, 23, 42, .22), 0 0 0 1px rgba(15, 23, 42, .04);
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --head-h: 97px;
   background: var(--bg); color: var(--ink); min-height: 100vh;
   font-size: 14px; line-height: 1.55; -webkit-font-smoothing: antialiased;
@@ -371,7 +368,7 @@ button.pitem:hover:not(:disabled) { background: #fff; border-color: var(--line-2
 a.pitem:hover .pitem-name { color: var(--accent); }
 .tsheet { --head-h: 76px; }
 /* The licitación page: a faint grey over the whole page (the body too, below a short sheet). */
-main.tsheet.lic-page, body:has(main.tsheet.lic-page) { background: #f4f5f7; }
+main.tsheet.lic-page, body:has(main.tsheet.lic-page) { background: #f1f2f4; }
 
 /* Small screens. */
 @media (max-width: 900px) {

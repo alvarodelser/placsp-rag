@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import SourceWindow from './SourceWindow.jsx'
 import { getNode } from './pilotApi.js'
+import { anchorPos } from '../hooks/anchor.js'
 import { ChevronLeft, ChevronRight, Maximize2 } from '../icons.js'
 import { ErrorNote, Loading, SourceRef } from './ui.jsx'
 
@@ -30,11 +31,8 @@ export default function SourceHover({ id, children, block = false }) {
     if (card || win) return
     timer.current = setTimeout(() => {
       if (!el.current) return
-      const r = el.current.getBoundingClientRect()
-      const below = window.innerHeight - r.bottom > 340
       setNth(0)
-      setCard({ pos: { left: Math.max(8, Math.min(r.left, window.innerWidth - W - 8)),
-                       ...(below ? { top: r.bottom + 4 } : { bottom: window.innerHeight - r.top + 4 }) }, status: 'loading' })
+      setCard({ pos: anchorPos(el.current, W, { room: 340, gap: 4 }), status: 'loading' })
       load(id).then((d) => setCard((c) => c && { ...c, status: 'done', d }))
         .catch((e) => setCard((c) => c && { ...c, status: 'error', e: e.message }))
     }, 250)

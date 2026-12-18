@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, Check } from '../icons.js'
+import useDismiss from '../hooks/useDismiss.js'
 
 /**
  * The app's dropdown, in place of the browser's <select>: a pill that opens a small list in the
@@ -23,16 +24,7 @@ export default function Select({ value, options, onChange, label, disabled = fal
   const index = Math.max(0, options.findIndex(([v]) => v === value))
   const current = options[index]
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('touchstart', onDown)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('touchstart', onDown)
-    }
-  }, [open])
+  useDismiss(rootRef, open, () => setOpen(false), { escape: false })   // Escape is handled where focus is
 
   // Keep the highlighted option in view as it moves
   useEffect(() => {

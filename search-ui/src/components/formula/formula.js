@@ -1,4 +1,4 @@
-// search-ui/src/pilot/formula.js — the scoring formulas of award criteria: parse the expression the
+// search-ui/src/components/formula/formula.js — the scoring formulas of award criteria: parse the expression the
 // pipeline extracted (nlp_service criterion_formula), evaluate it and write it as LaTeX.
 //
 // Language (same as nlp/summarizer/formula.py): `OUT = expr` with numbers, symbols

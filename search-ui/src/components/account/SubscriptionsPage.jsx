@@ -9,6 +9,7 @@ import { ArrowRight, Bell, Pencil, Trash2, Send, Mail, Search, LoaderCircle, Che
 import FilterTally from '../FilterTally.jsx'
 import ScheduleFields from './ScheduleFields.jsx'
 import EmailFormat, { MailWindow } from './EmailFormat.jsx'
+import SavedAlert from './SavedAlert.jsx'
 import ConfirmDialog from '../ConfirmDialog.jsx'
 import { scheduleText, formatDate, DEFAULT_SCHEDULE } from './schedule.js'
 import { goAccount, goSearch } from './route.js'
@@ -220,6 +221,9 @@ export default function SubscriptionsPage({ onOpenSearch }) {
       {user.email_notifications === false && (
         <div className="note warn">Tienes los emails desactivados en <button type="button" className="btn-link inline" onClick={() => goAccount('perfil')}>Mi perfil</button>.</div>
       )}
+
+      {/* The saved licitaciones' alert: switched here, set up on top of Licitaciones guardadas. */}
+      <SavedAlert away />
 
       {items.length === 0 ? (
         <div className="acc-empty">

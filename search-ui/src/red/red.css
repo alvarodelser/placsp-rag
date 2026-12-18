@@ -42,14 +42,17 @@
 @media (max-width: 760px) { .red-hist.open { width: 220px; } }
 @media (prefers-reduced-motion: reduce) { .red-hist { transition: none; } .red-hist.open li { animation: none; } }
 
-.red main { padding: 16px 20px 48px; }
+.red main { padding: 0; }
+/* What sits above the map (filters, notes), in the page's width; the map itself runs edge to edge, in no box. */
+.red-above { padding-top: 12px; }
+.red-above:empty { display: none; }
 .red-loading { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 80px 0; color: #374151; }
 .red-landing { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 26px; max-width: 760px; }
 .red-landing h2 { margin: 0 0 10px; font-size: 18px; }
 .red-landing li { margin: 6px 0; }
 .red-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start; }
 @media (max-width: 960px) { .red-layout { grid-template-columns: 1fr; } }
-.red-graph { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.red-graph { background: #fff; overflow: hidden; }
 .red-note { margin: 0; padding: 7px 12px; font-size: 13px; background: #fffbeb; border-bottom: 1px solid #fde68a; color: #78350f; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent-ink); text-decoration: underline; font-weight: 600; font-size: 13px; }
 button.linkish:hover:not(:disabled) { background: none; }
@@ -65,16 +68,24 @@ button.linkish:hover:not(:disabled) { background: none; }
 .rg-tools { display: flex; gap: 6px; }
 /* The canvas's toolbar: what to draw. */
 .rg-bar { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-/* The legend (Legend.jsx): a quiet card. Three underlined tabs for the modes, as the app's tabs, in ink. */
+/* The modes and the legend (Legend.jsx): a segmented control and a «Leyenda» toggle, the legend a quiet card below. */
+.rg-legend-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rg-legend-bar { display: flex; align-items: center; gap: 6px; }
+.rg-legend-bar .rg-ltabs { flex: none; display: inline-flex; gap: 2px; padding: 3px; background: #fff; border: 1px solid #d1d5db; border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(22,26,35,.08); }
+.rg-legend-bar .rg-ltabs button { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 11px; border: 0; border-radius: 7px;
+  font-size: 13px; font-weight: 550; color: #4b5563; transition: background .15s, color .15s; }
+.rg-legend-bar .rg-ltabs button:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
+.rg-legend-bar .rg-ltabs button[aria-selected="true"] { background: var(--ink); color: #fff; }
+.rg-legend-head { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; background: #fff; border: 1px solid #d1d5db; border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(22,26,35,.08); font-size: 13px; font-weight: 550; color: #374151; }
+button.rg-legend-head:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
+.rg-legend-head.on { border-color: var(--ink); color: var(--ink); }
+.rg-legend-wrap .rg-legend { animation: red-pop-in 170ms cubic-bezier(.34,1.56,.64,1); transform-origin: left top; }
 .rg-legend { background: rgba(255,255,255,.97); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 2px 10px rgba(22,26,35,.07);
   width: 268px; max-width: calc(100vw - 40px); }
 .rg-legend-top { display: flex; align-items: flex-end; gap: 4px; padding: 0 4px 0 6px; }
 .rg-legend.open .rg-legend-top { border-bottom: 1px solid var(--line); }
-.rg-ltabs { display: flex; gap: 0; flex: 1; min-width: 0; }
-.rg-ltabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
-  padding: 8px 7px 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; transition: color .15s, border-color .2s; }
-.rg-ltabs button:hover:not(:disabled) { background: none; color: var(--ink); }
-.rg-ltabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
 .rg-legend-title { flex: 1; padding: 7px 4px 6px; font-size: 12px; font-weight: 600; color: var(--ink); }
 .rg-legend-fold { align-self: center; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border: 0; border-radius: 6px; color: var(--muted); }
 button.rg-legend-fold:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
@@ -151,21 +162,16 @@ button.red-go:hover:not(:disabled) { background: var(--accent-soft); }
 /* A load's pages in the panel: how many of how many, the order, the next page, choosing one by one. */
 .red-pages { margin-top: 10px; padding: 8px 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; }
 .red-pages .red-actions { margin-top: 6px; }
-.red-pages-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .red-count { margin: 6px 0 0; font-size: 12.5px; color: #374151; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.red-pages-row .red-count { margin: 0; }
-.red-list { list-style: none; margin: 6px 0 0; padding: 0; }
-.red-list button { display: flex; align-items: baseline; gap: 8px; width: calc(100% + 12px); padding: 4px 6px; margin: 0 -6px; border: 0; border-radius: 6px;
-  background: none; text-align: left; font-size: 13px; color: var(--ink); }
-.red-list button:hover { background: #f3f4f6; }
-.red-list .red-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.red-list .rf-meta { flex-shrink: 0; font-size: 12px; color: #64748b; font-variant-numeric: tabular-nums; }
-.red-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 2px 0; border: 0; background: none;
-  color: var(--accent-ink); font-size: 12.5px; font-weight: 600; }
-.red-more:hover:not(:disabled) { text-decoration: underline; }
+.red-pop .red-pages { display: flex; align-items: center; gap: 8px; }
+.red-pop .red-pages .red-count { margin: 0; }
+.red-plus { display: inline-flex; align-items: center; gap: 2px; padding: 2px 8px 2px 5px; border: 1px solid #c7cbe6; border-radius: 999px; background: #fff;
+  color: var(--accent-ink); font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+button.red-plus:hover:not(:disabled) { background: var(--accent-soft); }
+.red-pop .red-pages .red-order { margin-left: auto; }
 .red-done { font-size: 12.5px; color: #166534; align-self: center; }
 .red .err { margin: 0 0 12px; }
-.red > main > .red-note { margin: 0 0 12px; border: 1px solid #fde68a; border-radius: 8px; }
+.red-above > .red-note { margin: 0 0 12px; border: 1px solid #fde68a; border-radius: 8px; }
 
 /* The search bar's scopes (components/SearchBar): the pilot's, above the box. */
 .osearch-scopes { display: flex; gap: 2px; align-items: center; height: 22px; }
@@ -299,7 +305,6 @@ button.red-x:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .red-pop .sub { margin: 6px 0 0; color: #4b5563; font-size: 13px; }
 .red-pop .red-actions { margin-top: 10px; }
-.red-pop .red-pages { margin-top: 8px; }
 .red-perma { margin-left: auto; color: var(--accent-ink); font-weight: 600; text-decoration: none; }
 .red-perma:hover { text-decoration: underline; }
 .red-pop .red-done { color: #166534; font-weight: 600; }
@@ -311,11 +316,8 @@ button.red-x:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
 
 /* Pointing at a link: what kind of link it is */
 .rg-tip { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; max-width: 260px;
-  padding: 5px 9px; border-radius: 6px; background: #fff; color: #334155; font-size: 12px; line-height: 1.35;
-  border: 1px solid #e5e7eb; box-shadow: 0 12px 32px -10px rgba(15, 23, 42, .22), 0 0 0 1px rgba(15, 23, 42, .04); }
+  padding: 5px 9px; border-radius: 6px; background: var(--surface); color: var(--ink-2); font-size: 12px; line-height: 1.35;
+  border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
 .rg-tip[hidden] { display: none; }
 
 /* «Ver como órgano / empresa»: the other side of a public body, hard to miss */
-.red-twin { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; padding: 0; border: 0; background: none;
-  color: var(--twin, #0d9488); font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer; }
-.red-twin:hover:not(:disabled) { text-decoration: underline; }

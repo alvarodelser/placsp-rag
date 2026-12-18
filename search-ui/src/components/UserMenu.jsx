@@ -1,22 +1,15 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { useAuth } from '../AuthContext.jsx'
 import { LogOut, FlaskConical, UserRound, Bell, Bookmark } from '../icons.js'
 import { goAccount } from './account/route.js'
+import useDismiss from '../hooks/useDismiss.js'
 
 export default function UserMenu() {
   const { user, logout } = useAuth()
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
 
-  // Close on click outside
-  useEffect(() => {
-    if (!open) return
-    function handleClick(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [open])
+  useDismiss(ref, open, () => setOpen(false))
 
   if (!user) return null
 

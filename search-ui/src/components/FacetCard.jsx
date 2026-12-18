@@ -4,14 +4,10 @@
  * `color` adds a semantic class (e.g. green/gray/red) consumed by styles.css.
  */
 
-function fmt(n) {
-  if (n == null) return null
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`
-  return String(n)
-}
+import { compact } from '../format.js'
 
 export default function FacetCard({ label, Icon, active, partial, count, color, onToggle }) {
-  const label_n = fmt(count)
+  const label_n = compact(count)
   return (
     <button
       type="button"

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, CalendarDays, X } from 'lucide-react'
 import { todayISO, monthAbbr } from '../filters.js'
+import useDismiss from '../hooks/useDismiss.js'
 
 const WEEK = ['L', 'M', 'X', 'J', 'V', 'S', 'D']
 const pad = (n) => String(n).padStart(2, '0')
@@ -54,16 +55,7 @@ export default function DatePill({ side, value, text, onPick, label }) {
     }
   }, [value, open])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e) => { if (!rootRef.current?.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('touchstart', onDown)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('touchstart', onDown)
-    }
-  }, [open])
+  useDismiss(rootRef, open, () => setOpen(false), { escape: false })   // Escape is handled where focus is
 
   const toggle = () => {
     if (!open) {

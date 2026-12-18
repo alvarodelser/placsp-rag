@@ -5,7 +5,8 @@ import GuideButton from '../guide/GuideButton.jsx'
 import UserMenu from './UserMenu.jsx'
 
 // `onNav()` may take over the brand's link (the search page resets its own state instead of reloading).
-export default function AppHeader({ onNav, children }) {
+// `busy`: a thin bar runs along the header's bottom edge, always in view however far the page is scrolled.
+export default function AppHeader({ onNav, busy = false, children }) {
   const click = (e) => {
     if (!onNav || e.metaKey || e.ctrlKey || e.shiftKey) return
     if (onNav() !== false) e.preventDefault()
@@ -22,6 +23,7 @@ export default function AppHeader({ onNav, children }) {
         </div>
         {children}
       </div>
+      {busy && <div className="top-progress" role="progressbar" aria-label="Cargando resultados"><i /></div>}
     </header>
   )
 }
