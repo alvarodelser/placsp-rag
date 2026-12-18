@@ -1,7 +1,8 @@
 """award_text -> `award` and `bid` (parsed, checked against the feed) -> BID_ON edges in the graph.
 
 A resolution is parsed again when its tender or the parser changes. Only resolutions whose check is ok
-reach the graph, and only bidders with a NIF; the rest stay in the tables with the reason.
+reach the graph, and only bidders with a NIF, or joint ventures with their members' NIFs (MEMBER_OF);
+the rest stay in the tables with the reason.
 """
 import hashlib
 import json
@@ -96,27 +97,65 @@ def parse_new(con, data_dir: str) -> dict:
     return stats
 
 
+def ute_key(members) -> str:
+    """The node of a joint venture the feed has no NIF for: its members, which make it the same one wherever it bids."""
+    return "UTE-" + "-".join(sorted(set(members)))
+
+
 def graph_bids(con, data_dir: str) -> dict[str, list[dict]]:
-    """entry_id -> its bids for the graph, one per company and lot, for every tender with a parsed resolution."""
+    """entry_id -> its bids for the graph, one per company and lot, for every tender with a parsed resolution.
+
+    A joint venture read from its members' NIFs ("B1-B2 UTE ...") has no NIF of its own: it is the feed's
+    UTE winner when its name says so, or when it is the only UTE of the resolution, the feed's only UTE
+    winner and no other bidder was read as the winner; otherwise a node keyed by its members (ute_key).
+    Its bid carries `members`, the companies that form it."""
     path = os.path.join(data_dir, "current", "winner.parquet")
     feed_nif = {}       # the node of a winner is the one the feed's NIF made, spelled its way
+    feed_utes: dict[str, set[str]] = {}
     for e, name, nif in con.execute(f"SELECT DISTINCT entry_id, name, nif FROM read_parquet('{path}') WHERE entry_id IN (SELECT entry_id FROM award)").fetchall():
         if is_entity(clean(nif)):
             feed_nif[(e, clean(nif))] = normalize_nif(nif)
             feed_nif[(e, awards.loose_key(name))] = normalize_nif(nif)
+            if is_ute_winner(name, nif):
+                feed_utes.setdefault(e, set()).add(normalize_nif(nif))
+    companies = {}      # clean NIF -> (node, name) of the companies the feed has
+    path = os.path.join(data_dir, "current", "company.parquet")
+    for nif, name, nodes in con.execute(f"SELECT nif_norm, name, graph_nifs FROM read_parquet('{path}')").fetchall():
+        if is_entity(clean(nif)):
+            companies.setdefault(clean(nif), ((nodes or [nif])[0], name))
     out: dict[str, list[dict]] = {e: [] for e, in con.execute("SELECT DISTINCT entry_id FROM award").fetchall()}
-    best: dict[tuple, dict] = {}
-    for e, name, nif, lot, oc, price, score, rank, detail, url in con.execute("""
-            SELECT b.entry_id, b.name, b.nif, b.lot_id, b.outcome, b.price, b.score, b.rank, b.detail, d.url
+    rows = con.execute("""
+            SELECT b.entry_id, b.name, b.nif, b.lot_id, b.outcome, b.price, b.score, b.rank, b.detail, d.url, b.members
             FROM bid b JOIN award a USING (key) JOIN doc d USING (key)
-            WHERE a.status = 'ok' ORDER BY d.doc_date, b.key, b.idx""").fetchall():
-        node = feed_nif.get((e, nif)) or (feed_nif.get((e, awards.loose_key(name))) if oc == "won" else None) or nif
+            WHERE a.status = 'ok' ORDER BY d.doc_date, b.key, b.idx""").fetchall()
+    utes: dict[str, set] = {}       # entry_id -> the member sets of its joint ventures
+    won: set[str] = set()           # tenders where a bidder with a NIF was read as the winner
+    for e, _, nif, _, oc, *_, members in rows:
+        if members and not nif:
+            utes.setdefault(e, set()).add(tuple(sorted(members)))
+        elif oc == "won":
+            won.add(e)
+    best: dict[tuple, dict] = {}
+    for e, name, nif, lot, oc, price, score, rank, detail, url, members in rows:
+        node, made = feed_nif.get((e, nif)) or (feed_nif.get((e, awards.loose_key(name))) if oc == "won" else None) or nif, False
+        if members and not nif:
+            node = feed_nif.get((e, awards.loose_key(name)))
+            if node is None and len(utes[e]) == 1 and len(feed_utes.get(e, ())) == 1 and e not in won and oc != "excluded":
+                node = next(iter(feed_utes[e]))
+            if node is not None:
+                oc = "won"
+            else:
+                node, made = ute_key(members), True
         if not node:
             continue
-        b = {"nif": node, "name": name, "is_ute": is_ute_winner(name, node), "lot_id": lot,
+        b = {"nif": node, "name": name, "is_ute": bool(members) or is_ute_winner(name, node), "lot_id": lot,
              "props": {"outcome": oc, "price": price, "score": score, "rank": rank,
                        "detail": detail if detail != "[]" else None, "name_display": name,
                        "source": "award_resolution", "doc_url": url}}
+        if members:     # only then, so the fingerprint of every other tender stays as it was
+            b["members"] = [{"nif": companies.get(m, (m, None))[0], "name": companies.get(m, (m, None))[1]} for m in sorted(set(members))]
+            if made:
+                b["from_members"] = True
         prev = best.get((e, node, lot))     # a later resolution wins, without losing figures only an earlier one had
         if prev:
             for f in ("price", "score", "rank", "detail"):

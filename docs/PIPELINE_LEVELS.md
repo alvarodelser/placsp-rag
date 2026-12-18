@@ -67,7 +67,7 @@ only been measured on one tender against the real `nlp_service`, and before the 
 | Winner (name, NIF, place), awarded amount | ✔ `winner`: 784,853 rows in 676,660 tenders; `company` | Found by NIF and name: 26 of 26 | — |
 | **Every bidder, winners and losers** | — (counts only). Award resolutions, by rule, in the daily ingestion: `bid`, `BID_ON` (see DEPLOYMENT.md) | The actas, valuation reports and resolutions, tables as rows (1,513 rows in 51 actas, 606 in 22 resolutions) | NER: `BID` (bidder, NIF, lot, outcome, exclusion reason, price, discount, abnormally low, scores, rank) |
 | **What each bidder offered and scored per criterion** | — | Same | NER: `CRITERION_SCORE` (bidder, criterion, points, what was offered, figure, unit), linked to the bid and to the feed's criterion |
-| UTE members | ◐ `company.is_ute` | — | NER: `JOINT_VENTURE`, `MEMBER_OF` |
+| UTE members | ◐ `company.is_ute` | Award resolutions, by rule, when the members' NIFs are written together ("B1-B2 UTE …"): `bid.members`, `(member)-[:MEMBER_OF]->(ute)`; a UTE the feed has no NIF for is a `Company` keyed `UTE-<NIF>-<NIF>` (`from_members`) | NER: `JOINT_VENTURE`, `MEMBER_OF` |
 | Contract (id, date) | ✔ `result.contract_ids`, `contract_dates` | — | — |
 | Modifications (amounts, durations) | ✔ `modification` | — | Reason (`MODIFICATION` in modification documents) |
 | Appeals | ◐ `tender.appeals_received` (count) | — | NER: `APPEAL` (who, tribunal, act, outcome, date) |

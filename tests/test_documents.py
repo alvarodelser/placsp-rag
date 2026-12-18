@@ -169,7 +169,7 @@ def data(tmp_path):
     put("result", [{"entry_id": "1", "bids_received": 2.0, "lot_ids": ["0"], "amount_tax_excl": 10000.0},
                    {"entry_id": "2", "bids_received": 1.0, "lot_ids": ["0"], "amount_tax_excl": 5.0}])
     put("winner", [{"entry_id": "1", "name": "Acme Obras SL", "nif": "ES000" + ACME}])
-    put("company", [{"nif_norm": ACME, "names": ["Acme Obras SL"]}])
+    put("company", [{"nif_norm": ACME, "name": "Acme Obras SL", "names": ["Acme Obras SL"], "graph_nifs": ["ES000" + ACME]}])
     return str(tmp_path)
 
 
@@ -267,6 +267,34 @@ def test_a_resolution_that_does_not_check_is_kept_out_of_the_graph(data):
     fetch.run(data, ["award"], delay=0, transport=_serve([], {"award1": AWARD}))
     sink = _Sink({"1"})
     assert bids.run(data, sink)["parsed"] == {"winner_absent": 1} and sink.calls == []
+
+
+UTE = "U98765431"
+UTE_AWARD = _docx("Empresas licitadoras:", f"NIF: {ACME}-{BETA} UTE ACME OBRAS SL - BETA SERVICIOS SA",
+                  f"GAMA SL NIF {GAMA}", "Se adjudica a UTE ACME-BETA y GAMA SL queda segunda " + "texto " * 40)
+
+
+def _ute_tender(data, winner):
+    pq.write_table(pa.Table.from_pylist([{"entry_id": "1", "name": winner[0], "nif": winner[1]}]), f"{data}/current/winner.parquet")
+    fetch.run(data, ["award"], delay=0, transport=_serve([], {"award1": UTE_AWARD}))
+    sink = _Sink({"1"})
+    bids.run(data, sink)
+    return {b["nif"]: b for b in sink.calls[0]["1"]}
+
+
+def test_a_joint_venture_that_won_is_the_feeds_ute_with_its_members(data):
+    got = _ute_tender(data, ("UTE ACME-BETA", UTE))     # another spelling: the only UTE on both sides
+    ute = got[UTE]
+    assert ute["is_ute"] and ute["props"]["outcome"] == "won" and "from_members" not in ute
+    assert ute["members"] == [{"nif": BETA, "name": None}, {"nif": "ES000" + ACME, "name": "Acme Obras SL"}]
+    assert got[GAMA]["props"]["outcome"] == "lost" and "members" not in got[GAMA]
+
+
+def test_a_joint_venture_without_a_nif_is_keyed_by_its_members(data):
+    got = _ute_tender(data, ("Gama SL", GAMA))
+    key = bids.ute_key([BETA, ACME])
+    assert key == f"UTE-{BETA}-{ACME}" and got[key]["from_members"] and got[key]["props"]["outcome"] == "lost"
+    assert got[GAMA]["props"]["outcome"] == "won"
 
 
 # --- the whole corpus: where to start again and where PLACSP stops serving ---------------------------
