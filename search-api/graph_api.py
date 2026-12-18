@@ -371,23 +371,24 @@ def _part_of_among(g: shape.Graph) -> None:
 
 
 _TWINS = """
-UNWIND $nifs AS nif
-MATCH (co:Company {nif: nif}) WHERE co.invente IS NOT NULL
+CALL {
+  UNWIND $nifs AS nif MATCH (co:Company {nif: nif}) WHERE co.invente IS NOT NULL RETURN co
+  UNION
+  UNWIND $ids AS aid MATCH (co:Company)-[:SAME_ENTITY_AS]->(:Authority {id: aid}) RETURN co
+}
 OPTIONAL MATCH (co)-[:SAME_ENTITY_AS]->(au:Authority)
 RETURN co.nif AS nif, coalesce(co.canonical_name, co.nif) AS co_name, co.is_ute AS is_ute,
-       au.id AS au_id, au.name AS au_name, au.org_top_level AS org_top_level
-UNION
-UNWIND $ids AS aid
-MATCH (co:Company)-[:SAME_ENTITY_AS]->(au:Authority {id: aid})
-RETURN co.nif AS nif, coalesce(co.canonical_name, co.nif) AS co_name, co.is_ute AS is_ute,
-       au.id AS au_id, au.name AS au_name, au.org_top_level AS org_top_level
+       au.id AS au_id, au.name AS au_name, au.org_top_level AS org_top_level,
+       CASE WHEN au.ancestors IS NULL THEN null ELSE size(au.ancestors) END AS depth,
+       CASE WHEN au IS NULL THEN 0 ELSE COUNT { (au)-[:TENDERED]->(:Contract) } END AS contracts
 """
 
 
 def _twins(g: shape.Graph) -> None:
     """Public bodies in `g`, marked and never alone: an empresa that is a public entity (INVENTE) gets
-    public=True, and an órgano and the empresa it also is (SAME_ENTITY_AS) always come together, joined.
-    A twin brought only for that is marked twin_only, so it is not counted as an item of the page."""
+    public=True and comes with the main órgano of its NIF, joined by SAME_ENTITY_AS (graph_shape.add_twins:
+    the client draws the two as one blue dot). A twin brought only for that is marked twin_only, so it is
+    not counted as an item of the page."""
     nifs = [n["key"] for n in g.nodes.values() if n["kind"] == "company"]
     ids = [n["key"] for n in g.nodes.values() if n["kind"] == "authority"]
     if not nifs and not ids:

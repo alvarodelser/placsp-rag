@@ -31,6 +31,8 @@ def api(monkeypatch, tmp_path):
 
     monkeypatch.setattr(search_api, "_get", fake_get)
     monkeypatch.setattr(search_api, "_by_id", lambda ids: {})
+    cos = {"d1": 0.8, "d2": 0.7, "d3": 0.75}   # each candidate's cosine to a semantic term
+    monkeypatch.setattr(search_api, "_cosines", lambda text, ids: {i: cos[i] for i in ids if i in cos})
     monkeypatch.setattr(search_api, "_term_clause",
                         lambda t, a: f"bm25: {t['target']} adjudicatario" if t["target"] == "company" else "hybrid")
     return TestClient(search_api.app), calls
@@ -52,9 +54,20 @@ def test_several_terms_add_up(api):
     terms = [{"text": "limpieza", "target": "all"}, {"text": "acme", "target": "company"}]
     r = client.get("/api/search", params={"terms": json.dumps(terms),
                                           "filter": json.dumps({"groups": [{"status": ["PUB"]}]})}).json()
-    # d1: (1.0 + 0) / 2 = 0.5 ; d2: (0.6/0.9 + 1.0) / 2 = 0.833
+    # the semantic term scores its cosine, the company one relative to its best hit:
+    # d1: (0.8 + 0) / 2 = 0.4 ; d2: (0.7 + 1.0) / 2 = 0.85
     assert [h["_id"] for h in r["results"]] == ["d2", "d1"]
-    assert r["results"][0]["_match"]["terms"] == [pytest.approx(0.6667, abs=1e-3), 1.0]
+    assert r["results"][0]["_match"]["terms"] == [0.7, 1.0]
+    assert r["results"][0]["_score"] == 0.85 and r["results"][0]["_score_basis"] == "keyword"
+
+
+def test_a_semantic_term_scores_its_cosine(api):
+    client, _ = api
+    terms = [{"text": "limpieza", "target": "all"}]
+    r = client.get("/api/search", params={"terms": json.dumps(terms), "sort": "publication_date desc",
+                                          "filter": json.dumps({"groups": [{"status": ["PUB"]}]})}).json()
+    assert {h["_id"]: h["_score"] for h in r["results"]} == {"d1": 0.8, "d2": 0.7}
+    assert {h["_score_basis"] for h in r["results"]} == {"query"}
 
 
 def test_bad_filter_is_a_422(api):

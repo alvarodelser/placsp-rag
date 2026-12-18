@@ -321,3 +321,9 @@ button.red-x:hover:not(:disabled) { background: #f3f4f6; color: var(--ink); }
 .rg-tip[hidden] { display: none; }
 
 /* «Ver como órgano / empresa»: the other side of a public body, hard to miss */
+
+/* The search among a node's contracts (MiniTenderSearch): a section of the popup, which widens while it lists. */
+.red-find { margin-top: 10px; padding-top: 8px; border-top: 1px solid #eceef3; }
+.red-find h3 { margin: 0 0 6px; font-size: 12px; font-weight: 650; color: var(--muted); text-transform: none; }
+.red-find .of-mini { margin: 0; padding: 0; border: none; }
+.rg-pop:has(.of-rows) { width: 380px; }

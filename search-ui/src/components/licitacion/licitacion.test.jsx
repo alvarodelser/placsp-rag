@@ -24,8 +24,8 @@ beforeEach(() => {
   vi.restoreAllMocks()
   vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
     const body = String(url).includes('/similar')
-      ? (String(url).includes('offset=') ? { results: [{ _id: 'u3', title: 'Limpieza de playas', _similarity: 0.7 }], more: false }
-        : { results: [{ _id: 'u2', title: 'Limpieza de piscinas', _similarity: 0.913, contracting_authority: 'Ayto. X' }], more: true })
+      ? (String(url).includes('offset=') ? { results: [{ _id: 'u3', title: 'Limpieza de playas', _score: 0.7, _score_basis: 'document' }], more: false }
+        : { results: [{ _id: 'u2', title: 'Limpieza de piscinas', _score: 0.913, _score_basis: 'document', contracting_authority: 'Ayto. X' }], more: true })
       : DATA
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
   })

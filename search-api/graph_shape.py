@@ -83,16 +83,43 @@ class Graph:
         return {"center": center, "nodes": list(self.nodes.values()), "edges": list(self.edges.values()), **meta}
 
 
+def main_unit(units: list[dict]) -> dict | None:
+    """The órgano a public NIF is drawn as, of the rows {au_id, depth, contracts} of its órganos: the shallowest
+    in DIR3 (fewest ancestors; unknown depth last), then the one with most contracts, then the lowest id."""
+    us = [u for u in units if u.get("au_id")]
+    if not us:
+        return None
+    return min(us, key=lambda u: (u.get("depth") if u.get("depth") is not None else 99, -(u.get("contracts") or 0), str(u["au_id"])))
+
+
 def add_twins(g: Graph, rows: list[dict]) -> None:
-    """Rows {nif, co_name, is_ute, au_id?, au_name, org_top_level} from graph_api._TWINS into `g`: the
-    empresa marked public, and with its órgano (both marked public) joined by SAME_ENTITY_AS. A node that
+    """Rows {nif, co_name, is_ute, au_id?, au_name, org_top_level, depth, contracts} from graph_api._TWINS
+    (every órgano of each public empresa) into `g`. One NIF is one public body: the empresa is marked public
+    and joined by SAME_ENTITY_AS to its main órgano (main_unit), which comes along, marked main, with its nif
+    and `units`, how many other órganos the NIF has. Those others are only drawn when already in `g`: then
+    they carry the nif and `unit_of` (the main órgano's node id), and keep their SAME_ENTITY_AS. A node that
     was not in `g` before is marked twin_only."""
     had = set(g.nodes)
+    by_nif: dict[str, list[dict]] = {}
     for r in rows:
-        cid = g.node("company", r.get("nif"), name=r.get("co_name"), is_ute=r.get("is_ute"), public=True)
-        if r.get("au_id"):
-            aid = g.node("authority", r["au_id"], name=r.get("au_name"), org_top_level=r.get("org_top_level"), public=True)
-            g.edge(cid, aid, "SAME_ENTITY_AS")
+        if r.get("nif"):
+            by_nif.setdefault(r["nif"], []).append(r)
+    for nif, rs in by_nif.items():
+        r0 = rs[0]
+        cid = g.node("company", nif, name=r0.get("co_name"), is_ute=r0.get("is_ute"), public=True)
+        m = main_unit(rs)
+        if not m:
+            continue
+        units = {u["au_id"]: u for u in rs if u.get("au_id")}
+        mid = g.node("authority", m["au_id"], name=m.get("au_name"), org_top_level=m.get("org_top_level"),
+                     public=True, main=True, nif=nif, units=len(units) - 1)
+        g.edge(cid, mid, "SAME_ENTITY_AS")
+        for aid, u in units.items():
+            nid = node_id("authority", aid)
+            if aid == m["au_id"] or nid not in g.nodes:
+                continue
+            g.node("authority", aid, name=u.get("au_name"), public=True, nif=nif, unit_of=mid)
+            g.edge(cid, nid, "SAME_ENTITY_AS")
     for nid, n in g.nodes.items():
         if nid not in had:
             n["twin_only"] = True
@@ -102,7 +129,8 @@ def contract_props(c: dict) -> dict:
     return {"name": c.get("title") or c.get("expediente") or c.get("syndication_id"),
             "expediente": c.get("expediente"), "amount": c.get("budget_amount"),
             "date": c.get("award_date") or c.get("publication_date"),
-            "status_code": c.get("status_code"), "contract_type_code": c.get("contract_type_code")}
+            "status_code": c.get("status_code"), "contract_type_code": c.get("contract_type_code"),
+            "channel": c.get("category")}   # the feed it came from: "propios" is an encargo a medio propio
 
 
 def add_participation(g: Graph, rows: list[dict], lots_as_nodes: bool = False) -> None:

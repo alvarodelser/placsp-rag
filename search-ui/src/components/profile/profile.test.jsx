@@ -140,14 +140,22 @@ describe('Empresa page', () => {
     expect((await screen.findByRole('link', { name: 'Limpieza de playas' })).getAttribute('href')).toBe('#/licitacion/u9')
   })
 
-  it('lists what it won and what it did not', async () => {
-    serve({ '/api/graph/profile': COMP })
+  it('lists its licitaciones as the buscador does, by papel, and searches within them', async () => {
+    const card = (id, title, extra = {}) => ({ _id: id, syndication_id: id, title, ...extra })
+    serve({
+      '/api/graph/profile': COMP,
+      'q=viaria': { total: 1, total_exact: true, results: [card('s2', 'Limpieza viaria', { _score: 0.71, _score_basis: 'query' })] },
+      'role=lost': { total: 1, total_exact: true, results: [card('s2', 'Limpieza viaria')] },
+      '/api/search/of/company/B12345678': { total: 2, total_exact: true, results: [card('s1', 'Limpieza de colegios'), card('s2', 'Limpieza viaria')] },
+    })
     render(<ProfilePage kind="company" id="B12345678" />)
     await screen.findByRole('heading', { name: 'LIMPIEZAS SL' })
     fireEvent.click(screen.getByRole('tab', { name: /Licitaciones/ }))
-    expect(screen.getByRole('link', { name: 'Limpieza de colegios' })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: 'Limpieza de colegios' })).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: /Sin ganar/ }))
-    expect(screen.getByRole('link', { name: 'Limpieza viaria' })).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Limpieza de colegios' })).toBeNull())
+    fireEvent.change(screen.getByRole('searchbox', { name: /Buscar en sus licitaciones/ }), { target: { value: 'viaria' } })
+    expect(await screen.findByText('Muy relevante', {}, { timeout: 2000 })).toBeTruthy()
   })
 })
 

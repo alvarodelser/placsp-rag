@@ -175,3 +175,10 @@ def test_group_cypher_moves_to_the_top_tagged_and_stays_in_its_group():
     assert f"NOT (({solo}))" in q
     with pytest.raises(gf.FilterError):
         gf.normalize({"cypher": [{"where": solo, "group": 3}]})          # no such group
+
+
+def test_syndication_ids_keep_those_contracts_only():
+    spec = gf.normalize({"syndication_ids": ["a/1", " b/2 ", ""]})
+    assert spec["syndication_ids"] == ["a/1", "b/2"]
+    where, p = gf.contract_where(spec)
+    assert "ct.syndication_id IN $f_syndication_ids" in where and p["f_syndication_ids"] == ["a/1", "b/2"]

@@ -399,7 +399,7 @@ def test_similar_leaves_itself_out_and_can_keep_open_ones(env, monkeypatch):
     uid = "0b6e7f5e-1d2c-5a3b-9c4d-1e2f3a4b5c6d"
     r = client.get(f"/api/licitacion/{uid}/similar", params={"open": "true", "limit": 1})
     hit = r.json()["results"][0]
-    assert hit["_id"] == "b" and hit["_similarity"] == 0.875 and len(hit["content"]) == 400 and "_score" not in hit
+    assert hit["_id"] == "b" and hit["_score"] == 0.875 and hit["_score_basis"] == "document" and len(hit["content"]) == 400
     assert r.json()["more"] is True   # a full page: there may be more
     assert f'nearObject: {{ id: "{uid}" }}' in seen[0] and "NotEqual" in seen[0] and '"PUB"' in seen[0]
     assert "limit: 1, offset: 0" in seen[0]

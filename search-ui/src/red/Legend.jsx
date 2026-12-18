@@ -10,7 +10,6 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, FileText, Building2, Layers } from '../icons.js'
 import { KIND, LINK, ORG_LINKS, OUTCOME, VIEW_LINKS } from './model.js'
-import { eightSvg } from './GraphCanvas.jsx'
 
 export const VIEWS = [
   ['contracts', 'Todo', 'Órganos, contratos y empresas: quién licitó qué y quién lo ganó.', FileText],
@@ -39,7 +38,7 @@ export default function Legend({ hidden = new Set(), onToggle, view = 'contracts
               ) : <span className="rg-kind"><Glyph kind={k} />{v.plural}</span>}
             </li>
           ))}
-          {counts.public > 0 && <li><span className="rg-kind"><PublicGlyph />Entidad pública (compra y vende)</span></li>}
+          {counts.public > 0 && <li><span className="rg-kind"><PublicGlyph />Entidad pública que también gana contratos (arco verde)</span></li>}
         </ul>
       )}
       <ul className="rg-links" aria-label="Tipos de enlace">
@@ -99,18 +98,25 @@ export function Glyph({ kind }) {
   )
 }
 
-// A public body: its órgano and its empresa, side by side in one 8.
-const EIGHT = eightSvg(7, 8, 5.6, 15, 8, 5.6)
+// A public body that also wins: one blue dot, a green arc on its rim where its wins come in.
 export function PublicGlyph() {
   return (
-    <svg className="glyph wide" viewBox="0 0 22 16" aria-hidden="true">
-      <path d={EIGHT} fill="none" stroke="#475569" strokeWidth="1" />
-      <circle cx="7" cy="8" r="3.4" fill={KIND.authority.color} /><circle cx="15" cy="8" r="3.4" fill={KIND.company.color} />
+    <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="5" fill={KIND.authority.color} />
+      <path d="M12.6 4.2A6.6 6.6 0 0 1 12.6 11.8" fill="none" stroke={KIND.company.color} strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   )
 }
 
 export function Line({ style }) {
+  if (style.drop) {
+    return (
+      <svg className="line" viewBox="0 0 28 8" aria-hidden="true">
+        <path d="M1 0.8 L24.5 3.3 A0.8 0.8 0 0 1 24.5 4.7 L1 7.2 A3.2 3.2 0 0 1 1 0.8Z" fill={style.color} opacity="0.85" />
+        <circle cx="27" cy="4" r="0" />
+      </svg>
+    )
+  }
   const x2 = style.arrow ? 22 : 27, dash = style.dash?.join(' ')
   return (
     <svg className="line" viewBox="0 0 28 8" aria-hidden="true">

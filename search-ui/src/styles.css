@@ -62,20 +62,22 @@ main { padding: 22px 0 72px; }
 .rc-cpv-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rc-cpv-chips .rc-cpv-more { flex: none; color: var(--muted); font-weight: 600; cursor: default; }
 .snippet { color: #506070; font-size: 13px; margin-top: 8px; max-height: 3.1em; overflow: hidden; }
+/* A plain score (the pilot's reranker and graph nodes). */
 .score { float: right; color: #9aa7b8; font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 600; }
-.score.score-pen { color: #d97706; }
-/* How alike a similar licitación is: rank, percentage, a bar and a word, top right like a search score. */
-.simscore { float: right; display: inline-flex; align-items: center; gap: 7px; margin: 0 0 6px 12px; padding: 3px 10px 3px 8px;
+/* How well a licitación matches (ScoreBadge): rank, percentage, a bar and a word, top right of the card,
+   the same in search results, Similares and a profile's licitaciones. */
+.scorebadge { float: right; display: inline-flex; align-items: center; gap: 7px; margin: 0 0 6px 12px; padding: 3px 10px 3px 8px;
   border-radius: 999px; background: var(--sim-bg); color: var(--sim); font-size: 12px; font-variant-numeric: tabular-nums;
   --sim: #64748b; --sim-bg: #f1f5f9; }
-.simscore.l2 { --sim: #2f6f8f; --sim-bg: #eef6fa; }
-.simscore.l3 { --sim: #1d7a55; --sim-bg: #eaf7f0; }
-.simscore.l4 { --sim: #146c43; --sim-bg: #dcf3e6; }
-.simscore-rank { color: var(--muted); font-weight: 600; font-size: 11px; }
-.simscore-pct { font-weight: 700; font-size: 13px; }
-.simscore-bar { width: 54px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--sim) 18%, transparent); overflow: hidden; }
-.simscore-bar i { display: block; height: 100%; border-radius: inherit; background: var(--sim); }
-.simscore-words { font-weight: 600; }
+.scorebadge.l2 { --sim: #2f6f8f; --sim-bg: #eef6fa; }
+.scorebadge.l3 { --sim: #1d7a55; --sim-bg: #eaf7f0; }
+.scorebadge.l4 { --sim: #146c43; --sim-bg: #dcf3e6; }
+.scorebadge.pen { --sim: #b45309; --sim-bg: #fef3e2; }
+.scorebadge-rank { color: var(--muted); font-weight: 600; font-size: 11px; }
+.scorebadge-pct { font-weight: 700; font-size: 13px; }
+.scorebadge-bar { width: 54px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--sim) 18%, transparent); overflow: hidden; }
+.scorebadge-bar i { display: block; height: 100%; border-radius: inherit; background: var(--sim); }
+.scorebadge-words { font-weight: 600; }
 .empty { color: var(--muted); text-align: center; padding: 48px 0; }
 .loading-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 0; color: var(--muted); }
 /* The results shown stay while the next ones load, barely faded and still usable: the bar along the
@@ -1240,3 +1242,40 @@ main.tsheet { padding: 20px 0 72px; min-height: auto; }
   pointer-events: none;
   will-change: transform, opacity;
 }
+
+/* An órgano's or empresa's licitaciones searched within (SearchOf.jsx): a small words box and a few toggles. */
+.of-head { justify-content: flex-start; }
+.of-head > .linkish { margin-left: auto; }
+.of-words { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line, #d6dae3); border-radius: 8px;
+  background: #fff; color: var(--muted); min-width: 220px; flex: 0 1 280px; }
+.of-words:focus-within { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2563eb) 15%, transparent); }
+.of-words input { border: none; outline: none; background: none; font: inherit; font-size: 13px; color: var(--ink); flex: 1; min-width: 0; padding: 2px 0; }
+.of-words input::-webkit-search-cancel-button { display: none; }
+.of-clear { border: none; background: none; color: var(--muted); padding: 2px; display: inline-flex; cursor: pointer; border-radius: 4px; }
+.of-clear:hover { color: var(--ink); background: #eef0f5; }
+.of-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.of-count { margin: 2px 0 6px; }
+/* In the Red popup: one column, rows instead of cards. */
+.of-mini { display: grid; gap: 6px; margin: 6px 0 2px; padding-top: 8px; border-top: 1px solid #eceef3; }
+.of-mini .of-words { min-width: 0; flex: none; }
+/* The tender sheet's segmented control, also where no sheet is round it (the Red popup). */
+.of-mini .seg { padding: 0; display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-2, #e3e6ee); border-radius: var(--radius-sm, 6px); overflow: hidden; background: #fff; }
+.of-mini .seg > button { background: #fff; color: var(--muted); border: none; border-right: 1px solid var(--line-2, #e3e6ee); border-radius: 0; font-weight: 500; cursor: pointer; }
+.of-mini .seg > button:last-child { border-right: none; }
+.of-mini .seg > button:hover:not(.on) { background: var(--subtle, #f6f7fa); color: var(--ink); }
+.of-mini .seg > button.on { background: var(--ink); color: #fff; }
+.of-filters.compact .seg > button { padding: 3px 7px; font-size: 12px; }
+.of-mini .of-count, .of-mini .of-err { margin: 0; font-size: 11.5px; color: var(--muted); }
+.of-mini .of-err { color: #b42318; }
+.of-rows { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; display: grid; gap: 2px; transition: opacity 120ms; }
+.of-rows.stale { opacity: .55; }
+.of-rows li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; padding: 4px 2px; border-bottom: 1px solid #f2f3f7; font-size: 12.5px; }
+.of-rows li > a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.of-rows li > a:hover { color: var(--accent-ink, #1d4ed8); }
+.of-rows .scorebadge { grid-column: 1 / -1; justify-self: start; float: none; margin: 0; padding: 1px 8px 1px 6px; font-size: 11px; }
+.of-rows .scorebadge-pct { font-size: 11.5px; }
+.of-rows .scorebadge-bar { width: 36px; }
+.of-date { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.of-none { color: var(--muted); }
+.of-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.of-foot .btn { margin-left: auto; }

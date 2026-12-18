@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import GraphCanvas from '../../red/GraphCanvas.jsx'
 import Legend from '../../red/Legend.jsx'
-import { nodeId } from '../../red/model.js'
+import { mergePublic, nodeId } from '../../red/model.js'
 import '../../red/red.css'
 import { ArrowLeftRight, Waypoints } from '../../icons.js'
 import { Card } from '../tender/ui.jsx'
@@ -210,7 +210,7 @@ export function nearGraph(p, s, rivals) {
 }
 
 /** «Red cercana»: the canvas, read-only; a node opens its own page, the link the full Red. */
-const kindCounts = (g) => g.nodes.reduce((c, n) => { c[n.kind] = (c[n.kind] || 0) + 1; if (n.public) c.public = (c.public || 0) + 1; return c }, {})
+const kindCounts = (g) => g.nodes.reduce((c, n) => { c[n.kind] = (c[n.kind] || 0) + 1; if (n.empresa) c.public = (c.public || 0) + 1; return c }, {})
 
 export function NearNet({ p, s }) {
   const [rivals, setRivals] = useState(null)
@@ -220,7 +220,11 @@ export function NearNet({ p, s }) {
     getRivals(p.id, 'bids', ctrl.signal).then((d) => setRivals(d.rivals || [])).catch(() => setRivals([]))
     return () => ctrl.abort()
   }, [p.id])
-  const { graph, layout } = useMemo(() => nearGraph(p, s, rivals), [p, s, rivals])
+  // A public body is one blue dot, as in the Red: the empresa and the órgano it also is merged (its wins at the green arc).
+  const { graph, layout } = useMemo(() => {
+    const near = nearGraph(p, s, rivals), { graph: g, alias } = mergePublic(near.graph)
+    return { graph: g, layout: { center: g.center, items: [...new Set(near.layout.items.map((id) => alias.get(id) ?? id))] } }
+  }, [p, s, rivals])
   if (graph.nodes.length < 2) return null
   const open = (n) => { if (n.kind === 'authority' || n.kind === 'company') window.location.hash = profileHref(n.kind, n.key) }
   return (

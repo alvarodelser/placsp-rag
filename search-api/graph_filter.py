@@ -17,6 +17,7 @@ A filter (every key optional):
   contract_type   codes: 1 Suministros, 2 Servicios, 3 Obras, 21/22 concesión de servicios, 31/32 de obras…
   procedure       codes: 1 Abierto, 2 Restringido, 3 Negociado sin publicidad, 4 con publicidad, 6 Menor, 9 Abierto simplificado…
   authority_ids   contracts of these authorities
+  syndication_ids these contracts only (at most MAX_LIST): what a search within a node found, added to the map
   company_nifs    contracts these companies took part in, as `role`: "won" | "bid" | "any"
   authority_name  contracts of authorities whose name contains these words
   company_name    contracts a company whose name contains these words took part in, as `role`
@@ -53,7 +54,7 @@ PROCEDURES = {"1": "Abierto", "2": "Restringido", "3": "Negociado sin publicidad
               "13": "Licitación con negociación", "100": "Normas internas", "999": "Otros"}
 DATE_KEYS = ("date_from", "date_to", "pub_from", "pub_to", "award_from", "award_to")
 CONTRACT_KEYS = ("date_from", "date_to", "pub_from", "pub_to", "award_from", "award_to", "amount_min", "amount_max", "cpv", "nuts", "contract_type", "procedure",
-                 "authority_ids", "company_nifs", "authority_name", "company_name", "role", "cypher", "groups")
+                 "authority_ids", "syndication_ids", "company_nifs", "authority_name", "company_name", "role", "cypher", "groups")
 GROUP_KEYS = tuple(k for k in CONTRACT_KEYS if k != "groups")
 KEYS = ("entity", *CONTRACT_KEYS, "name", "is_ute", "include_bids", "min_contracts", "sort")
 MAX_GROUPS = 8
@@ -249,6 +250,7 @@ def _contract_terms(spec: dict, out: dict) -> None:
     out["procedure"] = _codes(spec.get("procedure"), "procedure", r"\d{1,3}", PROCEDURES)
     out["authority_ids"] = _ids(spec.get("authority_ids"), "authority_ids")
     out["company_nifs"] = _ids(spec.get("company_nifs"), "company_nifs")
+    out["syndication_ids"] = _ids(spec.get("syndication_ids"), "syndication_ids")
     for k in ("authority_name", "company_name"):
         out[k] = _text(spec.get(k))
     if out["company_nifs"] or out["company_name"]:
@@ -380,6 +382,8 @@ def _terms_where(spec: dict, v: str, px: str, cypher: list[dict]) -> tuple[list[
     if "authority_ids" in spec:
         add(f"EXISTS {{ MATCH (fau:Authority)-[:TENDERED]->({v}) WHERE fau.id IN $f_authority_ids }}",
             "authority_ids", spec["authority_ids"])
+    if "syndication_ids" in spec:
+        add(f"{v}.syndication_id IN $f_syndication_ids", "syndication_ids", spec["syndication_ids"])
     if "company_nifs" in spec:
         add(_PARTICIPATED[spec.get("role", "any")].format(v=v), "nifs", spec["company_nifs"])
     if "company_name" in spec:

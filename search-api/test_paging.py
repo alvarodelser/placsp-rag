@@ -29,6 +29,7 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(search_api, "_by_id",
                         lambda ids: {i: {**by_id[i], "title": f"t{i}", "_score": None} for i in ids})
     monkeypatch.setattr(search_api, "_term_clause", lambda t, a: "hybrid")
+    monkeypatch.setattr(search_api, "_cosines", lambda text, ids: {i: 0.5 for i in ids})
     return TestClient(search_api.app), limits
 
 
@@ -36,6 +37,7 @@ def test_a_term_over_everything_reports_the_scope(api):
     client, _ = api
     r = client.get("/api/search", params={"q": "limpieza", "filter": F}).json()
     assert r["total"] == 500 and r["total_kind"] == "scope" and r["page_limit"] == 10000
+    assert {(h["_score"], h["_score_basis"]) for h in r["results"]} == {(0.5, "query")}   # its cosine, not the fusion
 
 
 def test_a_company_term_has_no_total(api):

@@ -196,8 +196,8 @@ def test_add_twins_marks_public_and_brings_the_other_side():
     g.node("company", "A1", name="TRAGSA")
     g.node("authority", "X9", name="Ayuntamiento")
     shape.add_twins(g, [
-        {"nif": "A1", "co_name": "TRAGSA", "is_ute": False, "au_id": "AU1", "au_name": "Órgano de Tragsa"},
-        {"nif": "P1", "co_name": "Empresa municipal", "is_ute": False, "au_id": "X9", "au_name": "Ayuntamiento"},
+        {"nif": "A1", "co_name": "TRAGSA", "is_ute": False, "au_id": "AU1", "au_name": "Órgano de Tragsa", "depth": 1, "contracts": 3},
+        {"nif": "P1", "co_name": "Empresa municipal", "is_ute": False, "au_id": "X9", "au_name": "Ayuntamiento", "depth": 2, "contracts": 9},
         {"nif": "A2", "co_name": "Pública sin órgano", "is_ute": False, "au_id": None},
     ])
     n = g.nodes
@@ -206,3 +206,21 @@ def test_add_twins_marks_public_and_brings_the_other_side():
     assert not n["company:A1"].get("twin_only") and not n["authority:X9"].get("twin_only")
     assert ("company:A1", "authority:AU1", "SAME_ENTITY_AS") in g.edges
     assert ("company:P1", "authority:X9", "SAME_ENTITY_AS") in g.edges
+    assert n["authority:AU1"]["main"] and n["authority:AU1"]["nif"] == "A1" and n["authority:AU1"]["units"] == 0
+
+
+def test_one_nif_is_one_body_its_main_organo_the_shallowest():
+    g = shape.Graph()
+    g.node("authority", "U2", name="Dirección de obras")             # a unit already drawn
+    rows = [{"nif": "Q1", "co_name": "UNIVERSIDAD", "au_id": u, "au_name": u, "depth": d, "contracts": c}
+            for u, d, c in [("U2", 3, 50), ("U1", 2, 4), ("U3", 2, 1), ("U4", None, 900)]]
+    shape.add_twins(g, rows)
+    n = g.nodes
+    assert n["authority:U1"]["main"] and n["authority:U1"]["units"] == 3          # shallowest wins over contracts
+    assert n["authority:U2"]["unit_of"] == "authority:U1" and n["authority:U2"]["nif"] == "Q1"
+    assert "authority:U3" not in n and "authority:U4" not in n                    # the other units stay folded
+    assert ("company:Q1", "authority:U1", "SAME_ENTITY_AS") in g.edges and ("company:Q1", "authority:U2", "SAME_ENTITY_AS") in g.edges
+    assert shape.main_unit([{"au_id": "B", "depth": 1, "contracts": 2}, {"au_id": "A", "depth": 1, "contracts": 9}])["au_id"] == "A"
+    assert shape.main_unit([{"au_id": None}]) is None
+    assert shape.contract_props({"syndication_id": "s", "category": "propios"})["channel"] == "propios"
+

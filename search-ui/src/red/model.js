@@ -11,11 +11,13 @@ export const KIND = {
   lot: { es: 'Lote', plural: 'Lotes', color: '#c3cad5', shape: 'diamond' },
 }
 
-// Links carry no colour, and all look alike: one light grey line, the same weight, whatever they join. Only a
-// bid (one that lost, was excluded or has no known outcome; in the organizations view a pair that never won a
-// contract) is dashed. What a link is, the pointer tells (relLabel). The organizations view's DEALT link is
-// thicker the more contracts the pair shares; «depende de» keeps an arrow towards the parent. A "+N" cluster
-// hangs from its node by a dotted line.
+// Links are one light grey line, the same weight, whatever they join; each leaves an organization in that
+// organization's colour and turns grey within a few pixels (`rootOf`): blue where it tendered, green where it
+// won (on a public body, from the green arc on its rim). Only a bid (one that lost, was excluded or has no
+// known outcome; in the organizations view a pair that never won a contract) is dashed. What a link is, the
+// pointer tells (relLabel). The organizations view's DEALT link is thicker the more contracts the pair shares;
+// «depende de» is a blue drop, wide at the dependent and thin at its superior. A "+N" cluster hangs from its
+// node by a dotted line.
 const LIGHT = '#cbd5e1', W = 1.4
 const DASH = [5, 4]
 export const OUTCOME = {
@@ -24,14 +26,19 @@ export const OUTCOME = {
   excluded: { es: 'Excluida', color: LIGHT, width: W, dash: DASH },
   unknown: { es: 'Resultado desconocido', color: LIGHT, width: W, dash: DASH },
 }
-// A public body that both buys and sells keeps the colours of both: it is told by the 8 drawn round its
-// órgano and its empresa (GraphCanvas twinGroups), not by a tint.
+// A public body is blue whatever it does: when it also wins, a green arc on its rim (GraphCanvas) says so.
 export const nodeColor = (n) => KIND[n?.kind]?.color
+// Names in the colour of what they name: organizations as their dot, contracts graphite, lots a lot grey dark
+// enough to read.
+export const LOT_TEXT = '#8792a5'
+export const labelColor = (n) => (n?.kind === 'lot' ? LOT_TEXT : KIND[n?.kind]?.color || '#0f172a')
+// «Depende de»: the blue drop (GraphCanvas `drop`), in every view.
+export const DROP = { es: 'Depende de', color: KIND.authority.color, width: W, drop: true }
 
 export const LINK = { color: LIGHT, width: W }   // tendered, has-lot, and the registers' links
 // The public registers' links, in the «Todo» view: drawn as any other link (ORG_LINKS for the others).
 export const STRUCTURE = {
-  PART_OF: { es: 'Depende de', color: LIGHT, width: W, arrow: true },
+  PART_OF: DROP,
   SAME_ENTITY_AS: { es: 'Es la misma entidad', color: LIGHT, width: W },
   SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: LIGHT, width: W },
 }
@@ -39,18 +46,17 @@ export const dealtWidth = (contracts) => Math.min(7, W + 0.8 * Math.log2(1 + (co
 
 // The organizations' view («Organizaciones», which also draws the registers' structure) has its own vocabulary: what two
 // organizations did together is the light grey line, thicker the more contracts (dashed: they only bid);
-// what ties them in the registers is slate: «depende de» with an arrow to the parent, «es la misma entidad» a
-// double line (=), «mismo NIF» a double dotted one; rivals in the same lots, dashed as any bid.
+// what ties them in the registers: «depende de» the blue drop, «mismo NIF» a slate double dotted line; rivals
+// in the same lots, dashed as any bid. An órgano and the empresa it also is are one dot (mergePublic).
 const SLATE = '#64748b'
 export const ORG_LINKS = {
   DEALT: { es: 'Contrataron (grosor: nº contratos)', color: LIGHT, width: W + 1.2 },
   BID: { es: 'Solo licitó, sin ganar', color: LIGHT, width: W, dash: DASH },
-  PART_OF: { es: 'Depende de (flecha al superior)', color: SLATE, width: 1.6, arrow: true },
-  SAME_ENTITY_AS: { es: 'Es la misma entidad', color: SLATE, width: 1.1, double: true },
+  PART_OF: { ...DROP, es: 'Depende de (se estrecha hacia el superior)' },
   SAME_NIF_AS: { es: 'Mismo NIF, escrito de otra forma', color: SLATE, width: 1.1, double: true, dash: [2, 2] },
 }
 // Which links each view's legend lists, in order.
-const ORG_ALL = ['DEALT', 'BID', 'PART_OF', 'SAME_ENTITY_AS', 'SAME_NIF_AS']
+const ORG_ALL = ['DEALT', 'BID', 'PART_OF', 'SAME_NIF_AS']
 export const VIEW_LINKS = { orgs: ORG_ALL, structure: ORG_ALL }
 
 export function linkStyle(e, view) {
@@ -66,6 +72,63 @@ export function linkStyle(e, view) {
   if (e.rel === 'RIVAL') return { color: LIGHT, width: W, dash: [3, 3] }   // profile pages' mini-network: competed in the same lots
   return LINK
 }
+
+// Which end of a link leaves its node in colour: [{end: 'src'|'dst', color, arc}] — an órgano where it
+// tendered or dealt (blue), a company where it bid, won or dealt (green); a public body's wins (`win`, from
+// mergePublic) leave its green arc. Lots, the registers' links and "+N" have none.
+const BLUE = KIND.authority.color, GREEN = KIND.company.color
+export function rootOf(e, kindOf) {
+  const out = []
+  const side = (end) => {
+    const k = kindOf(end === 'src' ? e.src : e.dst)
+    if (e.win && end === e.winEnd) return out.push({ end, color: GREEN, arc: true })
+    if (k === 'authority' && ['TENDERED', 'DEALT', 'BID'].includes(e.rel)) return out.push({ end, color: BLUE })
+    if (k === 'company' && ['PARTICIPATED', 'DEALT', 'BID', 'RIVAL'].includes(e.rel)) return out.push({ end, color: GREEN })
+    return null
+  }
+  side('src'); side('dst')
+  return out
+}
+
+// A contract from the feed of encargos a medios propios (Contract.category): an ordinary contract on the map,
+// told only in words.
+export const ENCARGO = 'propios'
+
+// One dot per public body: an órgano and the empresa it also is (SAME_ENTITY_AS, empresa → órgano) are drawn as
+// the órgano. The empresa's links move to it, marked `win` with `winEnd` (they come in at its green arc); the
+// pair's own link goes. An empresa that is the same entity as several órganos (one NIF, several units) goes
+// into its main órgano (`main`, from the API: graph_shape.add_twins); without one, the one at the centre, else
+// the one with most links. Its other units stay apart, joined to the main one by the plain link.
+// Returns {graph, alias: empresa id → órgano id}.
+export function mergePublic(graph) {
+  const alias = new Map()
+  if (!graph) return { graph, alias }
+  const pairs = graph.edges.filter((e) => e.rel === 'SAME_ENTITY_AS')
+  if (!pairs.length) return { graph, alias }
+  const deg = new Map()
+  for (const e of graph.edges) { deg.set(e.src, (deg.get(e.src) || 0) + 1); deg.set(e.dst, (deg.get(e.dst) || 0) + 1) }
+  const isMain = new Set(graph.nodes.filter((n) => n.main).map((n) => n.id))
+  const best = (a, b) => (isMain.has(a) ? a : isMain.has(b) ? b : a === graph.center ? a : b === graph.center ? b
+    : (deg.get(b) || 0) > (deg.get(a) || 0) ? b : a)
+  for (const e of pairs) alias.set(e.src, alias.has(e.src) ? best(alias.get(e.src), e.dst) : e.dst)
+  const empresa = new Map([...alias].map(([co, au]) => [au, co]))
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]))
+  const nodes = graph.nodes.filter((n) => !alias.has(n.id)).map((n) => (empresa.has(n.id)
+    ? { ...n, public: true, empresa: byId.get(empresa.get(n.id))?.key ?? empresa.get(n.id).split(':').slice(1).join(':') } : n))
+  const edges = []
+  for (const e of graph.edges) {
+    if (e.rel === 'SAME_ENTITY_AS' && alias.get(e.src) === e.dst) continue
+    const src = alias.get(e.src) ?? e.src, dst = alias.get(e.dst) ?? e.dst
+    if (src === dst) continue
+    if (src === e.src && dst === e.dst) { edges.push(e); continue }
+    if (e.rel === 'SAME_ENTITY_AS') { edges.push({ ...e, src, dst, unit: true }); continue }   // its other units
+    edges.push({ ...e, src, dst, win: true, winEnd: alias.has(e.src) ? 'src' : 'dst' })
+  }
+  return { graph: { ...graph, nodes, edges, center: alias.get(graph.center) ?? graph.center }, alias }
+}
+export const aliasLoads = (loads, alias) => (alias?.size
+  ? loads.map((l) => (alias.has(l.center) || alias.has(l.from) ? { ...l, center: alias.get(l.center) ?? l.center, from: alias.get(l.from) ?? l.from } : l))
+  : loads)
 
 export const CACHE_MAX = 500
 
@@ -155,8 +218,8 @@ export function relLabel(e) {
   if (!e || e.rel === 'MORE') return null
   if (e.rel === 'PARTICIPATED') return edgeText(e, e.src)
   if (e.rel === 'DEALT') return `${REL.DEALT} · ${edgeText(e, e.src)}`
-  if (e.rel === 'SAME_ENTITY_AS') return 'Es la misma entidad: compra como órgano y gana como empresa'
-  if (e.rel === 'PART_OF') return 'Depende de (la flecha apunta al superior)'
+  if (e.rel === 'SAME_ENTITY_AS') return e.unit ? 'Misma entidad: otra unidad con el mismo NIF' : 'Es la misma entidad: compra como órgano y gana como empresa'
+  if (e.rel === 'PART_OF') return 'Depende de (se estrecha hacia el superior)'
   return REL[e.rel] || e.rel
 }
 
@@ -172,11 +235,16 @@ export function nodeSummary(n, graph) {
     const took = ns.filter((x) => x.edge.rel === 'PARTICIPATED').length
     return `${k} · ${took} participaciones en la red, ${won} adjudicadas`
   }
-  if (n.kind === 'authority') return `${k} · ${ns.filter((x) => x.node.kind === 'contract').length} contratos en la red`
+  if (n.kind === 'authority') {
+    const extra = n.units > 0 ? ` · ${nf(n.units)} unidad${n.units === 1 ? '' : 'es'} más con su NIF`
+      : n.unit_of ? ` · unidad de ${graph.nodes.find((x) => x.id === n.unit_of)?.name || 'otra entidad'} (mismo NIF)` : ''
+    return `${k} · ${ns.filter((x) => x.node.kind === 'contract').length} contratos en la red${extra}`
+  }
   if (n.kind === 'contract') {
+    const enc = n.channel === ENCARGO ? ' · encargo a medio propio' : ''
     const lots = ns.filter((x) => x.node.kind === 'lot').map((x) => x.node.id)
     const bidders = new Set([...ns, ...lots.flatMap((id) => neighbours(graph, id))].filter((x) => x.node.kind === 'company').map((x) => x.node.id)).size
-    return `${k} · ${bidders} empresa${bidders === 1 ? '' : 's'}`
+    return `${k} · ${bidders} empresa${bidders === 1 ? '' : 's'}${enc}`
   }
   return k
 }

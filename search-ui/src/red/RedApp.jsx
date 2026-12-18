@@ -28,17 +28,30 @@ import GraphCanvas from './GraphCanvas.jsx'
 import Legend, { Glyph, Line } from './Legend.jsx'
 import { keyFacts, registerLine, useDetails } from './Details.jsx'
 import { licitacionHref, lotNumber } from '../components/licitacion/facts.js'
+import { MiniTenderSearch } from '../components/licitacion/SearchOf.jsx'
 import { profileHref } from '../components/profile/route.js'
 import GraphFilters, { EMPTY_GRAPH_FILTER, FoundList } from './GraphFilters.jsx'
 import FilterTally from '../components/FilterTally.jsx'
 import { criteriaOf, inapplicable, removeFromGroup } from '../filters.js'
 import { neighbourhood } from './redApi.js'
-import { CACHE_MAX, linkStyle, FLOWER, KIND, PAGE, afterPage, bloom, contractTerms, display, explorable, explored, forget,
+import { CACHE_MAX, linkStyle, FLOWER, KIND, PAGE, afterPage, aliasLoads, bloom, contractTerms, display, explorable, explored, forget, mergePublic,
   filterToGraphFilter, graphFilterToGroup, hasTerms, isRed, itemKind, itemPart, neighbours, nf, nodeId, noun, pageItems, pairKey,
   parseRed, remaining, remember, shownOf, touch } from './model.js'
 import './red.css'
 
 export { Glyph }
+
+// The other half of a public body drawn at a load's centre: the empresa the órgano also is, or its órgano.
+// A unit of a NIF that is not its main órgano has none: the NIF's wins hang from the main one.
+export function twinOf(d) {
+  const c = (d?.nodes || []).find((x) => x.id === d.center)
+  if (c?.unit_of) return null
+  const e = (d?.edges || []).find((x) => x.rel === 'SAME_ENTITY_AS' && (x.src === d.center || x.dst === d.center)
+    && (c?.kind !== 'company' || !d.nodes.find((n) => n.id === x.dst)?.unit_of))
+  if (!e) return null
+  const id = e.src === d.center ? e.dst : e.src, n = d.nodes.find((x) => x.id === id)
+  return n && { id, kind: n.kind, key: n.key, name: n.name }
+}
 
 const REPLAY = 12          // loads redone when the filter or the view changes, latest first
 const SORTS = [['recent', 'Más recientes'], ['amount', 'Mayor importe'], ['count', 'Más frecuentes']]
@@ -76,19 +89,25 @@ export default function RedApp({ host }) {
   selectedRef.current = selected
   const canvasApi = useRef(null)
   const loaded = useMemo(() => new Set(loads.map((l) => l.id)), [loads])
-  const shown = useMemo(() => display(graph, loads, { hidden, selected }), [graph, loads, hidden, selected])
+  // A public body is one dot: its órgano and its empresa merged (model.js mergePublic); loads, selection and
+  // the path are read through the same alias.
+  const pub = useMemo(() => mergePublic(graph), [graph])
+  const aLoads = useMemo(() => aliasLoads(loads, pub.alias), [loads, pub])
+  const dotOf = (id) => pub.alias.get(id) ?? id
+  const shown = useMemo(() => display(pub.graph, aLoads, { hidden, selected: dotOf(selected) }), [pub, aLoads, hidden, selected]) // eslint-disable-line react-hooks/exhaustive-deps
   const shownRef = useRef(shown)
   shownRef.current = shown
-  const path = useMemo(() => explored(graph, loads), [graph, loads])
-  // The dial the canvas lays out: the latest load of the node now at the centre, its items in the server's order.
-  const lead = useMemo(() => [...loads].reverse().find((l) => l.center === graph?.center), [loads, graph?.center])
-  const layout = useMemo(() => lead && { center: lead.center, items: lead.items || [] }, [lead])
+  const path = useMemo(() => explored(pub.graph, aLoads), [pub, aLoads])
+  // The dial the canvas lays out: the loads of the dot now at the centre (a public body's órgano and empresa
+  // both), their items in the server's order.
+  const lead = useMemo(() => aLoads.filter((l) => l.center === pub.graph?.center), [aLoads, pub])
+  const layout = useMemo(() => lead.length > 0 && { center: lead[0].center, items: [...new Set(lead.flatMap((l) => (l.items || []).map(dotOf)))] }, [lead]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // One page of a load's neighbours, as the view draws them (a contract, or a pair, always as contracts).
   const ask = useCallback((l, { offset = 0, limit = PAGE, sort = l.sort } = {}) => neighbourhood({
     kind: l.kind, id: l.key, limit: view === 'structure' && l.kind !== 'contract' && !l.pair ? 200 : limit, offset, sort: sort || 'recent', bidders: l.bidders || 'winners',
     view: l.kind === 'contract' || l.pair ? 'contracts' : view,
-    filter: l.pair ? { ...filter, company_nifs: [l.pair] } : filter,
+    filter: { ...filter, ...(l.pair ? { company_nifs: [l.pair] } : {}), ...(l.found ? { syndication_ids: l.found } : {}) },
   }), [filter, view])
   // A load as its first page leaves it.
   const record = useCallback((l, d) => {
@@ -129,6 +148,15 @@ export default function RedApp({ host }) {
       const d = await ask(l)
       setGraph((g) => ({ ...remember(g, d, { tick: ++tick.current, max: CACHE_MAX, keep: [id, ...keepIds()] }), grow: null }))
       setLoads((ls) => [...ls.filter((x) => x.id !== id), record(l, d)])
+      // A public body is one dot: what its other half (the empresa it also is, or its órgano) did comes with
+      // it, so its wins are on the map when it opens.
+      const tw = twinOf(d)
+      if (tw && view !== 'structure' && !(opts.force ? false : loadsRef.current.some((x) => x.id === tw.id))) {
+        const lt = { id: tw.id, kind: tw.kind, key: tw.key, name: tw.name, from: id, sort: l.sort, bidders: l.bidders }
+        const d2 = await ask(lt)
+        setGraph((g) => ({ ...remember(g, { ...d2, center: d.center }, { tick: ++tick.current, max: CACHE_MAX, keep: [id, tw.id, ...keepIds()] }), grow: null }))
+        setLoads((ls) => [...ls.filter((x) => x.id !== tw.id), record(lt, d2)])
+      }
     } catch (e) { fail(e, name || key) } finally { setBusy(null) }
   }, [loaded, ask, record]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -148,6 +176,22 @@ export default function RedApp({ host }) {
     try {
       const offset = l.next || 0
       grow(l, await ask(l, { offset, limit }), { offset })
+    } catch (e) { fail(e, l.name) } finally { setBusy(null) }
+  }
+  // Licitaciones the popup's search found among a node's (MiniTenderSearch): onto the map as petals of its "+N",
+  // as the network's filter lets them through; the load's pages are left as they were.
+  async function addFound(l, ids) {
+    const cluster = `more:${l.id}`
+    setBusy(`found:${l.id}`); setMsg(null)
+    try {
+      const d = await ask({ ...l, found: ids }, { offset: 0, limit: ids.length })
+      const items = pageItems(d, l.of).map((n) => n.id)
+      setGraph((g) => ({ ...bloom(g, remember(g, d, { tick: ++tick.current, max: CACHE_MAX, keep: keepIds() }), items, cluster),
+        grow: { cluster, parent: l.center, ids: items } }))
+      setLoads((ls) => ls.map((x) => (x.id === l.id ? { ...x, items: [...new Set([...(x.items || []), ...items])] } : x)))
+      const out = ids.length - items.length
+      setMsg({ type: 'info', text: `${nf(items.length)} ${noun('contract', items.length)} en la red`
+        + (out > 0 ? ` · ${nf(out)} no ${out === 1 ? 'cumple' : 'cumplen'} el filtro de la red` : '') })
     } catch (e) { fail(e, l.name) } finally { setBusy(null) }
   }
   // Another order: the load's first page again in it, what its old pages brought (and nothing else holds) forgotten.
@@ -278,10 +322,10 @@ export default function RedApp({ host }) {
 
   const counts = useMemo(() => {
     const c = {}
-    for (const n of graph?.nodes || []) c[n.kind] = (c[n.kind] || 0) + 1
-    c.public = (graph?.edges || []).filter((e) => e.rel === 'SAME_ENTITY_AS').length   // órgano–empresa pairs (the 8s)
+    for (const n of pub.graph?.nodes || []) c[n.kind] = (c[n.kind] || 0) + 1
+    c.public = (pub.graph?.nodes || []).filter((n) => n.empresa).length   // public bodies that also win (the green arc)
     return c
-  }, [graph])
+  }, [graph, pub])
   const summary = graph ? Object.entries(KIND).filter(([k]) => counts[k])
     .map(([k, v]) => `${counts[k]} ${(counts[k] === 1 ? v.es : v.plural).toLowerCase()}`).join(', ') : ''
   const hiddenNote = [...hidden].filter((k) => counts[k]).map((k) => KIND[k].plural.toLowerCase()).join(', ')
@@ -391,13 +435,13 @@ export default function RedApp({ host }) {
             <div className="red-body">
             {history}
             <div className="red-map">
-            <GraphCanvas graph={shown} layout={layout} selected={selected} busy={busy} onSelect={setSelected} onOpen={open} onVisit={visit}
-              onEdge={(l) => setSelected(`edge:${l.key}`)} onClear={clear} view={view} path={path} hint={hint} api={canvasApi}
+            <GraphCanvas graph={shown} layout={layout} selected={dotOf(selected)} busy={busy && dotOf(busy)} onSelect={setSelected} onOpen={open} onVisit={visit}
+              onEdge={(l) => setSelected(`edge:${l.key}`)} onClear={clear} view={view} path={path} hint={hint && dotOf(hint)} api={canvasApi}
               height="calc(100vh - 250px)" label={`Grafo de ${summary}. Pulsa un nodo para cargar sus vecinos.`}
               popup={selected && !selected.startsWith('more:') && (
                 <Popup key={selected} graph={graph} shown={shown} selected={selected} loads={loads} loaded={loaded} busy={busy}
                   act={{ select: setSelected, close: () => { setSelected(null); canvasApi.current?.focusCanvas?.() },
-                    load: (n) => load({ kind: n.kind, key: n.key, name: n.name }), open, more, resort, pair,
+                    load: (n) => load({ kind: n.kind, key: n.key, name: n.name }), open, more, resort, pair, found: addFound,
                     bidders: (c) => load({ kind: 'contract', key: c.key, name: c.name }, { force: true, bidders: 'all' }) }} />
               )}>
               <Legend hidden={hidden} onToggle={toggleKind} view={view} onView={setView} counts={counts} />
@@ -468,6 +512,9 @@ function NodeCard({ n, graph, loads, loaded, busy, act }) {
     : n.kind === 'contract' ? licitacionHref({ syndication_id: d?.id || n.key })
     : lotContract ? licitacionHref({ syndication_id: lotContract.key }, { lote: lotNumber(n.key ?? n.id) }) : null
   const page = loads.find((l) => l.id === n.id && l.total)        // its own load: how many shown, in which order
+  // An órgano or empresa with more contracts than the map shows: a search among them, its own section of the popup,
+  // to put on the map the ones found.
+  const searchable = page && !page.pair && page.of === 'contract' && org && remaining(page) > 0
   const facts = keyFacts(n, d)
   return (
     <Pop label={`${KIND[n.kind].es}: ${n.name}`} kind={KIND[n.kind].es} glyph={<Glyph kind={n.kind} />} close={act.close}>
@@ -488,6 +535,12 @@ function NodeCard({ n, graph, loads, loaded, busy, act }) {
           </button>
         )}
       </div>
+      {searchable && (
+        <section className="red-find" aria-label={`Buscar entre sus ${nf(page.total)} ${noun(page.of, page.total)}`}>
+          <h3>Buscar entre sus {nf(page.total)} {noun(page.of, page.total)}</h3>
+          <MiniTenderSearch kind={n.kind} id={n.key} busy={busy === `found:${page.id}`} onAdd={(ids) => act.found(page, ids)} />
+        </section>
+      )}
     </Pop>
   )
 }

@@ -7,31 +7,29 @@
 //            Resumen       A quién adjudica · Qué compra (CPV sunburst) · Cómo adjudica (procedure, offers
 //                          per lot, pymes: one question each)
 //            Dependencias  whom it depends on and who depends on it (public registers), when known
-//            Licitaciones  its licitaciones from the search index, open ones or all
+//            Licitaciones  its licitaciones from the search index, with a small search (SearchOf.jsx)
 //   Empresa  Resumen       De quién depende · Qué vende (CPV sunburst, with its success in each sector) ·
 //                          Encargos a medios propios (a public body) · Red cercana
 //            Competencia   by offers in the same lots, by CPV sectors, by similar contracts
-//            Licitaciones  what it won and what it bid on without winning
+//            Licitaciones  what it won and what it bid on without winning, with the same small search
 // The registers (structure.jsx) add the chain of units above an órgano, the empresa an órgano also is and
 // back, and NIF twins; with no answer from them the page is as before.
 // Cards that list companies are tinted green and those that list authorities blue, as in the Red.
 import { useEffect, useState } from 'react'
-import { facets, search } from '../../api.js'
-import { useAuth } from '../../AuthContext.jsx'
+import { facets } from '../../api.js'
 import { EMPTY_GROUP, EXPLORE, OPEN_STATUSES, narrowTo, stateToParams } from '../../filters.js'
 import { ArrowLeft, BellPlus, Waypoints, Search } from '../../icons.js'
 import procedureMap from '../../codelists/procedure.json'
 import { redHref } from '../../red/model.js'
 import AppHeader from '../AppHeader.jsx'
-import ResultCard from '../ResultCard.jsx'
 import SaveSearchModal from '../account/SaveSearchModal.jsx'
 import { goSearch } from '../account/route.js'
 import { licitacionHref } from '../licitacion/facts.js'
+import { TenderSearch } from '../licitacion/SearchOf.jsx'
 import { Card, ErrorNote, Loading, Seg, TabPanel, Tabs } from '../tender/ui.jsx'
-import { dmy } from '../tender/codes.jsx'
 import '../tender/tender.css'
 import './profile.css'
-import { RankList, ShareRows, Sunburst, divisionColors, eurShort, fmtValue, nf, pct } from './charts.jsx'
+import { RankList, ShareRows, Sunburst, divisionColors, eurShort, nf, pct } from './charts.jsx'
 import { getProfile, getRivals, getSimilarRivals } from './profileApi.js'
 import { Crumbs, Dependencias, Encargos, NearNet, OrgTree, TwinSwap, authorityFacts, companyFacts, dependsCount, useStructure } from './structure.jsx'
 import { profileHref } from './route.js'
@@ -275,41 +273,10 @@ export const tendersState = (id, open) => ({
   groups: [{ ...EMPTY_GROUP, authority: [id], status: open ? OPEN_STATUSES : [], updated_months: 0 }],
 })
 
-const PAGE = 15
-
+// Its licitaciones with a small search of their own (SearchOf.jsx), the open ones first.
 function AuthorityTenders({ id, onShowTenders }) {
-  const { savedIds, toggleSave } = useAuth()
-  const [open, setOpen] = useState(true)
-  const [st, setSt] = useState({ items: [], loading: true })
-  const load = (offset, only, ctrl) => {
-    setSt((s) => ({ ...s, loading: true, error: null }))
-    search({ mode: 'hybrid', k: PAGE, offset, ...stateToParams(tendersState(id, only)) }, ctrl?.signal)
-      .then((d) => setSt((s) => ({ items: offset ? [...s.items, ...(d.results || [])] : d.results || [], total: d.total, loading: false })))
-      .catch((e) => e.name !== 'AbortError' && setSt((s) => ({ ...s, loading: false, error: e.message })))
-  }
-  useEffect(() => {
-    const ctrl = new AbortController()
-    load(0, open, ctrl)
-    return () => ctrl.abort()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, open])
-  const more = st.total != null && st.items.length < st.total
-  return (
-    <div className="lv">
-      <div className="pf-listhead">
-        <Seg label="Licitaciones" value={open} onChange={setOpen} items={[[true, 'Abiertas'], [false, 'Todas']]} />
-        {onShowTenders && <button type="button" className="linkish small" onClick={onShowTenders}><Search size={14} aria-hidden="true" /> Abrir en el buscador</button>}
-      </div>
-      {st.error && <ErrorNote>{st.error}</ErrorNote>}
-      {!st.items.length && (st.loading ? <Loading /> : <p className="empty">{open ? 'Ninguna abierta ahora.' : 'Ninguna en el buscador.'}</p>)}
-      {st.items.length > 0 && (
-        <div className="results">
-          {st.items.map((r) => <ResultCard key={r._id} r={r} saved={savedIds.has(r._id)} onToggleSave={() => toggleSave(r)} />)}
-          {more && <button type="button" className="more" disabled={st.loading} onClick={() => load(st.items.length, open)}>Mostrar más</button>}
-        </div>
-      )}
-    </div>
-  )
+  return <TenderSearch kind="authority" id={id} initial={{ status: 'open' }}
+    extra={onShowTenders && <button type="button" className="linkish small" onClick={onShowTenders}><Search size={14} aria-hidden="true" /> Abrir en el buscador</button>} />
 }
 
 // ── Empresa ─────────────────────────────────────────────────────────────────
@@ -336,7 +303,7 @@ function Company({ p, s, mode, setMode, tab, setTab, onAlert, onShowTenders }) {
       <TabPanel tab={shown} order={tabs.map(([k]) => k)}>
         {shown === 'resumen' && <CompanySummary p={p} s={s} mode={mode} />}
         {shown === 'competencia' && <Competition id={p.id} />}
-        {shown === 'licitaciones' && <CompanyTenders c={c} />}
+        {shown === 'licitaciones' && <CompanyTenders id={p.id} />}
       </TabPanel>
     </>
   )
@@ -416,30 +383,7 @@ function Competition({ id }) {
   )
 }
 
-function CompanyTenders({ c }) {
-  const [which, setWhich] = useState('won')
-  const rows = c[which]
-  const total = which === 'won' ? c.n_won : c.n_lost
-  return (
-    <div className="lv">
-      <div className="pf-listhead">
-        <Seg label="Licitaciones" value={which} onChange={setWhich} items={[['won', `Ganadas · ${nf(c.n_won)}`], ['lost', `Sin ganar · ${nf(c.n_lost)}`]]} />
-        {rows.length < total && <span className="muted small">Las {nf(rows.length)} más recientes</span>}
-      </div>
-      {rows.length ? (
-        <ul className="pf-contracts">
-          {rows.map((x) => (
-            <li key={x.id}>
-              <a className="pf-ct-title" href={licitacionHref({ syndication_id: x.id })}>{x.title || x.id}</a>
-              <span className="muted small">
-                {x.authority_id ? <a href={profileHref('authority', x.authority_id)}>{x.authority_name || x.authority_id}</a> : null}
-                {x.date && <> · {dmy(x.date)}</>}
-                {x.eur ? <> · <b>{fmtValue('eur', x.eur)}</b></> : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="empty">{which === 'won' ? 'Ninguna ganada en el grafo.' : 'Ninguna oferta sin ganar en las actas.'}</p>}
-    </div>
-  )
+// What it won and what it bid on without winning (the graph knows which), with a small search of their own.
+function CompanyTenders({ id }) {
+  return <TenderSearch kind="company" id={id} />
 }

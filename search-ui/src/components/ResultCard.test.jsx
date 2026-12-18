@@ -33,15 +33,23 @@ describe('ResultCard side buttons', () => {
 })
 
 describe('ResultCard score', () => {
-  it('shows the score as a percentage', () => {
-    const { container } = render(<ResultCard r={{ _id: 'y', title: 'Obra', _score: 0.4567 }} />)
-    expect(container.querySelector('.score')).toHaveTextContent('46%')
-    expect(container.querySelector('.score-pen')).toBeNull()
+  it('shows the score as a percentage, with the rank', () => {
+    const { container } = render(<ResultCard r={{ _id: 'y', title: 'Obra', _score: 0.4567 }} rank={3} />)
+    expect(container.querySelector('.scorebadge')).toHaveTextContent('#346%')
+    expect(container.querySelector('.scorebadge.pen')).toBeNull()
   })
 
   it('is orange when flexible criteria lowered it', () => {
     const pen = { ...r, _score: 0.5, _match: { ...r._match, penalized: ['cpv'], multiplier: 0.5 } }
     const { container } = render(<ResultCard r={pen} />)
-    expect(container.querySelector('.score.score-pen')).toHaveTextContent('50%')
+    expect(container.querySelector('.scorebadge.pen')).toHaveTextContent('50%')
+  })
+
+  it('puts an absolute score in words on its own scale, a relative one in none', () => {
+    const card = (basis) => render(<ResultCard r={{ _id: basis, title: 'Obra', _score: 0.7, _score_basis: basis }} />)
+      .container.querySelector('.scorebadge-words')
+    expect(card('query')).toHaveTextContent('Muy relevante')
+    expect(card('document')).toHaveTextContent('Algo parecida')
+    expect(card('keyword')).toBeNull()
   })
 })

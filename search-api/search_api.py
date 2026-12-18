@@ -343,6 +343,51 @@ def _by_id(ids: list[str]) -> dict[str, dict]:
     return {h["_id"]: h for h in hits}
 
 
+COSINE_BATCH = 200   # ids per nearVector-by-id query
+
+
+def _semantic(term: dict | None, mode: str = "hybrid") -> bool:
+    """A term whose score is its meaning: over the whole document, not a keyword-only search."""
+    return bool(term) and not filt.TERM_TARGETS[term["target"]] and mode != "keyword"
+
+
+def _basis(terms: list[dict], mode: str = "hybrid") -> str | None:
+    """What a list's `_score` measures, for the badge's words: "query", cosine to the searched text (every
+    term semantic); "keyword", relative to the best hit (some keyword-only term); None without terms.
+    Similares are "document": cosine between two licitaciones."""
+    if not terms:
+        return None
+    return "query" if all(_semantic(t, mode) for t in terms) else "keyword"
+
+
+def _cosines(text: str, ids: list[str]) -> dict[str, float]:
+    """The cosine similarity (1 − distance, 0–1) between the text's vector and each document's stored
+    one, by id: nearVector restricted to those ids, in batches at once. The absolute score every
+    licitación list shows, the same measure as Similares (there document to document)."""
+    ids = list(dict.fromkeys(i for i in ids if i))
+    if not ids:
+        return {}
+    try:
+        vec = json.dumps(list(_embed_cached(text)))
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"vectorizer error: {exc}")
+
+    def batch(chunk):
+        where = {"operator": "Or", "operands": [{"path": ["id"], "operator": "Equal", "valueText": i} for i in chunk]} \
+            if len(chunk) > 1 else {"path": ["id"], "operator": "Equal", "valueText": chunk[0]}
+        hits, _ = _run_get(f"{{ Get {{ {CLASS}(nearVector: {{ vector: {vec} }}, {filt.where_to_gql(where)}, "
+                           f"limit: {len(chunk)}) {{ _additional {{ id distance }} }} }} }}")
+        return hits
+
+    chunks = [ids[i:i + COSINE_BATCH] for i in range(0, len(ids), COSINE_BATCH)]
+    out = {}
+    for hits in _concurrently(*[(lambda c=c: batch(c)) for c in chunks]):
+        for h in hits:
+            if h.get("_distance") is not None:
+                out[h["_id"]] = round(max(0.0, 1.0 - h["_distance"]), 4)
+    return out
+
+
 def _count(where: dict | None) -> int | None:
     """The documents `where` lets through. Through the aggregate cache: paging through results asks
     for the same count again, and the filter screen's live count has usually asked for it already."""
@@ -428,6 +473,15 @@ def _rank_candidates(spec: dict, terms: list[dict], alpha: float, sort: str | No
             if term:
                 row = rel.setdefault(h["_id"], [0.0] * len(terms))
                 row[ti] = max(row[ti], (h["_score"] or 0.0) / top)
+    # A semantic term's part is absolute, its cosine to the candidate (as in Similares), for every
+    # candidate whichever query brought it; a keyword-only term's stays relative to its best hit.
+    sem = [ti for ti, t in enumerate(terms or []) if _semantic(t)]
+    if sem and docs:
+        cos = _concurrently(*[(lambda t=terms[ti]: _cosines(t["text"], list(docs))) for ti in sem])
+        for ti, c in zip(sem, cos):
+            for did in docs:
+                rel.setdefault(did, [0.0] * len(terms))[ti] = c.get(did, 0.0)
+    basis = _basis(terms)
     ranked = []
     for did, h in docs.items():
         m = filt.score_doc(h, spec)
@@ -437,6 +491,7 @@ def _rank_candidates(spec: dict, terms: list[dict], alpha: float, sort: str | No
         parts = rel.get(did, [0.0] * len(terms)) if terms else []
         relevance = sum(parts) / len(parts) if parts else 1.0
         h["_score"] = round(relevance * mult, 4)
+        h["_score_basis"] = basis
         h["_match"] = {"group": gi, "groups": filt.met_groups(h, spec), "penalized": failed,
                        "multiplier": round(mult, 4), "terms": [round(p, 4) for p in parts]}
         ranked.append(h)
@@ -482,7 +537,8 @@ def _ranked(spec: dict, terms: list[dict], alpha: float, sort: str | None,
     ranked = entry["ranked"]
     page = ranked[offset:offset + k]
     full = _by_id([h["_id"] for h in page])
-    results = [{**h, **full.get(h["_id"], {}), "_score": h["_score"], "_match": h["_match"]} for h in page]
+    results = [{**h, **full.get(h["_id"], {}), "_score": h["_score"], "_score_basis": h["_score_basis"],
+                "_match": h["_match"]} for h in page]
     # total: the candidates scored; when a pool was full there are more, so it is a lower bound.
     return {"total": len(ranked), "total_exact": not entry["more"], "page_limit": MAX_RESULTS, "offset": offset,
             "results": results, "ranked": True, "pool": entry["pool"],
@@ -537,6 +593,14 @@ def search(
     else:
         (hits, errors), total = _get(clause, where, k, offset, sort), None
     _as_fraction(hits, clause, where, offset)
+    if _semantic(term, mode) and clause.startswith("hybrid"):
+        # Ordered by hybrid relevance (words and meaning); the score shown is the meaning, absolute.
+        cos = _cosines(term["text"], [h["_id"] for h in hits])
+        for h in hits:
+            h["_score"] = cos.get(h["_id"], h["_score"])
+    if term:
+        for h in hits:
+            h["_score_basis"] = _basis([term], mode)
     if len(filt.positive_groups(spec)) > 1:  # say which condición each result met
         for h in hits:
             m = filt.score_doc(h, spec)
@@ -553,10 +617,7 @@ def run_saved_search(*, filter: str, terms: str | None = None, sort: str | None 
                      k: int = 50) -> dict:
     """/api/search called from Python (saved-search digests and previews)."""
     return search(q=None, mode="hybrid", k=k, offset=0, alpha=0.5, sort=sort, filter=filter,
-                  terms=terms, flat={key: None for key in (
-                      "cpv", "nuts", "status", "result", "contract_type", "procedure", "authority", "company",
-                      "pub_from", "pub_to", "award_from", "award_to", "deadline_from", "deadline_to",
-                      "budget_min", "budget_max", "updated_from")})
+                  terms=terms, flat=_no_flat())
 
 
 # ── A filtro written in words (nl_filter, target "search") ──────────────────
@@ -1609,12 +1670,102 @@ def _pilot_or_none(sid: str | None) -> dict | None:
 SIMILAR_MAX = 120   # how far down the similar list may be scrolled
 
 
+# ── An organization's licitaciones, searched within ─────────────────────────────────────────────────────
+# One list for a profile's Licitaciones tab and the Red popup's search: an authority's (the search index knows
+# them: a search with its filter) or a company's (the graph knows which it won or bid on: those ids, searched
+# within). Same score as any search: with `q`, each one's cosine to it (basis "query"); without, newest first.
+OF_STATUS = {"all": None, "open": ["PUB", "PRE"], "awarded": ["ADJ", "RES"]}
+OF_CAP = 3000          # a company's contracts searched within, at most
+
+
+def _no_flat() -> dict:
+    """flat_filters with nothing set, for calling search() from Python."""
+    return {key: None for key in ("cpv", "nuts", "status", "result", "contract_type", "procedure", "authority", "company",
+                                  "pub_from", "pub_to", "award_from", "award_to", "deadline_from", "deadline_to",
+                                  "budget_min", "budget_max", "updated_from")}
+
+
+def _within(sids: list[str], q: str | None, extra: dict | None) -> list[dict]:
+    """These licitaciones (syndication_ids) that `extra` lets through, slim (SCORE_FIELDS), with their cosine to
+    `q` as `_score` and best first; without `q`, newest first. Batches of COSINE_BATCH ids, at once."""
+    uuids = list(dict.fromkeys(_doc_uuid(x) for x in sids if x))
+    if not uuids:
+        return []
+    vec = None
+    if q:
+        try:
+            vec = json.dumps(list(_embed_cached(q)))
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, f"vectorizer error: {exc}")
+
+    def batch(chunk):
+        ids = {"operator": "Or", "operands": [{"path": ["id"], "operator": "Equal", "valueText": i} for i in chunk]} \
+            if len(chunk) > 1 else {"path": ["id"], "operator": "Equal", "valueText": chunk[0]}
+        where = {"operator": "And", "operands": [ids, extra]} if extra else ids
+        near = f"nearVector: {{ vector: {vec} }}, " if vec else ""
+        add = "_additional { id distance }" if vec else "_additional { id }"
+        hits, errs = _run_get(f"{{ Get {{ {CLASS}({near}{filt.where_to_gql(where)}, limit: {len(chunk)}) "
+                              f"{{ {' '.join(SCORE_FIELDS)} {add} }} }} }}")
+        return hits
+
+    chunks = [uuids[i:i + COSINE_BATCH] for i in range(0, len(uuids), COSINE_BATCH)]
+    hits = [h for part in _concurrently(*[(lambda c=c: batch(c)) for c in chunks]) for h in part]
+    hits = _in_order(hits, "publication_date desc")
+    if vec:
+        for h in hits:
+            d = h.pop("_distance", None)
+            h["_score"] = round(max(0.0, 1.0 - d), 4) if d is not None else 0.0
+            h["_score_basis"] = "query"
+        hits.sort(key=lambda h: -h["_score"])
+    else:
+        for h in hits:
+            h["_score"] = None
+    return hits
+
+
+@app.get("/api/search/of/{kind}/{id:path}")
+def search_of(kind: str, id: str, q: str | None = Query(None, max_length=300),
+              status: str = Query("all", pattern="^(all|open|awarded)$"),
+              role: str = Query("any", pattern="^(any|won|lost)$"),
+              since: int | None = Query(None, ge=1, le=30, description="published in the last N years"),
+              k: int = Query(15, ge=1, le=50), offset: int = Query(0, ge=0)):
+    """An authority's or a company's licitaciones, `q` searched within them: {total, total_exact, offset, results}.
+    A company's `role`: those it won, bid on without winning (lost), or either."""
+    if kind not in ("authority", "company"):
+        raise HTTPException(404, "kind: authority or company")
+    q = (q or "").strip() or None
+    pub_from = date(date.today().year - since + 1, 1, 1).isoformat() if since else None
+    if kind == "authority":
+        group = {"authority": [id], "status": OF_STATUS[status] or [], "pub_from": pub_from}
+        r = search(q=q, mode="hybrid", k=k, offset=offset, alpha=0.5, sort=None if q else "publication_date desc",
+                   filter=json.dumps({"groups": [{key: v for key, v in group.items() if v}]}), terms=None, flat=_no_flat())
+        return {"total": r.get("total"), "total_exact": r.get("total_kind") == "exact" or bool(r.get("total_exact")),
+                "offset": offset, "results": r.get("results") or []}
+    from graph_api import contract_ids_for_companies
+    key = json.dumps(["of", kind, id, q, status, role, since])
+    entry = _rank_cached(key)
+    if entry is None:
+        got = _concurrently(*[(lambda r=r: contract_ids_for_companies([id], r, OF_CAP))
+                              for r in (["won"] if role == "won" else ["bid", "won"] if role == "lost" else ["any"])])
+        if any(x is None for x in got):
+            raise HTTPException(503, "El grafo no está disponible en este servidor.")
+        sids = [x for x in got[0] if x not in set(got[1])] if role == "lost" else got[0]
+        extra = filt.build_where(status=OF_STATUS[status], pub_from=pub_from)
+        entry = {"ranked": _within(sids, q, extra), "more": len(got[0]) >= OF_CAP}
+        _rank_store(key, entry)
+    page = entry["ranked"][offset:offset + k]
+    full = _by_id([h["_id"] for h in page])
+    results = [{**h, **full.get(h["_id"], {}), "_score": h["_score"], **({"_score_basis": "query"} if q else {})}
+               for h in page]
+    return {"total": len(entry["ranked"]), "total_exact": not entry["more"], "offset": offset, "results": results}
+
+
 @app.get("/api/licitacion/{item_id:path}/similar")
 def licitacion_similar(item_id: str, limit: int = Query(6, ge=1, le=30), offset: int = Query(0, ge=0),
                        open: bool = False):
     """The licitaciones closest in meaning to this one (its stored vector), itself left out, nearest
     first, a page at a time; with `open`, only those still open for bids (status PUB). Each carries
-    `_similarity`, 1 − the cosine distance between the two vectors (1 = the same text), and the
+    `_score` (basis "document", as a search's: see _cosines), 1 − the cosine distance between the two vectors (1 = the same text), and the
     snippet a search result has. {results, more}: `more` while the next page may hold some."""
     if offset >= SIMILAR_MAX:
         return {"results": [], "more": False}
@@ -1632,9 +1783,8 @@ def licitacion_similar(item_id: str, limit: int = Query(6, ge=1, le=30), offset:
     for h in hits:
         d = h.pop("_distance", None)
         content = (h.pop("content", None) or "").strip()
-        h.pop("_score", None)
-        out.append({**h, "content": content[:400] or None,
-                    "_similarity": round(max(0.0, 1.0 - d), 4) if d is not None else None})
+        out.append({**h, "content": content[:400] or None, "_score_basis": "document",
+                    "_score": round(max(0.0, 1.0 - d), 4) if d is not None else None})
     return {"results": out, "more": len(hits) == limit and offset + limit < SIMILAR_MAX}
 
 

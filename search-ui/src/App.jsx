@@ -308,6 +308,7 @@ export default function App() {
                       <div key={`${state.gen}:${resultId(r)}`} className="result-in" style={{ '--i': Math.min(i, 8) }}>
                       <ResultCard
                         r={r}
+                        rank={(data.offset || 0) + i + 1}
                         showGroup={multiGroup}
                         groups={filters.groups}
                         saved={savedIds.has(resultId(r))}

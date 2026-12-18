@@ -254,7 +254,7 @@ export const TUTORIALS = [
         body: (c) => (c.total == null ? 'Ordenadas por similitud semántica a tu búsqueda.'
           : `${c.totalExact ? '' : 'Más de '}${nf(c.total)} licitaciones encajan con «${c.term}», ordenadas por similitud semántica a tu búsqueda.`),
         task: 'baja por la lista: el porcentaje dice cuánto se parece cada una a lo que buscas.',
-        glow: inFocus('.simscore'),
+        glow: inFocus('.scorebadge'),
         busy: SEARCHING,
         ack: 'Siguiente',
       },

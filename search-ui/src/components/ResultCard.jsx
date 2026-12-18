@@ -73,20 +73,39 @@ function MatchLine({ m }) {
 }
 
 /**
- * How alike a similar licitación is (`_similarity`, 1 − the cosine distance of the two texts' vectors): the
- * percentage, a bar, and in words. Text embeddings rarely fall below ~60% for tenders of any kind, so the
- * words are set on that scale.
+ * How well a licitación matches what it was found from: every list of licitaciones (search, Similares, a
+ * profile's) shows `_score` (0–1) the same way: rank, percentage, a bar and, when the score is absolute, in words.
+ * `_score_basis` says what it measures:
+ *   document  cosine between the two licitaciones' vectors (Similares). Texts of any two tenders rarely fall
+ *             below ~60%, so the words are set on that scale.
+ *   query     cosine between the searched text and the licitación. A short query sits lower against a whole
+ *             document than two documents do; provisional thresholds, to be calibrated on real searches.
+ *   keyword   relative to the best hit (a company or authority name, keyword mode): no words, only the order.
+ * Orange when flexible criteria lowered it.
  */
-export function SimilarityBadge({ value, rank }) {
+const SCALES = {
+  document: [[0.9, 'Casi idéntica'], [0.82, 'Muy parecida'], [0.74, 'Parecida'], [0, 'Algo parecida']],
+  query: [[0.66, 'Muy relevante'], [0.58, 'Relevante'], [0.5, 'Algo relevante'], [0, 'Poco relevante']],
+  keyword: [[0.75], [0.5], [0.25], [0]],
+}
+const TITLES = {
+  document: 'Parecido por el objeto del contrato: similitud entre los textos de ambas licitaciones',
+  query: 'Parecido por significado: similitud entre lo buscado y el texto de la licitación',
+  keyword: 'Coincidencia con lo buscado, relativa al mejor resultado',
+}
+
+export function ScoreBadge({ value, basis, rank, penalized = false }) {
   const pct = Math.round(value * 100)
-  const words = value >= 0.9 ? 'Casi idéntica' : value >= 0.82 ? 'Muy parecida' : value >= 0.74 ? 'Parecida' : 'Algo parecida'
-  const level = value >= 0.9 ? 4 : value >= 0.82 ? 3 : value >= 0.74 ? 2 : 1
+  const scale = SCALES[basis] || SCALES.keyword
+  const step = scale.findIndex(([min]) => value >= min)
+  const words = scale[step][1]
+  const title = (TITLES[basis] || TITLES.keyword) + (penalized ? '. Rebajada por criterios flexibles que no cumple' : '')
   return (
-    <div className={`simscore l${level}`} title="Parecido por el objeto del contrato: similitud entre los textos de ambas licitaciones">
-      {rank != null && <span className="simscore-rank">#{rank}</span>}
-      <span className="simscore-pct">{pct}%</span>
-      <span className="simscore-bar" aria-hidden="true"><i style={{ width: `${Math.max(4, pct)}%` }} /></span>
-      <span className="simscore-words">{words}</span>
+    <div className={`scorebadge l${4 - step}${penalized ? ' pen' : ''}`} title={title}>
+      {rank != null && <span className="scorebadge-rank">#{rank}</span>}
+      <span className="scorebadge-pct">{pct}%</span>
+      <span className="scorebadge-bar" aria-hidden="true"><i style={{ width: `${Math.max(4, pct)}%` }} /></span>
+      {words && <span className="scorebadge-words">{words}</span>}
     </div>
   )
 }
@@ -105,10 +124,8 @@ export default function ResultCard({ r, saved = false, onToggleSave = () => {}, 
     <div className="card">
       {showGroup && <GroupBands met={metGroups(r._match)} groups={groups} />}
       <div className="card-main">
-        {r._similarity != null && <SimilarityBadge value={r._similarity} rank={rank} />}
-        {r._score != null && (r._match?.penalized?.length
-          ? <span className="score score-pen" title="Puntuación rebajada por criterios flexibles que no cumple">{Math.round(r._score * 100)}%</span>
-          : <span className="score" title="Puntuación">{Math.round(r._score * 100)}%</span>)}
+        {r._score != null && <ScoreBadge value={r._score} basis={r._score_basis} rank={rank}
+          penalized={!!r._match?.penalized?.length} />}
         <div className="badges">
           {r.contract_type && <span className="badge">{r.contract_type}</span>}
           {r.status_label && <span className="badge estado">{liveStatus(r.status_label, r.submission_deadline)}</span>}

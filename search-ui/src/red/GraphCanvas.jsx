@@ -1,9 +1,10 @@
 // search-ui/src/red/GraphCanvas.jsx — the contracting network on a canvas, drawn as the pilot draws its
 // graph: authorities (blue) and companies (green) are circles sized by their links, a contract is the
-// graphite diamond between them sized by its amount, a lot a small light-grey diamond. Links carry no
-// colour: an award is a dark solid line, a bid that did not win a lighter dashed one, what holds the picture
-// together (an authority's contract, a contract's lot) a thin light line; in the organizations view one DEALT
-// link per authority and company, thicker the more contracts. What a page left out is a "+N" capsule (kind
+// graphite diamond between them sized by its amount, a lot a small light-grey diamond. A public body is one
+// blue dot (model.js mergePublic): what it wins comes in at a green arc on its rim. Links are light grey and
+// leave an organization in its colour (model.js rootOf), a bid that did not win dashed; «depende de» is a
+// blue drop, wide at the dependent; a contract opened into its lots sits on a pale grey wash with them; in
+// the organizations view one DEALT link per authority and company, thicker the more contracts. What a page left out is a "+N" capsule (kind
 // "more") at the end of its node's dial: opening it brings the next items onto the same dial, in order.
 // Names (names.js, by rules): what was expanded (the history) keeps its name on the map whatever else is
 // there, a little bolder: those are the landmarks. The rest share a budget for the screen, in order of
@@ -30,13 +31,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { forceSimulation, forceCollide, forceX, forceY } from 'd3-force'
 import { shortContract, shortOrg } from '../names.js'
-import { KIND, linkStyle, nodeColor, pairKey, relLabel } from './model.js'
+import { KIND, labelColor, linkStyle, nodeColor, pairKey, relLabel, rootOf } from './model.js'
 import { EXIT, MOVE, clamp01, clockDelay, easeOut, fade, growth, hoverValue, moving, popMove, popScale, pressScale, stagger } from './anim.js'
 
 const ORDER = { authority: 0, contract: 1, lot: 2, company: 3, more: 4 }
 const NAMES_PER_PX = 1 / 26000      // names a screen carries: one per this many square pixels
 const CLOSE = 25                    // nodes in view below which a name gets a line of detail
-const BG = '#fbfbfc', INK = '#0f172a'
+const BG = '#fbfbfc', INK = '#0f172a', GREEN = KIND.company.color, LIGHT = '#cbd5e1', WASH_LOTS = '#eceef2'
 const MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace'
 const SANS = 'Inter, system-ui, sans-serif'
 
@@ -49,6 +50,8 @@ const MIN_PX = 1                    // and never thinner than this on screen
 const BASE = 0.9                    // a link's resting opacity, the same for all
 const DIM = 0.2, DIM_PATH = 0.75    // pointing at a node: what is not linked to it, and the path explored
 const PILL_H = 16, PILL_FONT = 9.5
+const ROOT = 16                     // the coloured start of a link, in screen pixels
+const ARC_W = 3.2                   // the green arc on a public body's rim, in screen pixels
 const NO_DASH = []
 const NO_PATH = { nodes: new Set(), edges: new Set(), expanded: new Set() }
 const PING = 650                    // the ripple out of a node when it is selected
@@ -73,7 +76,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   st.current.path = path || NO_PATH
   st.current.hint = hint
 
-  const { nodes, links, job, groups, grown } = useMemo(() => {
+  const { nodes, links, job, grown } = useMemo(() => {
     const s = st.current
     const prev = Object.fromEntries(s.nodes.map((n) => [n.id, n]))
     const nodes = graph.nodes.map((n) => {
@@ -88,7 +91,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       .map((e) => ({ ...e, source: byId[e.src], target: byId[e.dst], key: pairKey(e.src, e.dst), ls: linkStyle(e, view), _v: view }))
     for (const l of links) { byId[l.src].deg++; byId[l.dst].deg++ }
     for (const n of nodes) { n.r = radius(n); if (n.kind === 'more') n.w = pillWidth(n.name) }
-    const groups = twinGroups(nodes, links, byId, graph.center)
+    for (const l of links) l.roots = rootOf(l, (id) => byId[id]?.kind)
     const placed = nodes.filter((n) => n.x != null)
     const c = byId[graph.center]
     if (c && c.x == null) {                    // a node come from a search: beside what is there, or at the middle
@@ -102,11 +105,11 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const items = layout?.center === c.id ? layout.items || [] : []
       const around = links.filter((l) => l.src === c.id || l.dst === c.id).map((l) => (l.src === c.id ? l.dst : l.src)).sort()
       const sig = `${items.join(',')}#${around.join(',')}`
-      if (s.sig.get(c.id) !== sig) {
-        const fixed = new Set([...s.path.nodes, ...s.path.expanded, ...nodes.filter((n) => n._sec).map((n) => n.id)])
+      // (also when one of them has no place: a render thrown away, as React's strict mode does, kept the places)
+      if (s.sig.get(c.id) !== sig || around.some((id) => byId[id].x == null)) {
+        const fixed = new Set([...s.path.nodes, ...s.path.expanded])
         fixed.delete(c.id)
-        const mates = nodes.filter((n) => n._sec === c.id)   // its twin: the dial opens on the other side
-        job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id), mates })
+        job = arrange(c, nodes, links, byId, { items, fixed, owner: s.owner, dial: s.dial.get(c.id), first: !s.sig.has(c.id) })
         s.sig.set(c.id, sig); s.dial.set(c.id, { start: job.start, span: job.span })
         for (const id of job.ids.keys()) if (id !== c.id) s.owner.set(id, c.id)
         // What the dial placed goes there: a new node is drawn coming out of what it hangs from, one that
@@ -135,7 +138,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (a.kind === 'contract') b.tenders++
       if (l.outcome === 'won') a.won++
     }
-    return { nodes, links, job, groups, grown: placed.length > 0 }
+    return { nodes, links, job, grown: placed.length > 0 }
   }, [graph]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -152,16 +155,14 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const to = [...(s.adj[n.id] || [])].map((id) => byId[id]).find(Boolean) || byId[graph.center] || n
       s.ghosts.push({ n, t0: now, tx: to.x, ty: to.y, links: s.links.filter((l) => l.source === n || l.target === n) })
     }
-    s.nodes = nodes; s.links = links; s.center = graph.center; s.groups = groups
+    s.nodes = nodes; s.links = links; s.center = graph.center
     s.byId = byId
     s.adj = {}
     for (const l of links) { (s.adj[l.src] ||= new Set()).add(l.dst); (s.adj[l.dst] ||= new Set()).add(l.src) }
     s.order = [...nodes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (a.name || '').localeCompare(b.name || ''))
     // Each node is held at its place; the simulation only keeps them from overlapping (and lets a drag move one).
-    // A twin drawn beside its partner (`_sec`) is not simulated: it goes where its partner goes, and the
-    // partner keeps room for both.
-    const sim = forceSimulation(nodes.filter((n) => !n._sec))
-      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 3 : n.r * 1.3 + 4 + (n._span || 0))).strength(0.8))
+    const sim = forceSimulation(nodes)
+      .force('collide', forceCollide((n) => (n.kind === 'more' ? n.w / 2 + 3 : n.r * 1.3 + 4)).strength(0.8))
       .force('x', forceX((n) => n.tx ?? n.x ?? 0).strength(0.45))
       .force('y', forceY((n) => n.ty ?? n.y ?? 0).strength(0.45))
       .alpha(0.35).alphaDecay(0.08)
@@ -340,7 +341,6 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       if (s.drag === n && s.moved) n.sc *= 1.1
       if (!more && moving(n, now)) more = true
     }
-    for (const g of s.groups || []) for (const n of g.order) placeTwin(n, s.byId[n._sec], s)
     place()
 
     // What went: its links and itself, shrinking toward where it hung.
@@ -361,9 +361,19 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     }
     if (s.ghosts.length && s.ghosts.every((g) => now - g.t0 >= EXIT)) s.ghosts = []
 
+    // A contract opened into its lots: a pale grey wash under it and them, one shape (opaque, so the parts
+    // do not darken where they overlap).
+    ctx.globalAlpha = 1; ctx.fillStyle = WASH_LOTS; ctx.strokeStyle = WASH_LOTS; ctx.lineCap = 'round'; ctx.setLineDash(NO_DASH)
+    for (const [ct, lots] of lotGroups(s)) {
+      ctx.lineWidth = 2 * (ct.r * ct.sc + 5)
+      for (const lo of lots) { ctx.beginPath(); ctx.moveTo(ct.dx, ct.dy); ctx.lineTo(lo.dx, lo.dy); ctx.stroke() }
+      ctx.beginPath(); ctx.arc(ct.dx, ct.dy, ct.r * ct.sc * 1.2 + 9, 0, TAU); ctx.fill()
+      for (const lo of lots) { ctx.beginPath(); ctx.arc(lo.dx, lo.dy, lo.r * lo.sc * 1.2 + 7, 0, TAU); ctx.fill() }
+    }
+    ctx.lineCap = 'butt'
+
     for (const l of s.links) {
       if (l._v !== s.view) { l.ls = linkStyle(l, s.view); l._v = s.view }
-      if (l.twin) continue                        // the 8 round the pair says it
       const a = l.source, b = l.target, ls = l.ls
       // a new link grows from its older end to its newer one
       const young = (b._b ?? -1) >= (a._b ?? -1) ? b : a, old = young === a ? b : a
@@ -374,7 +384,12 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const chosen = selEdge === l.key
       const base = BASE
       ctx.globalAlpha = chosen || on ? 0.95 : focus ? (onPath ? DIM_PATH : 0.07) : onPath ? 0.9 : base
-      ctx.strokeStyle = chosen || onPath ? INK : ls.color
+      if (ls.drop) {                               // «depende de»: the blue drop, from the dependent (src) to its superior
+        const ex = a.dx + (b.dx - a.dx) * p, ey = a.dy + (b.dy - a.dy) * p
+        drop(ctx, a.dx, a.dy, a.r * a.sc, ex, ey, p >= 1 ? b.r * b.sc : 0, ls.color, onPath || chosen)
+        continue
+      }
+      ctx.strokeStyle = chosen || onPath ? INK : rooted(ctx, l, old, young, k) || ls.color
       ctx.lineWidth = Math.max(MIN_PX / k, (ls.width * LINE * (chosen ? 2 : on ? 1.5 : onPath ? 1.8 : 1)) / sk)
       if (ls.dash && !onPath) { if (ls._k !== k) { ls._d = ls.dash.map((d) => d / sk); ls._k = k } ctx.setLineDash(ls._d) } else ctx.setLineDash(NO_DASH)
       const ex = old.dx + (young.dx - old.dx) * p, ey = old.dy + (young.dy - old.dy) * p
@@ -388,16 +403,8 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       } else {
         ctx.beginPath(); ctx.moveTo(old.dx, old.dy); ctx.lineTo(ex, ey); ctx.stroke()
       }
-      if (ls.arrow && p >= 1) arrowHead(ctx, a, b, ctx.lineWidth)   // which way it points: towards the parent
     }
     ctx.setLineDash(NO_DASH)
-
-    // An órgano and the empresa it also is: one smooth 8 round the two dots.
-    for (const g of s.groups || []) {
-      const ns = [g.root, ...g.order]
-      ctx.globalAlpha = ns.some((n) => lit(n.id)) ? 1 : ns.some((n) => path.nodes.has(n.id)) ? DIM_PATH : DIM
-      eight(ctx, g, s, k)
-    }
     ctx.globalAlpha = 1
 
     for (const n of s.nodes) {
@@ -432,6 +439,8 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         ctx.fillStyle = nodeColor(n) || '#94a3b8'; ctx.fill()
         if (lift) { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0 }
         ctx.lineWidth = 1.5 / k; ctx.strokeStyle = '#fff'; ctx.stroke()      // a rim keeps touching shapes apart
+        // a public body that wins: the green arc its wins come in at, outside any ring round it
+        if (n.empresa) winArc(ctx, n, s, r + (n.id === s.selected ? 6 : path.expanded.has(n.id) ? 4 : 0) / k, k)
       }
       if (lift) { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0 }
     }
@@ -448,12 +457,9 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
     ctx.lineJoin = 'round'
-    const taken = [], groupNamed = new Set()
+    const taken = []
     let shown = 0
     for (const n of inView.sort((a, b) => rank(b) - rank(a))) {
-      // a pair (an 8) takes one name, under the pair, from whichever of the two ranks first
-      const grp = n._sec ? n._root : n._span ? n.id : null
-      if (grp && groupNamed.has(grp)) continue
       const keep = sticky(n), named = keep || n.id === s.selected || n.id === focus?.id
       if (!keep && shown >= budget) break
       if (!keep && (!isNear(n.id) || !lit(n.id))) continue
@@ -471,12 +477,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
         sub = close ? detail(n) : ''
       }
       if (!txt) continue
-      let lx = n.dx, y = n.dy + n.r * 1.25 + 12 / k
-      if (grp) {
-        const g = s.groups.find((x) => x.root.id === grp), ms = g ? [g.root, ...g.order] : [n]
-        lx = ms.reduce((a, m) => a + m.dx, 0) / ms.length
-        y = Math.max(...ms.map((m) => m.dy + m.r * m.sc + TWIN_PAD)) + 12 / k
-      }
+      const lx = n.dx, y = n.dy + n.r * 1.25 + 12 / k
       const font = `${keep ? 600 : 400} ${11 / k}px ${SANS}`
       const subFont = subMono ? `500 ${9.5 / k}px ${MONO}` : `${10 / k}px ${SANS}`
       ctx.font = font
@@ -485,11 +486,10 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
       const box = [lx - w / 2, y - 10 / k, lx + w / 2, y + (sub ? 14 : 2) / k]
       if (taken.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue
       taken.push(box)
-      if (grp) groupNamed.add(grp)
       // a kept name of something not linked to what is pointed at steps back, but stays
       ctx.globalAlpha = keep && !lit(n.id) ? 0.45 : 1
       ctx.font = font
-      halo(ctx, txt, lx, y, n.kind === 'contract' ? KIND.contract.color : INK, k)
+      halo(ctx, txt, lx, y, labelColor(n), k)
       if (sub) { ctx.font = subFont; halo(ctx, sub, lx, y + 12 / k, '#5b6474', k) }
       if (!keep) shown++
     }
@@ -575,7 +575,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current
     let best = null, bd = Infinity
     for (const l of s.links) {
-      if ((!any && l.rel !== 'DEALT') || l.twin) continue
+      if (!any && l.rel !== 'DEALT') continue
       if (l.source.x == null || l.target.x == null) continue
       const d = segDist(x, y, l.source, l.target)
       if (d < (l.ls.width * LINE) / Math.sqrt(s.k) / 2 + 4 / s.k && d < bd) { best = l; bd = d }
@@ -594,9 +594,8 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
     const s = st.current, hit = at(e)
     s.moved = false
     if (hit.node) {
-      // a twin moves its pair: what is dragged is the partner the simulation holds
-      const g = hit.node._sec ? s.byId[hit.node._root] || hit.node : hit.node
-      s.drag = hit.node; s.grab = g; s.grabOff = { x: hit.node.x - g.x, y: hit.node.y - g.y }
+      const g = hit.node
+      s.drag = g; s.grab = g; s.grabOff = { x: 0, y: 0 }
       g.fx = g.x; g.fy = g.y
       s.from = { x: g.x, y: g.y }; s.follow = followers(g)
       hit.node._pd = performance.now(); hit.node._pu = null; frame()
@@ -642,7 +641,7 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   function followers(n) {
     const s = st.current, out = []
     for (const m of s.nodes) {
-      if (m === n || m.x == null || m._sec || s.path.expanded.has(m.id)) continue
+      if (m === n || m.x == null || s.path.expanded.has(m.id)) continue
       const near = s.adj[n.id]?.has(m.id)
       const w = s.owner.get(m.id) === n.id || (near && (s.adj[m.id]?.size ?? 0) <= 1) ? 0.92 : near ? 0.33 : 0
       if (w) out.push({ n: m, w, x: m.tx ?? m.x, y: m.ty ?? m.y })
@@ -726,120 +725,93 @@ export default function GraphCanvas({ graph, layout, selected, busy, onSelect, o
   )
 }
 
-// ── Twins ───────────────────────────────────────────────────────────────────
-// An órgano and the empresa it also is (SAME_ENTITY_AS; one NIF may be several órganos) are drawn as one
-// body: the dots side by side, close, inside one smooth outline, an 8. Each keeps its own colour and its
-// own links (the empresa's won licitaciones come from the empresa). The group's root is simulated and laid
-// out like any node (the centre, if it is one of them); the others (`_sec`: who they sit beside) follow it.
-const TWIN_GAP = 3, TWIN_PAD = 4, TWIN_INK = '#475569'
-
-export function twinGroups(nodes, links, byId, center) {
-  const adj = new Map()
-  for (const n of nodes) { n._sec = null; n._root = null; n._span = 0 }
-  for (const l of links) {
-    l.twin = false
-    if (l.rel !== 'SAME_ENTITY_AS') continue
-    l.twin = true
-    for (const [a, b] of [[l.src, l.dst], [l.dst, l.src]]) (adj.get(a) || adj.set(a, []).get(a)).push(b)
+// ── Public bodies, links and washes ─────────────────────────────────────────
+// A link's stroke: light grey, in its organization's colour for its first ROOT pixels at the end(s) that have
+// one (model.js rootOf) — one stroke, one width. Null when it has none (the plain colour then).
+function rooted(ctx, l, from, to, k) {
+  if (!l.roots?.length) return null
+  const L = Math.hypot(to.dx - from.dx, to.dy - from.dy)
+  if (!L) return null
+  const g = ctx.createLinearGradient(from.dx, from.dy, to.dx, to.dy)
+  let a0 = null, a1 = null
+  for (const r of l.roots) {
+    const n = r.end === 'src' ? l.source : l.target, near = n === from
+    const rim = (n.r * (n.sc || 1) + (r.arc ? ARC_W / k : 0)) / L, f = Math.min(0.45, rim + ROOT / k / L)
+    if (near) a0 = { c: r.color, f } ; else a1 = { c: r.color, f }
   }
-  const seen = new Set(), groups = []
-  for (const id of adj.keys()) {
-    if (seen.has(id)) continue
-    const comp = [], q = [id]
-    seen.add(id)
-    while (q.length) { const x = q.shift(); comp.push(x); for (const y of adj.get(x)) if (!seen.has(y)) { seen.add(y); q.push(y) } }
-    const ns = comp.map((x) => byId[x])
-    const root = ns.find((n) => n.id === center) || ns.find((n) => !n.twin_only && n.x != null)
-      || ns.find((n) => !n.twin_only) || ns.find((n) => n.x != null) || ns[0]
-    const order = [], done = new Set([root.id]), bfs = [root]
-    while (bfs.length) {
-      const p = bfs.shift()
-      for (const y of adj.get(p.id)) {
-        if (done.has(y)) continue
-        done.add(y)
-        const n = byId[y]
-        n._sec = p.id; n._root = root.id
-        if (n._gp !== p.id) {                    // hangs from another one now (the other was expanded): keep where both are
-          n._gp = p.id
-          n._ga = n.x != null && p.x != null ? Math.atan2(n.y - p.y, n.x - p.x) : null
-        }
-        order.push(n); bfs.push(n)
-      }
-    }
-    root._span = order.reduce((a, n) => a + 2 * n.r + TWIN_GAP, 0)
-    groups.push({ root, order })
-  }
-  return groups
+  g.addColorStop(0, a0 ? a0.c : LIGHT)
+  if (a0) { g.addColorStop(Math.max(0, a0.f - ROOT / k / L), a0.c); g.addColorStop(a0.f, LIGHT) }
+  if (a1) { g.addColorStop(1 - a1.f, LIGHT); g.addColorStop(Math.min(1, 1 - a1.f + ROOT / k / L), a1.c) }
+  g.addColorStop(1, a1 ? a1.c : LIGHT)
+  return g
 }
 
-// Where a twin sits: beside who it hangs from, along the dial (across the line from the centre of the
-// network), the rest of a larger group fanned round. Its angle is kept once chosen.
-function placeTwin(n, p, s) {
-  if (!p || p.x == null) return
-  if (n._ga == null) {
-    const sibs = s.nodes.filter((m) => m._sec === p.id), i = sibs.indexOf(n), k = sibs.length
-    const c = s.byId[s.center], gp = p._sec && s.byId[p._sec]
-    if (gp) n._ga = Math.atan2(p.y - gp.y, p.x - gp.x) + (i - (k - 1) / 2) * 0.9
-    else n._ga = (c && c !== p && c.x != null ? Math.atan2(p.y - c.y, p.x - c.x) + Math.PI / 2 : 0) + (i * TAU) / k
+// «Depende de»: a straight ribbon that grows out of the dependent (as wide as most of its dot), thins quickly
+// then slowly, and ends round and thin short of its superior, fading in from pale. `ink`: on the path explored.
+function drop(ctx, ax, ay, ra, bx, by, rb, color, ink) {
+  const L = Math.hypot(bx - ax, by - ay)
+  if (L < 1) return
+  const ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy, ny = ux
+  const w0 = Math.min(ra * 1.3, 8.5), w1 = Math.max(1.6, w0 * 0.24), t1 = Math.max(0, L - rb - 1.5 - w1 / 2), N = 16
+  ctx.beginPath()
+  for (let i = 0; i <= N; i++) {
+    const q = i / N, d = t1 * q, w = w0 + (w1 - w0) * (1 - (1 - q) ** 1.6)
+    ctx[i ? 'lineTo' : 'moveTo'](ax + ux * d + (nx * w) / 2, ay + uy * d + (ny * w) / 2)
   }
-  const d = p.r + n.r + TWIN_GAP, cx = Math.cos(n._ga) * d, cy = Math.sin(n._ga) * d
-  n.x = n.tx = p.x + cx; n.y = n.ty = p.y + cy; n.vx = 0; n.vy = 0
-  n.dx = p.dx + cx * p.sc; n.dy = p.dy + cy * p.sc
-}
-
-/** The outline of two overlapping circles joined smoothly (a metaball): the points and handles of its waist. */
-export function eightGeom(x1, y1, R1, x2, y2, R2, v = 0.5, handle = 2.4) {
-  const d = Math.hypot(x2 - x1, y2 - y1)
-  if (d <= Math.abs(R1 - R2) || d >= R1 + R2 * 2.5) return null
-  const u1 = d < R1 + R2 ? Math.acos((R1 * R1 + d * d - R2 * R2) / (2 * R1 * d)) : 0
-  const u2 = d < R1 + R2 ? Math.acos((R2 * R2 + d * d - R1 * R1) / (2 * R2 * d)) : 0
-  const t = Math.atan2(y2 - y1, x2 - x1), spread = Math.acos(Math.max(-1, Math.min(1, (R1 - R2) / d)))
-  const a1 = t + u1 + (spread - u1) * v, a2 = t - u1 - (spread - u1) * v
-  const a3 = t + Math.PI - u2 - (Math.PI - u2 - spread) * v, a4 = t - Math.PI + u2 + (Math.PI - u2 - spread) * v
-  const pt = (x, y, a, r) => [x + Math.cos(a) * r, y + Math.sin(a) * r]
-  const p1 = pt(x1, y1, a1, R1), p2 = pt(x1, y1, a2, R1), p3 = pt(x2, y2, a3, R2), p4 = pt(x2, y2, a4, R2)
-  const dd = Math.min(v * handle, Math.hypot(p1[0] - p3[0], p1[1] - p3[1]) / (R1 + R2)) * Math.min(1, (d * 2) / (R1 + R2))
-  const h1 = pt(...p1, a1 - Math.PI / 2, R1 * dd), h2 = pt(...p2, a2 + Math.PI / 2, R1 * dd)
-  const h3 = pt(...p3, a3 + Math.PI / 2, R2 * dd), h4 = pt(...p4, a4 - Math.PI / 2, R2 * dd)
-  return { x1, y1, R1, x2, y2, R2, a1, a2, a3, a4, p1, p2, p3, p4, h1, h2, h3, h4 }
-}
-function eightPath(ctx, g) {
-  ctx.moveTo(...g.p1)
-  ctx.bezierCurveTo(...g.h1, ...g.h3, ...g.p3)
-  ctx.arc(g.x2, g.y2, g.R2, g.a3, g.a4, true)
-  ctx.bezierCurveTo(...g.h4, ...g.h2, ...g.p2)
-  ctx.arc(g.x1, g.y1, g.R1, g.a2, g.a1, true)
+  const ex = ax + ux * t1, ey = ay + uy * t1, ang = Math.atan2(ny, nx)
+  ctx.arc(ex, ey, w1 / 2, ang, ang + Math.PI, false)
+  for (let i = N; i >= 0; i--) {
+    const q = i / N, d = t1 * q, w = w0 + (w1 - w0) * (1 - (1 - q) ** 1.6)
+    ctx.lineTo(ax + ux * d - (nx * w) / 2, ay + uy * d - (ny * w) / 2)
+  }
   ctx.closePath()
-}
-/** The same outline as an SVG path (the legend's glyph). */
-export function eightSvg(x1, y1, R1, x2, y2, R2) {
-  const g = eightGeom(x1, y1, R1, x2, y2, R2), f = (p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`
-  return `M${f(g.p1)}C${f(g.h1)} ${f(g.h3)} ${f(g.p3)}A${R2} ${R2} 0 1 0 ${f(g.p4)}C${f(g.h4)} ${f(g.h2)} ${f(g.p2)}A${R1} ${R1} 0 1 0 ${f(g.p1)}Z`
-}
-// The group's outline: one 8 per pair; a larger group is their union's outer edge (drawn on a layer of its
-// own, each 8 stroked twice as wide, then their insides cut out, so only the outside half of the line stays).
-function eight(ctx, grp, s, k) {
-  const pairs = grp.order.map((n) => [s.byId[n._sec], n]).filter(([a, b]) => a?.dx != null && b?.dx != null && a.sc > 0 && b.sc > 0)
-    .map(([a, b]) => eightGeom(a.dx, a.dy, a.r * a.sc + TWIN_PAD, b.dx, b.dy, b.r * b.sc + TWIN_PAD)).filter(Boolean)
-  if (!pairs.length) return
-  const lw = Math.max(1 / k, 1.3 / Math.sqrt(k))
-  if (pairs.length === 1) {
-    ctx.beginPath(); eightPath(ctx, pairs[0]); ctx.lineWidth = lw; ctx.strokeStyle = TWIN_INK; ctx.stroke()
-    return
+  if (ink) ctx.fillStyle = color                // on the path explored: solid
+  else {
+    const g = ctx.createLinearGradient(ax, ay, bx, by)
+    g.addColorStop(0, tint(color, 0.5)); g.addColorStop(1, color)
+    ctx.fillStyle = g
   }
-  const main = ctx.canvas
-  const off = (s.layer ||= document.createElement('canvas'))
-  if (off.width !== main.width || off.height !== main.height) { off.width = main.width; off.height = main.height }
-  const o = off.getContext('2d')
-  if (!o) return
-  o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, off.width, off.height)
-  o.setTransform(ctx.getTransform())
-  o.lineWidth = 2 * lw; o.strokeStyle = TWIN_INK
-  for (const g of pairs) { o.beginPath(); eightPath(o, g); o.stroke() }
-  o.globalCompositeOperation = 'destination-out'
-  for (const g of pairs) { o.beginPath(); eightPath(o, g); o.fill() }
-  o.globalCompositeOperation = 'source-over'
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(off, 0, 0); ctx.restore()
+  ctx.fill()
+}
+
+// The green arc on a public body's rim: over the directions its wins come in from (the smallest arc that
+// holds them all), a little wider; a single one gets a short arc. None while it has no win drawn.
+function winArc(ctx, n, s, r, k) {
+  const as = []
+  for (const l of s.links) {
+    if (!l.win) continue
+    const me = l.winEnd === 'src' ? l.source : l.target
+    if (me !== n) continue
+    const o = me === l.source ? l.target : l.source
+    if (o.dx == null) continue
+    as.push(Math.atan2(o.dy - n.dy, o.dx - n.dx))
+  }
+  if (!as.length) return
+  as.sort((a, b) => a - b)
+  let gap = -1, at = 0
+  for (let i = 0; i < as.length; i++) {
+    const d = (i + 1 < as.length ? as[i + 1] : as[0] + TAU) - as[i]
+    if (d > gap) { gap = d; at = i }
+  }
+  const pad = 0.18, a0 = as.length === 1 ? as[0] - 0.3 : as[(at + 1) % as.length] - pad
+  const a1 = as.length === 1 ? as[0] + 0.3 : as[at] + (at + 1 === as.length ? 0 : TAU) + pad - (as.length > 1 && at + 1 < as.length ? 0 : 0)
+  const end = as.length === 1 ? a1 : a0 + Math.min(TAU - 0.2, TAU - gap + 2 * pad)
+  ctx.beginPath(); ctx.arc(n.dx, n.dy, r + ARC_W / k / 2 + 0.75 / k, a0, end)
+  ctx.lineWidth = ARC_W / k; ctx.lineCap = 'round'; ctx.strokeStyle = GREEN; ctx.stroke(); ctx.lineCap = 'butt'
+}
+
+// The contracts drawn with their lots round them (two or more), and those lots.
+function lotGroups(s) {
+  const out = new Map()
+  for (const l of s.links) {
+    if (l.rel !== 'HAS_LOT') continue
+    const ct = l.source, lo = l.target
+    if (ct.dx == null || lo.dx == null || ct.sc <= 0 || lo.sc <= 0) continue
+    if (!out.has(ct)) out.set(ct, [])
+    out.get(ct).push(lo)
+  }
+  for (const [ct, lots] of out) if (lots.length < 2) out.delete(ct)
+  return out
 }
 
 function outline(ctx, n, x, y, r) {
@@ -865,18 +837,6 @@ function pill(ctx, n, x, y, sc, k) {
   ctx.font = `600 ${PILL_FONT * sc}px ${SANS}`; ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   ctx.fillText(n.name, x, y + 0.5)
   ctx.textBaseline = 'alphabetic'
-}
-// A small filled arrowhead on the link a -> b, its tip at b's rim, in the link's colour and alpha.
-function arrowHead(ctx, a, b, width) {
-  const dx = b.dx - a.dx, dy = b.dy - a.dy, len = Math.hypot(dx, dy)
-  if (!len) return
-  const ux = dx / len, uy = dy / len, r = (b.r || 6) + width, size = width * 4.5
-  const tx = b.dx - ux * r, ty = b.dy - uy * r
-  ctx.beginPath()
-  ctx.moveTo(tx, ty)
-  ctx.lineTo(tx - ux * size - uy * size * 0.55, ty - uy * size + ux * size * 0.55)
-  ctx.lineTo(tx - ux * size + uy * size * 0.55, ty - uy * size - ux * size * 0.55)
-  ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill()
 }
 // `hex` mixed with white (opaque, so the lines under a capsule do not show through it).
 export function tint(hex, a = 0.12) {
@@ -918,9 +878,11 @@ const wrap = (a) => ((a % TAU) + TAU) % TAU
  * contract's companies and authority, a contract's "+N" bidders), each facing what it is linked to, spread so
  * none overlap. Left alone: nodes in `fixed` (the path explored) and nodes another dial placed (`owner`).
  * `dial` repeats an earlier start and span, so another order or a page more keeps the dial where it was.
+ * An órgano's dial is in sectors (`sectors`): its superior first, then what it won (at its green arc), then
+ * the rest; on a whole circle each sector gets an angle by how many it holds, the superior up.
  * Returns {ids: id → {tier, frac (0 → 1 round the dial)}, count (first ring), start, span, R}.
  */
-export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), owner = new Map(), dial, first = true, mates = [] } = {}) {
+export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), owner = new Map(), dial, first = true } = {}) {
   const adj = {}
   for (const l of links) { (adj[l.src] ||= new Set()).add(l.dst); (adj[l.dst] ||= new Set()).add(l.src) }
   const won = new Set(links.filter((l) => l.outcome === 'won').map((l) => l.src))
@@ -928,7 +890,11 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
   const free = (n) => n && n !== c && !fixed.has(n.id) && (n.x == null || !owner.has(n.id) || owner.get(n.id) === c.id)
   const rank = new Map(items.map((id, i) => [id, i]))
   const kindRank = (n) => (n.kind === 'authority' ? 0 : lotRank.has(n.id) ? 1 : won.has(n.id) ? 2 : 3)
-  const ring0 = [...own].map((id) => byId[id]).filter(free)
+  // What it won from its superior (an encargo) comes to it even from the superior's dial: it goes on the drop.
+  const supIds = new Set(c.kind === 'authority' ? links.filter((l) => l.rel === 'PART_OF' && l.src === c.id).map((l) => l.dst) : [])
+  const mine = (n) => free(n) || (n && n.kind === 'contract' && !fixed.has(n.id) && supIds.has(owner.get(n.id))
+    && links.some((l) => l.win && (l.src === n.id || l.dst === n.id) && (l.winEnd === 'src' ? l.src : l.dst) === c.id))
+  const ring0 = [...own].map((id) => byId[id]).filter(mine)
   // A contract's lots sit close round it; the companies that took part in them go on the dial, lot by lot.
   const lots = ring0.filter((n) => n.kind === 'lot').sort((a, b) => String(a.key ?? a.id).localeCompare(String(b.key ?? b.id), 'es', { numeric: true }))
   const lotRank = new Map()
@@ -938,6 +904,9 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
     .sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9) || kindRank(a) - kindRank(b)
       || (lotRank.get(a.id) ?? -1) - (lotRank.get(b.id) ?? -1) || (a.name || '').localeCompare(b.name || ''))
   t0.push(...ring0.filter((n) => n.kind === 'more'))
+  const sec = c.kind === 'authority' ? sectorsOf(c, t0, links, byId) : null
+  const groups = sec?.groups
+  if (sec) t0.splice(0, t0.length, ...groups.flatMap((g) => g.ns), ...sec.enc)
   const in0 = new Set(t0.map((n) => n.id))
   for (const lo of lots) in0.add(lo.id)
   const t1 = []
@@ -953,24 +922,18 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
 
   // The dial's arc: as before, or away from the rest of the network, or the whole circle.
   let start = -Math.PI / 2, span = TAU, away = null
-  const others = nodes.filter((n) => n !== c && n.x != null && !job.has(n.id) && !mates.includes(n))
+  const others = nodes.filter((n) => n !== c && n.x != null && !job.has(n.id))
   if (others.length) {
     let mx = 0, my = 0
     for (const o of others) { mx += o.x; my += o.y }
     mx /= others.length; my /= others.length
     if (Math.hypot(c.x - mx, c.y - my) > 1) away = Math.atan2(c.y - my, c.x - mx)
   }
-  // One of a pair (an 8): its twin sits on one side, its dial takes the half circle on the other, so each
-  // opens its own links on its own side. A twin not yet placed goes opposite the way the dial faces.
-  const placedMates = mates.filter((m) => m._ga != null)
-  if (placedMates.length) {
-    away = Math.atan2(-placedMates.reduce((a, m) => a + Math.sin(m._ga), 0), -placedMates.reduce((a, m) => a + Math.cos(m._ga), 0))
-  } else if (mates.length) {
-    away ??= 0
-    mates.forEach((m, i) => { m._ga = away + Math.PI + (i - (mates.length - 1) / 2) * 0.9 })
-  }
   if (dial) ({ start, span } = dial)
   else if (away != null) { span = SECTOR; start = away - span / 2 }
+  // A superior drawn already (the reader came from it): the dial opens round it, clockwise, its cone left free.
+  const supOut = sec?.sup && !t0.includes(sec.sup) ? sec.sup : null
+  if (supOut) { start = Math.atan2(supOut.y - c.y, supOut.x - c.x) + SECT_CONE / 2; span = TAU - SECT_CONE }
 
   // The first ring(s), in order round the dial.
   const ids = new Map()
@@ -994,12 +957,38 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
     ids.set(c.id, { tier: 0, frac: 0 })
   }
   const full = span >= TAU - 1e-6
-  for (const { R: r, part, from } of rings0) {
+  // An órgano on the whole circle, its sectors on one ring: each its own angle.
+  const supAt = (n) => [n.tx ?? n.x, n.ty ?? n.y]
+  const up = supOut ? Math.atan2(supAt(supOut)[1] - cy, supAt(supOut)[0] - cx) : start
+  const sect = groups && (full || supOut) && rings0.length === 1 && groups.length > 1 && sectorAngles(groups, up, size, rings0[0].R)
+  if (sect) {
+    const r = sect.R
+    t0.forEach((n, k) => {
+      const a = sect.at.get(n)
+      if (a == null) return                       // an encargo: its row is laid out below
+      n.tx = cx + r * Math.cos(a); n.ty = cy + r * Math.sin(a); n._px = cx; n._py = cy
+      ids.set(n.id, { tier: 0, frac: k / t0.length, a })
+    })
+  }
+  for (const { R: r, part, from } of sect ? [] : rings0.map((x) => ({ ...x, part: x.part.filter((n) => !sec?.enc.includes(n)) }))) {
     part.forEach((n, k) => {
       const f = full ? k / part.length : (k + 0.5) / part.length
       const a = start + f * span
       n.tx = cx + r * Math.cos(a); n.ty = cy + r * Math.sin(a); n._px = cx; n._py = cy
       ids.set(n.id, { tier: 0, frac: (from + k) / t0.length, a })
+    })
+  }
+  // Encargos from its superior: a row across the middle of the drop, on the green (clockwise) side.
+  if (sec?.enc.length) {
+    const sup = sec.sup, [sx, sy] = sup === supOut ? supAt(sup) : [sup.tx, sup.ty]
+    const L = Math.hypot(sx - cx, sy - cy) || 1, ux = (sx - cx) / L, uy = (sy - cy) / L, nx = -uy, ny = ux
+    const mx = (cx + sx) / 2, my = (cy + sy) / 2
+    let d = 26
+    sec.enc.forEach((n, k) => {
+      d += size(n) / 2
+      n.tx = mx + nx * d; n.ty = my + ny * d; n._px = cx; n._py = cy
+      ids.set(n.id, { tier: 0, frac: k / t0.length, a: Math.atan2(n.ty - cy, n.tx - cx) })
+      d += size(n) / 2
     })
   }
   // The lots, close round the contract, each facing the companies that took part in it.
@@ -1033,6 +1022,61 @@ export function arrange(c, nodes, links, byId, { items = [], fixed = new Set(), 
     delete n._a
   }
   return { ids, count: t0.length, start, span, R: t1.length ? R1 : outer }
+}
+
+// An órgano's first ring in sectors, in order clockwise: its superior (`sup`, a PART_OF it hangs from), what it
+// won (`win`, the links mergePublic moved to it), then the rest (`own`; "+N" last). A superior already drawn
+// elsewhere (not on this dial) keeps its sector, empty, so the others open round it. What it won from that
+// superior (encargos, as a rule) is `enc`: a row across the drop, not on the dial. Null when there is only
+// one sector and no encargo.
+const SECT_GAP = (8 * Math.PI) / 180, SECT_MIN = (16 * Math.PI) / 180, SECT_CONE = (34 * Math.PI) / 180
+export function sectorsOf(c, t0, links, byId = {}) {
+  const sup = new Set(), win = new Set()
+  for (const l of links) {
+    if (l.rel === 'PART_OF' && l.src === c.id) sup.add(l.dst)
+    if (l.win && (l.winEnd === 'src' ? l.src : l.dst) === c.id) win.add(l.winEnd === 'src' ? l.dst : l.src)
+  }
+  const supNs = t0.filter((n) => sup.has(n.id))
+  const top = supNs[0] || [...sup].map((id) => byId[id]).find((n) => n && n.x != null) || null
+  const bySup = new Set(top ? links.filter((l) => l.src === top.id || l.dst === top.id).map((l) => (l.src === top.id ? l.dst : l.src)) : [])
+  const enc = t0.filter((n) => !sup.has(n.id) && win.has(n.id) && bySup.has(n.id))
+  const groups = [
+    { kind: 'sup', ns: supNs },
+    { kind: 'win', ns: t0.filter((n) => !sup.has(n.id) && win.has(n.id) && !enc.includes(n)) },
+    { kind: 'own', ns: t0.filter((n) => !sup.has(n.id) && !win.has(n.id)) },
+  ].filter((g) => g.ns.length || (g.kind === 'sup' && top))
+  return groups.length > 1 || enc.length ? { groups, sup: top, enc } : null
+}
+// The angle of each node of `groups` round a whole circle from `start` (up): the superior's sector a fixed cone
+// centred on start (or, with none, the first sector centred there), the others clockwise after it, each an
+// angle by how many it holds, never under SECT_MIN, SECT_GAP between them. Its radius: at least R0, enough for
+// the fullest sector (up to MAX_R). Null when they do not fit, so the caller lays out plain rings.
+export function sectorAngles(groups, start, size, R0) {
+  const free = TAU - groups.length * SECT_GAP - (groups[0].kind === 'sup' ? SECT_CONE : 0)
+  const rest = groups.filter((g) => g.kind !== 'sup')
+  const N = rest.reduce((a, g) => a + g.ns.length, 0)
+  const span = new Map()
+  let floored = new Set()
+  for (let it = 0; it < 4; it++) {
+    const left = free - floored.size * SECT_MIN, n = rest.filter((g) => !floored.has(g)).reduce((a, g) => a + g.ns.length, 0)
+    const next = new Set(floored)
+    for (const g of rest) span.set(g, floored.has(g) ? SECT_MIN : (left * g.ns.length) / (n || 1))
+    for (const g of rest) if (span.get(g) < SECT_MIN) next.add(g)
+    if (next.size === floored.size) break
+    floored = next
+  }
+  if (N === 0 && groups.length < 2) return null
+  let R = R0
+  for (const g of rest) R = Math.max(R, g.ns.reduce((a, n) => a + size(n), 0) / span.get(g))
+  if (groups[0].kind === 'sup') R = Math.max(R, groups[0].ns.reduce((a, n) => a + size(n), 0) / SECT_CONE)
+  if (R > MAX_R) return null
+  const at = new Map()
+  const lay = (g, a0, w) => g.ns.forEach((n, k) => at.set(n, a0 + ((k + 0.5) / g.ns.length) * w))
+  let a = start
+  if (groups[0].kind === 'sup') { lay(groups[0], start - SECT_CONE / 2, SECT_CONE); a = start + SECT_CONE / 2 + SECT_GAP }
+  else a = start - span.get(rest[0]) / 2
+  for (const g of rest) { lay(g, a, span.get(g)); a += span.get(g) + SECT_GAP }
+  return { at, R }
 }
 
 // Nodes on a ring of radius R, each wanting angle _a: in that order, moved apart until none overlap.

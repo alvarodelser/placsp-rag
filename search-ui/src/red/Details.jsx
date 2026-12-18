@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { money } from '../format.js'
 import statusMap from '../codelists/status.json'
 import { details } from './redApi.js'
-import { nf } from './model.js'
+import { ENCARGO, nf } from './model.js'
 
 const cache = new Map()
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s)
@@ -32,11 +32,13 @@ export function useDetails(n) {
 // The node in one line, three facts at most: the node's own (`n`) until the file (`d`) is in.
 export function keyFacts(n, d) {
   const parts = n.kind === 'contract' ? [
+    n.channel === ENCARGO && 'Encargo a medio propio',
     d && statusMap[d.status_code] && cap(statusMap[d.status_code]),
     (d?.awarded ?? d?.budget_amount ?? n.amount) != null && money(d?.awarded ?? d?.budget_amount ?? n.amount),
     (d?.expediente || n.expediente) && `Exp. ${d?.expediente || n.expediente}`,
   ] : n.kind === 'authority' ? [
     d && `${nf(d.contracts)} ${d.contracts === 1 ? 'contrato' : 'contratos'}`,
+    n.units > 0 && `${nf(n.units)} unidad${n.units === 1 ? '' : 'es'} más con su NIF`,
     d?.awarded != null && money(d.awarded),
     d && period(d),
   ] : n.kind === 'company' ? [

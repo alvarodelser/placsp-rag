@@ -5,10 +5,11 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { cleanGroup, activeFilterList, removeFromGroup } from '../filters.js'
 import { EMPTY_GRAPH_FILTER } from './GraphFilters.jsx'
 import { graphFilterToGroup, groupToGraphFilter, contractTerms, edgeText, isRed, linkStyle, merge, neighbours, parseRed, redHref, remember, touch, trim,
-  afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, nodeColor, pageItems, pairKey, relLabel, remaining } from './model.js'
+  afterPage, bloom, clusters, display, explored, onLots, forget, itemKind, itemPart, nodeColor, pageItems, pairKey, relLabel, remaining,
+  aliasLoads, labelColor, mergePublic, rootOf } from './model.js'
 import { diff, stagger, popScale, pressScale, fade, moving, clockDelay } from './anim.js'
 import OrgPicker from './OrgPicker.jsx'
-import GraphCanvas, { arrange, eightGeom, tint, twinGroups } from './GraphCanvas.jsx'
+import GraphCanvas, { arrange, sectorAngles, sectorsOf, tint } from './GraphCanvas.jsx'
 import { keyFacts, registerLine } from './Details.jsx'
 import OrgListPicker from './OrgListPicker.jsx'
 import SearchBar from '../components/SearchBar.jsx'
@@ -30,12 +31,12 @@ const SOLO_F = { cypher: [{ label: 'Un solo licitador', where: SOLO }] }
 
 describe('structure links', () => {
   it('style, words and the dial of the structure view', () => {
-    expect(linkStyle({ rel: 'PART_OF' })).toMatchObject({ arrow: true })
+    expect(linkStyle({ rel: 'PART_OF' })).toMatchObject({ drop: true, color: '#2563eb' })   // the blue drop
     expect(linkStyle({ rel: 'SAME_NIF_AS' }).dash).toBeFalsy()          // every link alike; only a bid is dashed
     expect(linkStyle({ rel: 'SAME_ENTITY_AS' })).toMatchObject(linkStyle({ rel: 'TENDERED' }))
     expect(linkStyle({ rel: 'PARTICIPATED', outcome: 'lost' }).dash).toBeTruthy()
-    expect(linkStyle({ rel: 'SAME_ENTITY_AS' }, 'orgs').double).toBe(true)             // the organizations' own vocabulary
-    expect(linkStyle({ rel: 'PART_OF' }, 'structure')).toMatchObject({ arrow: true, color: '#64748b' })
+    expect(linkStyle({ rel: 'SAME_NIF_AS' }, 'orgs').double).toBe(true)                // the organizations' own vocabulary
+    expect(linkStyle({ rel: 'PART_OF' }, 'structure')).toMatchObject({ drop: true })
     expect(linkStyle({ rel: 'DEALT', won: 0, contracts: 3 }, 'orgs').dash).toBeTruthy()
     expect(relLabel({ rel: 'SAME_ENTITY_AS' })).toMatch(/misma entidad/)
     expect(relLabel({ rel: 'PARTICIPATED', outcome: 'won', src: 'company:x' })).toBe('Adjudicataria')
@@ -679,6 +680,32 @@ describe('RedApp pages, views and kinds', () => {
     expect(screen.getByRole('tab', { name: 'Organizaciones' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('searches among a node\'s contracts and puts the ones found on the map', async () => {
+    const { neighbourhood } = await import('./redApi.js')
+    neighbourhood.mockImplementation(async (q) => (q.filter?.syndication_ids
+      ? { center: au.id, total: 2, shown: 2, offset: 0, view: 'contracts', nodes: [au, ct(25), ct(26)],
+        edges: [ct(25), ct(26)].map((c) => ({ src: au.id, dst: c.id, rel: 'TENDERED' })) }
+      : resp(q)))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => (String(url).includes('/api/search/of/authority/L1')
+      ? { total: 2, total_exact: true, results: [{ _id: 'u25', syndication_id: 'k25', title: 'Contrato 25' }, { _id: 'u26', syndication_id: 'k26', title: 'Contrato 26' }] }
+      : {}) }))
+    window.location.hash = redHref('authority', 'L1')
+    const { default: RedApp } = await import('./RedApp.jsx')
+    await act(async () => { render(<RedApp />) })
+    const pop = await screen.findByRole('dialog', { name: /Ayuntamiento de Madrid/ })
+    // its own section of the popup, idle until something is asked
+    const find = within(pop).getByRole('region', { name: 'Buscar entre sus 30 contratos' })
+    expect(within(find).queryByRole('button', { name: /Añadir/ })).toBeNull()
+    fireEvent.change(within(find).getByRole('searchbox'), { target: { value: 'contrato' } })
+    expect(await within(pop).findByRole('link', { name: 'Contrato 25' }, { timeout: 2000 })).toBeInTheDocument()
+    await act(async () => { fireEvent.click(within(pop).getByRole('button', { name: /Añadir 2 a la red/ })) })
+    expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', limit: 2, offset: 0,
+      filter: expect.objectContaining({ syndication_ids: ['k25', 'k26'] }) }))
+    expect(await screen.findByText(/2 contratos en la red/)).toBeInTheDocument()
+    expect(screen.getByText((_, el) => el?.className === 'red-count' && el.textContent === '20 de 30 contratos')).toBeInTheDocument()   // its pages as they were
+    vi.restoreAllMocks()
+  })
+
   it('«Organizaciones» also draws the registers\' structure: who depends on whom, the same entity', async () => {
     const { neighbourhood } = await import('./redApi.js')
     const au = { id: 'authority:L1', kind: 'authority', key: 'L1', name: 'Ayuntamiento de Madrid', entity_type: 'Ayuntamiento' }
@@ -697,7 +724,7 @@ describe('RedApp pages, views and kinds', () => {
     await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Organizaciones' })) })
     await waitFor(() => expect(neighbourhood).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'authority', id: 'L1', view: 'orgs' })))
     fireEvent.click(screen.getByRole('button', { name: /Leyenda/ }))
-    expect(screen.getByText('Depende de (flecha al superior)')).toBeInTheDocument()                    // the legend explains the new links
+    expect(screen.getByText('Depende de (se estrecha hacia el superior)')).toBeInTheDocument()                    // the legend explains the new links
     expect(screen.getByText('Solo licitó, sin ganar')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('Ayuntamiento')).toBeInTheDocument())   // the register line
     // The popup has no links of its own: the same entity is drawn beside it on the map.
@@ -756,36 +783,75 @@ describe('the "+N" capsule', () => {
   })
 })
 
-describe('twins on the map', () => {
+const wrap = (a) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+describe('public bodies on the map', () => {
   const mk = (id, kind, extra = {}) => ({ id, kind, r: 8, ...extra })
-  it('groups an órgano and the empresa it also is, the centre (or the one not brought along) as the root', () => {
-    const au = mk('authority:a', 'authority', { twin_only: true }), co = mk('company:c', 'company', { x: 0, y: 0 }), other = mk('contract:k', 'contract')
-    const byId = { [au.id]: au, [co.id]: co, [other.id]: other }
-    const links = [{ src: co.id, dst: au.id, rel: 'SAME_ENTITY_AS' }, { src: co.id, dst: other.id, rel: 'WON' }]
-    const [g, ...rest] = twinGroups([au, co, other], links, byId, 'contract:k')
-    expect(rest).toEqual([])
-    expect(g.root).toBe(co)
-    expect(g.order).toEqual([au])
-    expect(au._sec).toBe(co.id)
-    expect(links[0].twin).toBe(true)                 // not drawn: the 8 says it
-    expect(links[1].twin).toBe(false)                // the empresa's own links stay its own
-    expect(twinGroups([au, co, other], links, byId, au.id)[0].root).toBe(au)
+  const au = { id: 'authority:a', kind: 'authority', key: 'a', name: 'Tragsa (órgano)' }
+  const co = { id: 'company:A1', kind: 'company', key: 'A1', name: 'TRAGSA' }
+  const k1 = { id: 'contract:1', kind: 'contract', key: '1' }, k2 = { id: 'contract:2', kind: 'contract', key: '2' }
+  const g = { center: co.id, nodes: [au, co, k1, k2], edges: [
+    { src: co.id, dst: au.id, rel: 'SAME_ENTITY_AS' }, { src: au.id, dst: k1.id, rel: 'TENDERED' },
+    { src: co.id, dst: k2.id, rel: 'PARTICIPATED', outcome: 'won' }] }
+  it('draws an órgano and the empresa it also is as one blue dot, its wins marked', () => {
+    const { graph: m, alias } = mergePublic(g)
+    expect(m.nodes.map((n) => n.id)).toEqual([au.id, k1.id, k2.id])
+    expect(m.nodes[0]).toMatchObject({ public: true, empresa: 'A1' })
+    expect(m.center).toBe(au.id)                                   // the centre follows the merge
+    expect(m.edges).toEqual([{ src: au.id, dst: k1.id, rel: 'TENDERED' },
+      { src: au.id, dst: k2.id, rel: 'PARTICIPATED', outcome: 'won', win: true, winEnd: 'src' }])
+    expect(alias.get(co.id)).toBe(au.id)
+    expect(aliasLoads([{ id: co.id, center: co.id, from: null }], alias)[0].center).toBe(au.id)
+    expect(nodeColor(m.nodes[0])).toBe('#2563eb')
+    expect(mergePublic({ ...g, edges: g.edges.slice(1) }).graph).toEqual({ ...g, edges: g.edges.slice(1) })   // no pair: as it was
   })
-  it('opens a twin\'s dial on the side away from its pair', () => {
-    const c = { id: 'authority:a', kind: 'authority', r: 8, x: 0, y: 0 }, mate = { id: 'company:c', kind: 'company', r: 8, _ga: Math.PI }
-    const ks = Array.from({ length: 6 }, (_, i) => ({ id: `contract:${i}`, kind: 'contract', r: 4 }))
-    const links = ks.map((k) => ({ src: c.id, dst: k.id, rel: 'TENDERED' }))
-    const byId = Object.fromEntries([c, mate, ...ks].map((n) => [n.id, n]))
-    arrange(c, [c, mate, ...ks], links, byId, { mates: [mate] })
-    for (const k of ks) expect(k.tx).toBeGreaterThan(0)          // the twin is to the left: its contracts go right
+  it('starts each link in its organization\'s colour', () => {
+    const kind = (id) => id.split(':')[0]
+    expect(rootOf({ src: au.id, dst: k1.id, rel: 'TENDERED' }, kind)).toEqual([{ end: 'src', color: '#2563eb' }])
+    expect(rootOf({ src: co.id, dst: k2.id, rel: 'PARTICIPATED' }, kind)).toEqual([{ end: 'src', color: '#16a34a' }])
+    expect(rootOf({ src: au.id, dst: k2.id, rel: 'PARTICIPATED', win: true, winEnd: 'src' }, kind)).toEqual([{ end: 'src', color: '#16a34a', arc: true }])
+    expect(rootOf({ src: au.id, dst: co.id, rel: 'DEALT' }, kind)).toHaveLength(2)
+    expect(rootOf({ src: k1.id, dst: 'lot:1', rel: 'HAS_LOT' }, kind)).toEqual([])
+    expect(labelColor({ kind: 'authority' })).toBe('#2563eb')
+    expect(labelColor({ kind: 'lot' })).toBe('#8792a5')
   })
-  it('draws a smooth waist between the two dots', () => {
-    const g = eightGeom(0, 0, 12, 22, 0, 12)
-    expect(g).toBeTruthy()
-    expect(g.p1[1]).toBeCloseTo(-g.p2[1])            // symmetric about the axis
-    expect(g.p1[0]).toBeGreaterThan(0)
-    expect(g.p3[0]).toBeLessThan(22)
-    expect(eightGeom(0, 0, 12, 0, 0, 5)).toBeNull()   // one inside the other: no 8
+  it('lays out an órgano in sectors: its superior up, its wins clockwise after it, the rest by count', () => {
+    const c = mk('authority:a', 'authority', { x: 0, y: 0 })
+    const sup = mk('authority:p', 'authority'), wins = [1, 2].map((i) => mk(`contract:w${i}`, 'contract', { r: 4 }))
+    const own = Array.from({ length: 8 }, (_, i) => mk(`contract:o${i}`, 'contract', { r: 4 }))
+    const links = [{ src: c.id, dst: sup.id, rel: 'PART_OF' },
+      ...wins.map((w) => ({ src: c.id, dst: w.id, rel: 'PARTICIPATED', win: true, winEnd: 'src' })),
+      ...own.map((o) => ({ src: c.id, dst: o.id, rel: 'TENDERED' }))]
+    const all = [c, sup, ...wins, ...own], byId = Object.fromEntries(all.map((n) => [n.id, n]))
+    const gs = sectorsOf(c, [...own, ...wins, sup], links).groups
+    expect(gs.map((x) => x.kind)).toEqual(['sup', 'win', 'own'])
+    arrange(c, all, links, byId, {})
+    expect(sup.tx).toBeCloseTo(0); expect(sup.ty).toBeLessThan(0)                    // up
+    const ang = (n) => wrap(Math.atan2(n.ty, n.tx) + Math.PI / 2)                     // clockwise from up
+    for (const w of wins) for (const o of own) expect(ang(w)).toBeLessThan(ang(o))  // the wins come first
+    const sect = sectorAngles(gs, -Math.PI / 2, () => 20, 100)
+    const span = (ns) => Math.max(...ns.map((n) => sect.at.get(n))) - Math.min(...ns.map((n) => sect.at.get(n)))
+    expect(span(own)).toBeGreaterThan(span(wins))                                     // more lines, a wider sector
+    expect(sectorsOf(c, own, links)).toBeNull()                                        // one sector: a plain dial
+  })
+  it('puts what an órgano won from its superior in a row across the drop, its dial opening round the superior', () => {
+    const c = mk('authority:a', 'authority', { x: 0, y: 0 }), sup = mk('authority:p', 'authority', { x: 0, y: -300 })
+    const enc = [1, 2, 3].map((i) => mk(`contract:e${i}`, 'contract', { r: 4 }))
+    const own = Array.from({ length: 6 }, (_, i) => mk(`contract:o${i}`, 'contract', { r: 4 }))
+    const links = [{ src: c.id, dst: sup.id, rel: 'PART_OF' },
+      ...enc.flatMap((e) => [{ src: c.id, dst: e.id, rel: 'PARTICIPATED', win: true, winEnd: 'src' }, { src: sup.id, dst: e.id, rel: 'TENDERED' }]),
+      ...own.map((o) => ({ src: c.id, dst: o.id, rel: 'TENDERED' }))]
+    const all = [c, sup, ...enc, ...own], byId = Object.fromEntries(all.map((n) => [n.id, n]))
+    const sec = sectorsOf(c, [...own, ...enc], links, byId)
+    expect(sec.enc).toEqual(enc)
+    expect(sec.sup).toBe(sup)
+    arrange(c, all, links, byId, { fixed: new Set([sup.id]) })
+    const cx = c.tx ?? c.x, cy = c.ty ?? c.y                                                    // it may step out first
+    for (const e of enc) { expect(e.ty).toBeCloseTo((cy - 300) / 2); expect(e.tx).toBeGreaterThan(cx) }   // mid-drop, clockwise side
+    expect(new Set(enc.map((e) => Math.round(e.tx))).size).toBe(3)                              // one row, apart
+    for (const o of own) {                                                                      // nothing in the superior's cone
+      const a = Math.abs(Math.atan2(o.tx - cx, -(o.ty - cy)))
+      expect(a).toBeGreaterThan((17 * Math.PI) / 180)
+    }
   })
   it('goes to the page of a node on double click', () => {
     const onVisit = vi.fn()

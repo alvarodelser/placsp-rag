@@ -24,6 +24,20 @@ export async function search(params, signal) {
   return data
 }
 
+/**
+ * An órgano's or an empresa's licitaciones, `q` searched within them (search-api search_of): {total, total_exact,
+ * offset, results}, each scored as any search's (`_score`, basis "query") when there are words, else newest first.
+ * status: all | open | awarded; role (an empresa): any | won | lost; since: the last N years.
+ */
+export async function searchOf(kind, id, { q, status, role, since, k = 15, offset = 0 } = {}, signal) {
+  const qs = buildQuery({ q: q || undefined, status: status !== 'all' ? status : undefined, role: role !== 'any' ? role : undefined,
+    since, k, offset: offset || undefined })
+  const r = await fetch(`${BASE}/api/search/of/${kind}/${encodeURIComponent(id)}?${qs}`, { credentials: 'include', signal })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(data.detail || r.statusText || 'request failed')
+  return data
+}
+
 export async function facets(params) {
   const url = `${BASE}/api/facets?${buildQuery(params)}`
   const r = await fetch(url, { credentials: 'include' })
@@ -244,6 +258,6 @@ export async function fetchEmailPreview(kind, prefs, alert) {
 
 /** {doc, pliego, award, pilot}: id is the index id or the syndication_id. */
 export const getLicitacion = (id) => call('GET', `/api/licitacion/${encodeURIComponent(id)}`)
-/** {results, more}: the nearest first, each with `_similarity` (0–1); `offset` for the next page. */
+/** {results, more}: the nearest first, each with `_score` (0–1, basis "document"); `offset` for the next page. */
 export const getSimilar = (id, { open = false, limit = 6, offset = 0 } = {}) =>
   call('GET', `/api/licitacion/${encodeURIComponent(id)}/similar?${buildQuery({ open: open || undefined, limit, offset: offset || undefined })}`)
